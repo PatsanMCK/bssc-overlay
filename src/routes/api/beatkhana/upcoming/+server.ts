@@ -1,16 +1,19 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 
-export const GET: RequestHandler = async ({ url, fetch }) => {
+export const GET: RequestHandler = async ({ url, request, fetch }) => {
 	const slug = (url.searchParams.get('slug') ?? '').trim();
 	const apiUrl = (url.searchParams.get('apiUrl') || 'https://api.beatkhana.com/api').replace(/\/$/, '');
+	const authHeader = request.headers.get('authorization');
 
 	if (!slug) {
 		return json({ error: 'Missing tournament slug' }, { status: 400 });
 	}
 
 	try {
-		const res = await fetch(`${apiUrl}/tournament/${encodeURIComponent(slug)}?matches=true`);
+		const res = await fetch(`${apiUrl}/tournament/${encodeURIComponent(slug)}?matches=true`, {
+			headers: authHeader ? { Authorization: authHeader } : undefined
+		});
 		if (!res.ok) {
 			return json({ error: `BeatKhana! API returned ${res.status}` }, { status: res.status });
 		}

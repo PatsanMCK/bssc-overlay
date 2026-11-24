@@ -28,6 +28,7 @@
 
 	let displayedScene = $state<SceneId>(initialScene);
 	let lastHandledSeq = $state<number>(sync.state.sceneSeq);
+	let baselineSynced = false;
 	let transitionActive = $state(false);
 	let transitionStyle = $state<TransitionStyle>('stinger');
 	let transitionKey = $state(0);
@@ -75,11 +76,25 @@
 
 	// React whenever state.scene or state.sceneSeq updates over WebSocket
 	$effect(() => {
+		const isSynced = sync.synced;
 		const nextScene = sync.state.scene;
 		const nextSeq = sync.state.sceneSeq;
 		const nextTransition = sync.state.transition;
 
-		// Ignore initial queryScene override until a live sceneSeq change arrives
+		// Establish baseline on initial WebSocket handshake so ?scene= preview isn't clobbered
+		// and OBS browser source reloads land directly on the active scene without a boot stinger
+		if (!baselineSynced) {
+			if (isSynced) {
+				baselineSynced = true;
+				lastHandledSeq = nextSeq;
+				if (!queryScene) {
+					displayedScene = nextScene;
+				}
+			}
+			return;
+		}
+
+		// Run live transition whenever sceneSeq increments/changes after baseline
 		if (nextSeq !== lastHandledSeq) {
 			lastHandledSeq = nextSeq;
 			runTransition(nextScene, nextTransition);

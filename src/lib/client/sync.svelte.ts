@@ -14,6 +14,9 @@ function normalizeState(parsed: Partial<OverlayState>): OverlayState {
 			}))
 		: base.maps;
 
+	const baseResult = base.mapEnd.currentResult;
+	const rawResult = parsed.mapEnd?.currentResult;
+
 	return {
 		...base,
 		...parsed,
@@ -26,9 +29,39 @@ function normalizeState(parsed: Partial<OverlayState>): OverlayState {
 			...(parsed.p2 ?? {})
 		},
 		maps,
+		waiting: {
+			...base.waiting,
+			...(parsed.waiting ?? {}),
+			countdown: {
+				...base.waiting.countdown,
+				...(parsed.waiting?.countdown ?? {})
+			}
+		},
 		preview: {
 			...base.preview,
 			...(parsed.preview ?? {})
+		},
+		mapEnd: {
+			...base.mapEnd,
+			...(parsed.mapEnd ?? {}),
+			currentResult: rawResult
+				? {
+						...baseResult,
+						...rawResult,
+						modifiers: Array.isArray(rawResult.modifiers) ? rawResult.modifiers : [],
+						p1: { ...baseResult.p1, ...(rawResult.p1 ?? {}) },
+						p2: { ...baseResult.p2, ...(rawResult.p2 ?? {}) }
+					}
+				: baseResult,
+			history: Array.isArray(parsed.mapEnd?.history)
+				? parsed.mapEnd.history.map((h) => ({
+						...baseResult,
+						...h,
+						modifiers: Array.isArray(h?.modifiers) ? h.modifiers : [],
+						p1: { ...baseResult.p1, ...(h?.p1 ?? {}) },
+						p2: { ...baseResult.p2, ...(h?.p2 ?? {}) }
+					}))
+				: base.mapEnd.history
 		},
 		beatkhana: {
 			...base.beatkhana,
@@ -91,9 +124,22 @@ function persistState(state: OverlayState) {
 	}, 250);
 }
 
+function stripSecrets(next: OverlayState): OverlayState {
+	return {
+		...next,
+		beatkhana: {
+			...next.beatkhana,
+			authToken: '',
+			refreshToken: '',
+			oauthClientSecret: ''
+		}
+	};
+}
+
 export function createOverlaySync(role: 'overlay' | 'control') {
 	let state = $state<OverlayState>(loadPersistedState());
 	let connected = $state(false);
+	let synced = $state(false);
 	let socket: WebSocket | null = null;
 	let channel: BroadcastChannel | null = null;
 	let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -104,18 +150,29 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 			return;
 		}
 		const normalized = normalizeState(next);
+		if (role === 'control') {
+			// Preserve control-desk secrets that are intentionally stripped from wire broadcasts
+			normalized.beatkhana = {
+				...normalized.beatkhana,
+				authToken: normalized.beatkhana.authToken || state.beatkhana.authToken,
+				refreshToken: normalized.beatkhana.refreshToken || state.beatkhana.refreshToken,
+				oauthClientSecret:
+					normalized.beatkhana.oauthClientSecret || state.beatkhana.oauthClientSecret
+			};
+		}
 		state = normalized;
-		persistState(normalized);
+		persistState(stripSecrets(normalized));
 	}
 
 	function broadcastState(next: OverlayState) {
-		persistState(next);
+		const wireState = stripSecrets(next);
+		persistState(wireState);
 		if (socket && socket.readyState === WebSocket.OPEN) {
-			socket.send(JSON.stringify({ type: 'set_state', state: next }));
+			socket.send(JSON.stringify({ type: 'set_state', state: wireState }));
 		}
 		if (channel) {
 			try {
-				channel.postMessage({ type: 'state', state: next });
+				channel.postMessage({ type: 'state', state: wireState });
 			} catch {
 				// Ignore channel errors
 			}
@@ -140,6 +197,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		try {
 			socket = new WebSocket(wsUrl);
 		} catch {
+			synced = true;
 			scheduleReconnect();
 			return;
 		}
@@ -153,10 +211,14 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 				const msg = JSON.parse(event.data);
 				if (msg.type === 'state' && msg.state) {
 					applyIncoming(msg.state);
+					synced = true;
 				} else if (msg.type === 'request_init') {
-					// Seed the server with persisted or default state
-					const initial = role === 'control' ? $state.snapshot(state) : createDefaultState();
-					socket?.send(JSON.stringify({ type: 'init_state', state: initial }));
+					// Only the operator control desk seeds authoritative server state so OBS /overlay never clobbers saved match data
+					if (role === 'control') {
+						const initial = stripSecrets($state.snapshot(state));
+						socket?.send(JSON.stringify({ type: 'init_state', state: initial }));
+					}
+					synced = true;
 				}
 			} catch {
 				// Ignore malformed payloads
@@ -165,12 +227,14 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 
 		socket.onclose = () => {
 			connected = false;
+			synced = true;
 			socket = null;
 			scheduleReconnect();
 		};
 
 		socket.onerror = () => {
 			connected = false;
+			synced = true;
 		};
 	}
 
@@ -202,8 +266,11 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		});
 	}
 
-	function resetAll() {
+	function resetAll(preserve?: (fresh: OverlayState) => void) {
 		const fresh = createDefaultState();
+		fresh.sceneSeq = (state.sceneSeq ?? 1) + 1;
+		fresh.mapEnd.revealSeq = (state.mapEnd?.revealSeq ?? 1) + 1;
+		preserve?.(fresh);
 		state = fresh;
 		broadcastState(fresh);
 	}
@@ -221,6 +288,9 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		},
 		get connected() {
 			return connected;
+		},
+		get synced() {
+			return synced;
 		},
 		connect,
 		update,

@@ -170,7 +170,7 @@ export function canApplyStepToMap(
 	switch (step.action) {
 		case 'protect':
 			if (map.protectedBy !== null) return { ok: false, reason: 'Already protected' };
-			if (map.status === 'banned' || map.status === 'tiebreaker') {
+			if (map.status !== 'available') {
 				return { ok: false, reason: 'Unavailable' };
 			}
 			return { ok: true };
@@ -196,10 +196,31 @@ export function canApplyStepToMap(
  */
 export function parseBeatKhanaFlowSteps(
 	parts: readonly string[],
-	resolvedDynamicActors?: ReadonlyArray<PlayerSlot | null>
+	resolvedDynamicActors?: ReadonlyArray<PlayerSlot | null>,
+	playedMapWinners?: ReadonlyArray<PlayerSlot | 'draw' | null>
 ): DraftFlowStep[] {
 	const steps: DraftFlowStep[] = [];
 	let mapStepIdx = 0;
+	let playCount = 0;
+
+	const resolvePrevOutcomeActor = (wantWinner: boolean, stepIdx: number): PlayerSlot | null => {
+		const recorded = resolvedDynamicActors?.[stepIdx] ?? null;
+		if (recorded) return recorded;
+		if (!playedMapWinners || playedMapWinners.length === 0) return null;
+
+		let outcome: PlayerSlot | 'draw' | null = null;
+		if (playCount > 0) {
+			if (playedMapWinners.length >= playCount) {
+				outcome = playedMapWinners[playCount - 1] ?? null;
+			}
+		} else if (stepIdx === (resolvedDynamicActors?.length ?? 0)) {
+			outcome = playedMapWinners[playedMapWinners.length - 1] ?? null;
+		}
+
+		if (outcome !== 'p1' && outcome !== 'p2') return null;
+		if (wantWinner) return outcome;
+		return outcome === 'p1' ? 'p2' : 'p1';
+	};
 
 	for (const raw of parts) {
 		const token = String(raw ?? '').trim();
@@ -225,17 +246,26 @@ export function parseBeatKhanaFlowSteps(
 				mapStepIdx += 1;
 				break;
 			case 'pwp':
+				steps.push({ actor: resolvePrevOutcomeActor(true, mapStepIdx), action: 'pick' });
+				mapStepIdx += 1;
+				break;
 			case 'plp':
-				steps.push({ actor: resolvedDynamicActors?.[mapStepIdx] ?? null, action: 'pick' });
+				steps.push({ actor: resolvePrevOutcomeActor(false, mapStepIdx), action: 'pick' });
 				mapStepIdx += 1;
 				break;
 			case 'pwb':
-			case 'plb':
-				steps.push({ actor: resolvedDynamicActors?.[mapStepIdx] ?? null, action: 'ban' });
+				steps.push({ actor: resolvePrevOutcomeActor(true, mapStepIdx), action: 'ban' });
 				mapStepIdx += 1;
 				break;
+			case 'plb':
+				steps.push({ actor: resolvePrevOutcomeActor(false, mapStepIdx), action: 'ban' });
+				mapStepIdx += 1;
+				break;
+			case 'play':
+				playCount += 1;
+				break;
 			default:
-				// Ignore decideTeams, clearMaps, play, and category flair picks/bans
+				// Ignore decideTeams, clearMaps, and category flair picks/bans
 				break;
 		}
 	}

@@ -28,9 +28,15 @@
 		type ReplaySyncKind
 	} from '$lib/components/overlay/ReplayCompositor.svelte';
 	import { createBeatKhanaBridge } from '$lib/services/beatkhanaClient.svelte';
-	import { applyBeatKhanaOverlayToState, resolveMatchSides } from '$lib/services/beatkhanaProcessor';
+	import {
+		DEFAULT_FALLBACK_AVATAR,
+		applyBeatKhanaOverlayToState,
+		normalizeDiff,
+		resolveMatchSides
+	} from '$lib/services/beatkhanaProcessor';
 	import type {
 		DraftActionType,
+		LivePlayerTelemetry,
 		PlayedMapResult,
 		PlayerSlot,
 		PoolMap,
@@ -59,31 +65,60 @@
 	let savingBkCreds = $state(false);
 	let bkCredsSavedAt = $state<string | null>(null);
 
+	const enrichSeq: Record<PlayerSlot, number> = { p1: 0, p2: 0 };
+
+	function emptyTelemetry(): LivePlayerTelemetry {
+		return {
+			accuracy: 0,
+			score: 0,
+			combo: 0,
+			notesMissed: 0,
+			badCuts: 0,
+			wallHits: 0,
+			bombHits: 0
+		};
+	}
+
 	// Enrich BeatKhana player rank/PP/country via ScoreSaber (BeatLeader fallback)
-	async function enrichPlayerStats(slot: PlayerSlot, query: string) {
+	async function enrichPlayerStats(slot: PlayerSlot, query: string, expectedName?: string) {
+		const reqId = ++enrichSeq[slot];
 		try {
 			const res = await fetch(`/api/player/${encodeURIComponent(query)}`);
-			if (!res.ok) return;
+			if (!res.ok || reqId !== enrichSeq[slot]) return;
 			const data = await res.json();
-			if (!data?.player) return;
+			if (!data?.player || reqId !== enrichSeq[slot]) return;
 			sync.update((d) => {
 				const target = slot === 'p1' ? d.p1 : d.p2;
+				if (expectedName && target.name.toLowerCase() !== expectedName.toLowerCase()) {
+					return;
+				}
 				target.source = data.player.source;
 				target.country = data.player.country || target.country;
 				target.globalRank = data.player.globalRank ?? target.globalRank;
 				target.countryRank = data.player.countryRank ?? target.countryRank;
 				target.pp = data.player.pp ?? target.pp;
-				const numericId = String(data.player.scoresaberId ?? '').trim();
-				if (/^\d+$/.test(numericId)) {
+
+				const incomingIds: string[] = [
+					String(data.player.scoresaberId ?? '').trim(),
+					...(Array.isArray(data.player.platformIds)
+						? data.player.platformIds.map((id: unknown) => String(id ?? '').trim())
+						: [])
+				].filter((id) => /^\d+$/.test(id));
+
+				if (incomingIds.length > 0) {
 					if (!/^\d+$/.test(String(target.scoresaberId ?? '').trim())) {
-						target.scoresaberId = numericId;
+						target.scoresaberId = incomingIds[0];
 					}
-					const existing = target.platformIds ?? [];
-					if (!existing.includes(numericId)) {
-						target.platformIds = [...existing, numericId];
+					const merged = [...(target.platformIds ?? [])];
+					for (const id of incomingIds) {
+						if (!merged.includes(id)) merged.push(id);
 					}
+					target.platformIds = merged;
 				}
-				if (!target.avatarUrl && data.player.avatarUrl) {
+				if (
+					(!target.avatarUrl || target.avatarUrl === DEFAULT_FALLBACK_AVATAR) &&
+					data.player.avatarUrl
+				) {
 					target.avatarUrl = data.player.avatarUrl;
 				}
 			});
@@ -92,24 +127,82 @@
 		}
 	}
 
-	// Throttle high-frequency TournamentAssistant realtimeScore broadcasts to ~8Hz
+	// Throttle high-frequency TournamentAssistant realtimeScore broadcasts to ~8Hz with merge + trailing flush
 	let lastTelemetryPushMs = 0;
+	let pendingTelemetry: {
+		p1?: LivePlayerTelemetry;
+		p2?: LivePlayerTelemetry;
+		p1PlatformId?: string;
+		p2PlatformId?: string;
+	} | null = null;
+	let telemetryFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+	function flushPendingTelemetry() {
+		if (telemetryFlushTimer) {
+			clearTimeout(telemetryFlushTimer);
+			telemetryFlushTimer = null;
+		}
+		if (!pendingTelemetry) return;
+		const batch = pendingTelemetry;
+		pendingTelemetry = null;
+		lastTelemetryPushMs = performance.now();
+		sync.update((d) => {
+			if (batch.p1) d.gameplay.p1Telemetry = batch.p1;
+			if (batch.p2) d.gameplay.p2Telemetry = batch.p2;
+			if (batch.p1PlatformId && /^\d+$/.test(batch.p1PlatformId)) {
+				if (!/^\d+$/.test(String(d.p1.scoresaberId ?? '').trim())) {
+					d.p1.scoresaberId = batch.p1PlatformId;
+				}
+				const rest = (d.p1.platformIds ?? []).filter((id) => id !== batch.p1PlatformId);
+				d.p1.platformIds = [batch.p1PlatformId, ...rest];
+			}
+			if (batch.p2PlatformId && /^\d+$/.test(batch.p2PlatformId)) {
+				if (!/^\d+$/.test(String(d.p2.scoresaberId ?? '').trim())) {
+					d.p2.scoresaberId = batch.p2PlatformId;
+				}
+				const rest = (d.p2.platformIds ?? []).filter((id) => id !== batch.p2PlatformId);
+				d.p2.platformIds = [batch.p2PlatformId, ...rest];
+			}
+		});
+	}
+
 	const bkBridge = createBeatKhanaBridge({
 		onOverlayData: (bkOverlay) => {
 			let enrich = { p1EnrichQuery: null as string | null, p2EnrichQuery: null as string | null };
+			let p1Expected = '';
+			let p2Expected = '';
 			sync.update((d) => {
 				enrich = applyBeatKhanaOverlayToState(d, bkOverlay);
+				p1Expected = d.p1.name;
+				p2Expected = d.p2.name;
 			});
-			if (enrich.p1EnrichQuery) enrichPlayerStats('p1', enrich.p1EnrichQuery);
-			if (enrich.p2EnrichQuery) enrichPlayerStats('p2', enrich.p2EnrichQuery);
+			if (enrich.p1EnrichQuery) enrichPlayerStats('p1', enrich.p1EnrichQuery, p1Expected);
+			if (enrich.p2EnrichQuery) enrichPlayerStats('p2', enrich.p2EnrichQuery, p2Expected);
 		},
 		onRealtimeScores: (updates) => {
-			const now = performance.now();
-			if (now - lastTelemetryPushMs < 120) return;
-			lastTelemetryPushMs = now;
+			const next = { ...(pendingTelemetry ?? {}) };
+			if (updates.p1 !== undefined) next.p1 = updates.p1;
+			if (updates.p2 !== undefined) next.p2 = updates.p2;
+			if (updates.p1PlatformId !== undefined) next.p1PlatformId = updates.p1PlatformId;
+			if (updates.p2PlatformId !== undefined) next.p2PlatformId = updates.p2PlatformId;
+			pendingTelemetry = next;
+
+			const elapsed = performance.now() - lastTelemetryPushMs;
+			if (elapsed >= 120) {
+				flushPendingTelemetry();
+			} else if (!telemetryFlushTimer) {
+				telemetryFlushTimer = setTimeout(flushPendingTelemetry, Math.max(16, 120 - elapsed));
+			}
+		},
+		onResetTelemetry: () => {
+			if (telemetryFlushTimer) {
+				clearTimeout(telemetryFlushTimer);
+				telemetryFlushTimer = null;
+			}
+			pendingTelemetry = null;
 			sync.update((d) => {
-				if (updates.p1) d.gameplay.p1Telemetry = updates.p1;
-				if (updates.p2) d.gameplay.p2Telemetry = updates.p2;
+				d.gameplay.p1Telemetry = emptyTelemetry();
+				d.gameplay.p2Telemetry = emptyTelemetry();
 			});
 		},
 		onTaMapHash: (hash) => {
@@ -117,7 +210,10 @@
 			if (matched && sync.state.activeMapId !== matched.id) {
 				sync.update((d) => {
 					d.activeMapId = matched.id;
+					d.gameplay.p1Telemetry = emptyTelemetry();
+					d.gameplay.p2Telemetry = emptyTelemetry();
 				});
+				endMapId = matched.id;
 			}
 		}
 	});
@@ -152,6 +248,15 @@
 	let endP2BadCuts = $state(sync.state.mapEnd.currentResult.p2.badCuts);
 	let endP2Fc = $state(sync.state.mapEnd.currentResult.p2.fullCombo);
 	let endWinnerMode = $state<'auto' | 'p1' | 'p2' | 'draw'>('auto');
+
+	// Keep Map End selector pointed at a valid map when pools reload or WS state syncs
+	$effect(() => {
+		const maps = sync.state.maps;
+		if (maps.length > 0 && !maps.some((m) => m.id === endMapId)) {
+			const active = maps.find((m) => m.id === sync.state.activeMapId) ?? maps[0];
+			endMapId = active.id;
+		}
+	});
 
 	const overlayUrl = $derived(browser ? `${window.location.origin}/overlay` : '/overlay');
 
@@ -215,23 +320,31 @@
 	async function lookupPlayer(slot: PlayerSlot) {
 		const q = (slot === 'p1' ? p1Query : p2Query).trim();
 		if (!q) return;
+		const reqId = ++enrichSeq[slot];
 		fetchingPlayer = slot;
 		try {
 			const res = await fetch(`/api/player/${encodeURIComponent(q)}`);
 			const data = await res.json();
+			if (reqId !== enrichSeq[slot]) return;
 			if (!res.ok || !data.player) {
 				notify(data.error ?? 'Player not found on ScoreSaber or BeatLeader');
 				return;
 			}
+			const ids = [
+				String(data.player.scoresaberId ?? '').trim(),
+				...(Array.isArray(data.player.platformIds)
+					? data.player.platformIds.map((id: unknown) => String(id ?? '').trim())
+					: [])
+			].filter((id) => /^\d+$/.test(id));
+			const uniqueIds = [...new Set(ids)];
+
 			sync.update((d) => {
 				const target = slot === 'p1' ? d.p1 : d.p2;
 				target.scoresaberId = data.player.scoresaberId;
-				target.platformIds = /^\d+$/.test(String(data.player.scoresaberId ?? '').trim())
-					? [String(data.player.scoresaberId).trim()]
-					: [];
+				target.platformIds = uniqueIds;
 				target.source = data.player.source;
 				target.name = data.player.name;
-				target.avatarUrl = data.player.avatarUrl;
+				target.avatarUrl = data.player.avatarUrl || DEFAULT_FALLBACK_AVATAR;
 				target.country = data.player.country;
 				target.globalRank = data.player.globalRank;
 				target.countryRank = data.player.countryRank;
@@ -291,12 +404,65 @@
 	}
 
 	function swapPlayers() {
+		++enrichSeq.p1;
+		++enrichSeq.p2;
+		const swapSlot = (s: PlayerSlot | null): PlayerSlot | null =>
+			s === 'p1' ? 'p2' : s === 'p2' ? 'p1' : null;
+		const swapResult = (r: PlayedMapResult): PlayedMapResult => ({
+			...r,
+			pickedBy: r.pickedBy === 'p1' ? 'p2' : r.pickedBy === 'p2' ? 'p1' : r.pickedBy,
+			p1: structuredClone(r.p2),
+			p2: structuredClone(r.p1),
+			winner: r.winner === 'p1' ? 'p2' : r.winner === 'p2' ? 'p1' : r.winner
+		});
+
 		sync.update((d) => {
 			const prevP1 = structuredClone(d.p1);
 			const prevP2 = structuredClone(d.p2);
 			d.p1 = { ...prevP2, id: 'p1' };
 			d.p2 = { ...prevP1, id: 'p2' };
+
+			for (const m of d.maps) {
+				m.actionedBy = swapSlot(m.actionedBy);
+				m.protectedBy = swapSlot(m.protectedBy);
+				m.winner = swapSlot(m.winner);
+			}
+
+			d.draftFlow.history = d.draftFlow.history.map((h) => ({
+				...h,
+				actor: swapSlot(h.actor),
+				prevActionedBy: swapSlot(h.prevActionedBy),
+				prevProtectedBy: swapSlot(h.prevProtectedBy)
+			}));
+
+			if (d.lastDraftEvent) {
+				d.lastDraftEvent = {
+					...d.lastDraftEvent,
+					by: swapSlot(d.lastDraftEvent.by)
+				};
+			}
+
+			d.mapEnd.currentResult = swapResult(d.mapEnd.currentResult);
+			d.mapEnd.history = d.mapEnd.history.map(swapResult);
+
+			const prevTel1 = structuredClone(d.gameplay.p1Telemetry);
+			const prevTel2 = structuredClone(d.gameplay.p2Telemetry);
+			d.gameplay.p1Telemetry = prevTel2;
+			d.gameplay.p2Telemetry = prevTel1;
+			if (d.gameplay.replaySide === 'left') d.gameplay.replaySide = 'right';
+			else if (d.gameplay.replaySide === 'right') d.gameplay.replaySide = 'left';
 		});
+
+		// Also swap local Map End & lookup inputs
+		[p1Query, p2Query] = [p2Query, p1Query];
+		[endP1Acc, endP2Acc] = [endP2Acc, endP1Acc];
+		[endP1Score, endP2Score] = [endP2Score, endP1Score];
+		[endP1Misses, endP2Misses] = [endP2Misses, endP1Misses];
+		[endP1BadCuts, endP2BadCuts] = [endP2BadCuts, endP1BadCuts];
+		[endP1Fc, endP2Fc] = [endP2Fc, endP1Fc];
+		if (endWinnerMode === 'p1') endWinnerMode = 'p2';
+		else if (endWinnerMode === 'p2') endWinnerMode = 'p1';
+
 		notify('Swapped Player 1 and Player 2');
 	}
 
@@ -404,8 +570,13 @@
 				map.status = 'picked';
 				map.actionedBy = cur.actor;
 				map.pickOrder = maxOrder + 1;
+				if (d.activeMapId !== map.id) {
+					d.gameplay.p1Telemetry = emptyTelemetry();
+					d.gameplay.p2Telemetry = emptyTelemetry();
+				}
 				d.activeMapId = map.id;
 				d.preview.mapId = map.id;
+				endMapId = map.id;
 				d.lastDraftEvent = {
 					seq: (d.lastDraftEvent?.seq ?? 0) + 1,
 					mapId: map.id,
@@ -422,8 +593,13 @@
 				map.status = 'tiebreaker';
 				map.actionedBy = null;
 				map.pickOrder = null;
+				if (d.activeMapId !== map.id) {
+					d.gameplay.p1Telemetry = emptyTelemetry();
+					d.gameplay.p2Telemetry = emptyTelemetry();
+				}
 				d.activeMapId = map.id;
 				d.preview.mapId = map.id;
+				endMapId = map.id;
 				d.lastDraftEvent = {
 					seq: (d.lastDraftEvent?.seq ?? 0) + 1,
 					mapId: map.id,
@@ -590,6 +766,15 @@
 		});
 	}
 
+	function reindexPickedMaps(maps: PoolMap[]) {
+		const picked = maps
+			.filter((m) => m.status === 'picked')
+			.sort((a, b) => (a.pickOrder ?? 999) - (b.pickOrder ?? 999));
+		picked.forEach((m, i) => {
+			m.pickOrder = i + 1;
+		});
+	}
+
 	function setMapPick(mapId: string, slot: PlayerSlot) {
 		sync.update((d) => {
 			const map = d.maps.find((m) => m.id === mapId);
@@ -600,8 +785,14 @@
 			}
 			map.status = 'picked';
 			map.actionedBy = slot;
+			reindexPickedMaps(d.maps);
+			if (d.activeMapId !== map.id) {
+				d.gameplay.p1Telemetry = emptyTelemetry();
+				d.gameplay.p2Telemetry = emptyTelemetry();
+			}
 			d.activeMapId = map.id;
 			d.preview.mapId = map.id;
+			d.draftFlow.currentStepIndex = computeSyncedFlowStepIndex(d.draftFlow, d.maps);
 			d.lastDraftEvent = {
 				seq: (d.lastDraftEvent?.seq ?? 0) + 1,
 				mapId,
@@ -609,6 +800,7 @@
 				by: slot
 			};
 		});
+		endMapId = mapId;
 	}
 
 	function setMapBan(mapId: string, slot: PlayerSlot) {
@@ -618,6 +810,9 @@
 			map.status = 'banned';
 			map.actionedBy = slot;
 			map.pickOrder = null;
+			map.protectedBy = null;
+			reindexPickedMaps(d.maps);
+			d.draftFlow.currentStepIndex = computeSyncedFlowStepIndex(d.draftFlow, d.maps);
 			d.lastDraftEvent = {
 				seq: (d.lastDraftEvent?.seq ?? 0) + 1,
 				mapId,
@@ -640,8 +835,14 @@
 			map.status = 'tiebreaker';
 			map.actionedBy = null;
 			map.pickOrder = null;
+			reindexPickedMaps(d.maps);
+			if (d.activeMapId !== map.id) {
+				d.gameplay.p1Telemetry = emptyTelemetry();
+				d.gameplay.p2Telemetry = emptyTelemetry();
+			}
 			d.activeMapId = map.id;
 			d.preview.mapId = map.id;
+			d.draftFlow.currentStepIndex = computeSyncedFlowStepIndex(d.draftFlow, d.maps);
 			d.lastDraftEvent = {
 				seq: (d.lastDraftEvent?.seq ?? 0) + 1,
 				mapId,
@@ -649,6 +850,7 @@
 				by: null
 			};
 		});
+		endMapId = mapId;
 	}
 
 	function clearMapDraft(mapId: string) {
@@ -661,13 +863,7 @@
 			map.protectedBy = null;
 			map.winner = null;
 			d.draftFlow.manualProtectsDone = false;
-			// Re-index remaining pick orders compactly
-			const picked = d.maps
-				.filter((m) => m.status === 'picked')
-				.sort((a, b) => (a.pickOrder ?? 99) - (b.pickOrder ?? 99));
-			picked.forEach((m, i) => {
-				m.pickOrder = i + 1;
-			});
+			reindexPickedMaps(d.maps);
 			d.draftFlow.currentStepIndex = computeSyncedFlowStepIndex(d.draftFlow, d.maps);
 			d.lastDraftEvent = {
 				seq: (d.lastDraftEvent?.seq ?? 0) + 1,
@@ -703,7 +899,15 @@
 			d.maps = QUALIFIERS_MAPS.map((m) => ({ ...m }));
 			d.activeMapId = d.maps[0]?.id ?? null;
 			d.preview.mapId = d.maps[0]?.id ?? null;
+			d.draftFlow.currentStepIndex = 0;
+			d.draftFlow.bkMapActionCount = 0;
+			d.draftFlow.manualProtectsDone = false;
+			d.draftFlow.history = [];
+			d.lastDraftEvent = null;
+			d.gameplay.p1Telemetry = emptyTelemetry();
+			d.gameplay.p2Telemetry = emptyTelemetry();
 		});
+		endMapId = QUALIFIERS_MAPS[0]?.id ?? '';
 		notify('Reloaded BSSC Qualifiers pool');
 	}
 
@@ -722,9 +926,12 @@
 			}
 
 			const enriched: PoolMap[] = [];
+			const usedIds = new Set<string>();
 			for (const s of rawSongs) {
-				const hash = String(s.hash ?? '').toUpperCase();
+				const hash = String(s.hash ?? '').trim().toUpperCase();
 				const reqDiff = s.difficulties?.[0] ?? { characteristic: 'Standard', name: 'ExpertPlus' };
+				const targetChar = String(reqDiff.characteristic ?? 'Standard').toLowerCase();
+				const targetDiff = normalizeDiff(reqDiff.name);
 				let meta: any = null;
 				if (hash.length === 40) {
 					try {
@@ -740,20 +947,37 @@
 				const diff =
 					ver?.diffs?.find(
 						(d: any) =>
-							d.characteristic === reqDiff.characteristic && d.difficulty === reqDiff.name
-					) ?? ver?.diffs?.[0];
+							String(d.characteristic ?? '').toLowerCase() === targetChar &&
+							normalizeDiff(d.difficulty) === targetDiff
+					) ??
+					ver?.diffs?.find((d: any) => normalizeDiff(d.difficulty) === targetDiff) ??
+					ver?.diffs?.[0];
 
-				const diffName = (diff?.difficulty ?? reqDiff.name ?? 'ExpertPlus') as PoolMap['difficulty'];
+				const characteristic = String(
+					diff?.characteristic ?? reqDiff.characteristic ?? 'Standard'
+				);
+				const diffName = normalizeDiff(diff?.difficulty ?? reqDiff.name ?? 'ExpertPlus');
+
+				let mapId = hash || `${s.songName || 'map'}-${enriched.length}`;
+				if (usedIds.has(mapId)) {
+					mapId = `${mapId}-${characteristic}-${diffName}`;
+					let suffix = 2;
+					while (usedIds.has(mapId)) {
+						mapId = `${hash || 'map'}-${characteristic}-${diffName}-${suffix++}`;
+					}
+				}
+				usedIds.add(mapId);
+
 				enriched.push({
-					id: hash || `${s.songName}-${enriched.length}`,
+					id: mapId,
 					hash,
 					key: meta?.id ?? '—',
 					songName: meta?.metadata?.songName ?? s.songName ?? 'Unknown Map',
 					songSubName: meta?.metadata?.songSubName ?? '',
 					songAuthorName: meta?.metadata?.songAuthorName ?? '',
 					levelAuthorName: meta?.metadata?.levelAuthorName ?? s.levelAuthorName ?? 'Unknown',
-					coverUrl: ver?.coverURL ?? '/saba-mark-white.png',
-					characteristic: diff?.characteristic ?? reqDiff.characteristic ?? 'Standard',
+					coverUrl: ver?.coverURL ?? DEFAULT_FALLBACK_AVATAR,
+					characteristic,
 					difficulty: diffName,
 					modifiers: [],
 					bpm: meta?.metadata?.bpm ?? 0,
@@ -778,9 +1002,14 @@
 				d.activeMapId = enriched[0]?.id ?? null;
 				d.preview.mapId = enriched[0]?.id ?? null;
 				d.draftFlow.currentStepIndex = 0;
+				d.draftFlow.bkMapActionCount = 0;
+				d.draftFlow.manualProtectsDone = false;
 				d.draftFlow.history = [];
 				d.lastDraftEvent = null;
+				d.gameplay.p1Telemetry = emptyTelemetry();
+				d.gameplay.p2Telemetry = emptyTelemetry();
 			});
+			endMapId = enriched[0]?.id ?? '';
 			notify(`Loaded ${enriched.length} maps from ${pl.playlistTitle || file.name}`);
 		} catch {
 			notify('Failed to parse .bplist file');
@@ -792,10 +1021,11 @@
 
 	// === WAITING COUNTDOWN CONTROLS ===
 	function setCountdownDuration(totalSec: number, autoStart = false) {
-		cdMinutes = Math.floor(totalSec / 60);
-		cdSeconds = totalSec % 60;
+		const safeSec = Math.max(0, Math.floor(Number.isFinite(totalSec) ? totalSec : 0));
+		cdMinutes = Math.floor(safeSec / 60);
+		cdSeconds = safeSec % 60;
 		sync.update((d) => {
-			d.waiting.countdown.remainingSeconds = totalSec;
+			d.waiting.countdown.remainingSeconds = safeSec;
 			d.waiting.countdown.running = autoStart;
 			d.waiting.countdown.startedAtMs = autoStart ? Date.now() : null;
 		});
@@ -820,14 +1050,20 @@
 	function buildPlayedResult(): PlayedMapResult {
 		const map =
 			sync.state.maps.find((m) => m.id === endMapId) ??
+			sync.state.maps.find((m) => m.id === sync.state.activeMapId) ??
 			sync.state.maps[0];
+
+		const p1Acc = Number(endP1Acc) || 0;
+		const p2Acc = Number(endP2Acc) || 0;
+		const p1Score = Math.round(Number(endP1Score) || 0);
+		const p2Score = Math.round(Number(endP2Score) || 0);
 
 		let winner: PlayedMapResult['winner'] = null;
 		if (endWinnerMode === 'auto') {
-			if (endP1Acc > endP2Acc) winner = 'p1';
-			else if (endP2Acc > endP1Acc) winner = 'p2';
-			else if (endP1Score > endP2Score) winner = 'p1';
-			else if (endP2Score > endP1Score) winner = 'p2';
+			if (p1Score > p2Score) winner = 'p1';
+			else if (p2Score > p1Score) winner = 'p2';
+			else if (p1Acc > p2Acc) winner = 'p1';
+			else if (p2Acc > p1Acc) winner = 'p2';
 			else winner = 'draw';
 		} else {
 			winner = endWinnerMode;
@@ -847,19 +1083,19 @@
 			levelAuthorName: map?.levelAuthorName ?? '',
 			difficulty: map?.difficulty ?? 'ExpertPlus',
 			modifiers: [...(map?.modifiers ?? [])],
-			coverUrl: map?.coverUrl ?? '/saba-mark-white.png',
+			coverUrl: map?.coverUrl ?? DEFAULT_FALLBACK_AVATAR,
 			key: map?.key ?? '—',
 			pickedBy,
 			p1: {
-				accuracy: Number(endP1Acc) || 0,
-				score: Math.round(Number(endP1Score) || 0),
+				accuracy: p1Acc,
+				score: p1Score,
 				misses: Math.max(0, Math.round(Number(endP1Misses) || 0)),
 				badCuts: Math.max(0, Math.round(Number(endP1BadCuts) || 0)),
 				fullCombo: endP1Fc
 			},
 			p2: {
-				accuracy: Number(endP2Acc) || 0,
-				score: Math.round(Number(endP2Score) || 0),
+				accuracy: p2Acc,
+				score: p2Score,
 				misses: Math.max(0, Math.round(Number(endP2Misses) || 0)),
 				badCuts: Math.max(0, Math.round(Number(endP2BadCuts) || 0)),
 				fullCombo: endP2Fc
@@ -890,6 +1126,49 @@
 			}
 		});
 		notify(opts.addPoint ? 'Map result recorded & score updated' : 'Map End screen updated');
+	}
+
+	function removeHistoryEntry(idx: number) {
+		sync.update((d) => {
+			const [removed] = d.mapEnd.history.splice(idx, 1);
+			if (!removed) return;
+
+			if (removed.winner === 'p1') {
+				d.p1.score = Math.max(0, d.p1.score - 1);
+			} else if (removed.winner === 'p2') {
+				d.p2.score = Math.max(0, d.p2.score - 1);
+			}
+
+			const poolMap = d.maps.find((m) => m.id === removed.mapId);
+			if (poolMap) {
+				const latestForMap = [...d.mapEnd.history]
+					.reverse()
+					.find((h) => h.mapId === removed.mapId);
+				poolMap.winner =
+					latestForMap && (latestForMap.winner === 'p1' || latestForMap.winner === 'p2')
+						? latestForMap.winner
+						: null;
+			}
+
+			if (d.mapEnd.history.length > 0) {
+				d.mapEnd.currentResult = d.mapEnd.history[d.mapEnd.history.length - 1];
+			}
+		});
+		notify('Removed map from series log & adjusted score');
+	}
+
+	function clearSeriesLog() {
+		sync.update((d) => {
+			for (const entry of d.mapEnd.history) {
+				if (entry.winner === 'p1') d.p1.score = Math.max(0, d.p1.score - 1);
+				else if (entry.winner === 'p2') d.p2.score = Math.max(0, d.p2.score - 1);
+			}
+			d.mapEnd.history = [];
+			for (const m of d.maps) {
+				m.winner = null;
+			}
+		});
+		notify('Cleared series map history & adjusted score');
 	}
 
 	// === BEATKHANA! ACTIONS ===
@@ -1051,8 +1330,15 @@
 		}
 		loadingUpcoming = true;
 		try {
+			const token = sync.state.beatkhana.authToken.trim();
+			const authHeader = token
+				? token.startsWith('Bearer ')
+					? token
+					: `Bearer ${token}`
+				: undefined;
 			const res = await fetch(
-				`/api/beatkhana/upcoming?slug=${encodeURIComponent(slug)}&apiUrl=${encodeURIComponent(sync.state.beatkhana.apiUrl)}`
+				`/api/beatkhana/upcoming?slug=${encodeURIComponent(slug)}&apiUrl=${encodeURIComponent(sync.state.beatkhana.apiUrl)}`,
+				{ headers: authHeader ? { Authorization: authHeader } : undefined }
 			);
 			const data = await res.json();
 			if (!res.ok) {
@@ -1081,27 +1367,63 @@
 		const t1 = side1?.team;
 		const t2 = side2?.team;
 		if (!t1 || !t2) return;
+		const p1Name = dName(t1);
+		const p2Name = dName(t2);
 		sync.update((d) => {
 			if (match.matchType || match.bracketName) {
 				d.roundName = String(match.matchType || match.bracketName);
 			}
-			d.p1.name = dName(t1);
-			d.p1.avatarUrl = t1.isSolo ? t1.captain?.avatarUrl || d.p1.avatarUrl : t1.imageUrl || d.p1.avatarUrl;
-			d.p1.country = t1.captain?.ssCountry || t1.captain?.blCountry || t1.captain?.country || d.p1.country;
+			if (typeof match.maxScore === 'number' && match.maxScore > 0) {
+				d.bestOf = match.maxScore * 2 - 1;
+			}
+			d.p1.name = p1Name;
+			d.p1.avatarUrl =
+				(t1.isSolo ? t1.captain?.avatarUrl || t1.imageUrl : t1.imageUrl || t1.captain?.avatarUrl) ||
+				DEFAULT_FALLBACK_AVATAR;
+			d.p1.country = (
+				t1.captain?.ssCountry ||
+				t1.captain?.blCountry ||
+				t1.captain?.country ||
+				'XX'
+			)
+				.toString()
+				.toUpperCase();
+			d.p1.scoresaberId = side1?.platformId ?? '';
+			d.p1.platformIds = side1?.platformIds ?? [];
+			d.p1.source = side1?.platformSource ?? 'scoresaber';
+			d.p1.seed = typeof t1.seed === 'number' ? t1.seed : 1;
+			d.p1.score = side1?.points ?? 0;
 			d.p1.globalRank = 0;
 			d.p1.countryRank = 0;
 			d.p1.pp = 0;
 
-			d.p2.name = dName(t2);
-			d.p2.avatarUrl = t2.isSolo ? t2.captain?.avatarUrl || d.p2.avatarUrl : t2.imageUrl || d.p2.avatarUrl;
-			d.p2.country = t2.captain?.ssCountry || t2.captain?.blCountry || t2.captain?.country || d.p2.country;
+			d.p2.name = p2Name;
+			d.p2.avatarUrl =
+				(t2.isSolo ? t2.captain?.avatarUrl || t2.imageUrl : t2.imageUrl || t2.captain?.avatarUrl) ||
+				DEFAULT_FALLBACK_AVATAR;
+			d.p2.country = (
+				t2.captain?.ssCountry ||
+				t2.captain?.blCountry ||
+				t2.captain?.country ||
+				'XX'
+			)
+				.toString()
+				.toUpperCase();
+			d.p2.scoresaberId = side2?.platformId ?? '';
+			d.p2.platformIds = side2?.platformIds ?? [];
+			d.p2.source = side2?.platformSource ?? 'scoresaber';
+			d.p2.seed = typeof t2.seed === 'number' ? t2.seed : 2;
+			d.p2.score = side2?.points ?? 0;
 			d.p2.globalRank = 0;
 			d.p2.countryRank = 0;
 			d.p2.pp = 0;
+
+			d.gameplay.p1Telemetry = emptyTelemetry();
+			d.gameplay.p2Telemetry = emptyTelemetry();
 		});
-		if (side1?.platformId || t1) enrichPlayerStats('p1', side1?.platformId || dName(t1));
-		if (side2?.platformId || t2) enrichPlayerStats('p2', side2?.platformId || dName(t2));
-		notify(`Loaded ${dName(t1)} vs ${dName(t2)} into Waiting screen`);
+		if (side1?.platformId || t1) enrichPlayerStats('p1', side1?.platformId || p1Name, p1Name);
+		if (side2?.platformId || t2) enrichPlayerStats('p2', side2?.platformId || p2Name, p2Name);
+		notify(`Loaded ${p1Name} vs ${p2Name} into Waiting screen`);
 	}
 
 	function dName(team: any): string {
@@ -1116,13 +1438,30 @@
 		return `${dName(side1?.team)} vs ${dName(side2?.team)}`;
 	}
 
+	async function waitForInitialSync(timeoutMs = 800): Promise<void> {
+		if (sync.synced) return;
+		await new Promise<void>((resolve) => {
+			const start = performance.now();
+			const check = setInterval(() => {
+				if (sync.synced || performance.now() - start >= timeoutMs) {
+					clearInterval(check);
+					resolve();
+				}
+			}, 15);
+		});
+	}
+
 	async function hydrateBeatKhanaCredentialsAndOAuth() {
 		// 1. Load persisted BeatKhana credentials (server beatkhana.config.json -> localStorage -> .env)
+		const [diskRes] = await Promise.all([
+			fetch('/api/beatkhana/config').catch(() => null),
+			waitForInitialSync()
+		]);
+
 		let diskCfg: Record<string, any> | null = null;
 		try {
-			const res = await fetch('/api/beatkhana/config');
-			if (res.ok) {
-				const data = await res.json();
+			if (diskRes && diskRes.ok) {
+				const data = await diskRes.json();
 				if (data?.found && data.config) diskCfg = data.config;
 			}
 		} catch {
@@ -1236,9 +1575,13 @@
 			return;
 		}
 
-		// 3. Auto-connect BeatKhana bridge if Live Mode is enabled
-		if (sync.state.beatkhana.enabled && sync.state.beatkhana.authToken) {
-			bkBridge.connect($state.snapshot(sync.state.beatkhana));
+		// 3. Auto-connect BeatKhana bridge if Live Mode is enabled (supports both authed overlay and public matchGuid)
+		const bk = sync.state.beatkhana;
+		const canConnect =
+			(Boolean(bk.tournamentGuid && bk.overlayGuid) && Boolean(bk.authToken)) ||
+			Boolean(bk.matchGuid);
+		if (bk.enabled && canConnect) {
+			bkBridge.connect($state.snapshot(bk));
 		}
 	}
 
@@ -1248,8 +1591,8 @@
 		hydrateBeatKhanaCredentialsAndOAuth();
 
 		const onKey = (e: KeyboardEvent) => {
-			if (!e.altKey) return;
-			const match = SCENES.find((s) => s.key === e.key);
+			if (!e.altKey || e.ctrlKey || e.metaKey) return;
+			const match = SCENES.find((s) => e.code === `Digit${s.key}` || s.key === e.key);
 			if (match) {
 				e.preventDefault();
 				sync.setScene(match.id);
@@ -1258,6 +1601,8 @@
 		window.addEventListener('keydown', onKey);
 		return () => {
 			window.removeEventListener('keydown', onKey);
+			if (toastTimer) clearTimeout(toastTimer);
+			if (telemetryFlushTimer) clearTimeout(telemetryFlushTimer);
 			bkBridge.disconnect();
 			sync.destroy();
 		};
@@ -1297,10 +1642,10 @@
 				class="btn danger"
 				onclick={() => {
 					const savedBk = structuredClone($state.snapshot(sync.state.beatkhana));
-					sync.resetAll();
-					sync.update((d) => {
-						d.beatkhana = savedBk;
+					sync.resetAll((fresh) => {
+						fresh.beatkhana = savedBk;
 					});
+					endMapId = sync.state.activeMapId ?? sync.state.maps[0]?.id ?? '';
 					notify('Reset match state (kept saved BeatKhana! credentials)');
 				}}
 			>
@@ -1650,6 +1995,10 @@
 										class="act-btn"
 										onclick={() => {
 											sync.update((d) => {
+												if (d.activeMapId !== map.id) {
+													d.gameplay.p1Telemetry = emptyTelemetry();
+													d.gameplay.p2Telemetry = emptyTelemetry();
+												}
 												d.activeMapId = map.id;
 												d.preview.mapId = map.id;
 											});
@@ -1892,12 +2241,15 @@
 									<span>Seed #</span>
 									<input
 										type="number"
+										min="0"
 										value={sync.state.p1.seed}
 										oninput={(e) => {
-											const v = Number((e.target as HTMLInputElement).value) || 1;
-											sync.update((d) => {
-												d.p1.seed = v;
-											});
+											const parsed = parseInt((e.target as HTMLInputElement).value, 10);
+											if (Number.isFinite(parsed) && parsed >= 0) {
+												sync.update((d) => {
+													d.p1.seed = parsed;
+												});
+											}
 										}}
 									/>
 								</label>
@@ -1909,14 +2261,12 @@
 									<input
 										type="text"
 										placeholder="https://... or upload an image"
-										value={sync.state.p1.avatarUrl.startsWith('data:') ? '' : sync.state.p1.avatarUrl}
+										value={sync.state.p1.avatarUrl.startsWith('data:') || sync.state.p1.avatarUrl === DEFAULT_FALLBACK_AVATAR ? '' : sync.state.p1.avatarUrl}
 										oninput={(e) => {
 											const v = (e.target as HTMLInputElement).value.trim();
-											if (v) {
-												sync.update((d) => {
-													d.p1.avatarUrl = v;
-												});
-											}
+											sync.update((d) => {
+												d.p1.avatarUrl = v || DEFAULT_FALLBACK_AVATAR;
+											});
 										}}
 									/>
 									<label class="btn file-btn">
@@ -1986,12 +2336,15 @@
 									<span>Seed #</span>
 									<input
 										type="number"
+										min="0"
 										value={sync.state.p2.seed}
 										oninput={(e) => {
-											const v = Number((e.target as HTMLInputElement).value) || 2;
-											sync.update((d) => {
-												d.p2.seed = v;
-											});
+											const parsed = parseInt((e.target as HTMLInputElement).value, 10);
+											if (Number.isFinite(parsed) && parsed >= 0) {
+												sync.update((d) => {
+													d.p2.seed = parsed;
+												});
+											}
 										}}
 									/>
 								</label>
@@ -2003,14 +2356,12 @@
 									<input
 										type="text"
 										placeholder="https://... or upload an image"
-										value={sync.state.p2.avatarUrl.startsWith('data:') ? '' : sync.state.p2.avatarUrl}
+										value={sync.state.p2.avatarUrl.startsWith('data:') || sync.state.p2.avatarUrl === DEFAULT_FALLBACK_AVATAR ? '' : sync.state.p2.avatarUrl}
 										oninput={(e) => {
 											const v = (e.target as HTMLInputElement).value.trim();
-											if (v) {
-												sync.update((d) => {
-													d.p2.avatarUrl = v;
-												});
-											}
+											sync.update((d) => {
+												d.p2.avatarUrl = v || DEFAULT_FALLBACK_AVATAR;
+											});
 										}}
 									/>
 									<label class="btn file-btn">
@@ -2064,7 +2415,8 @@
 							</label>
 							<button
 								class="btn"
-								onclick={() => setCountdownDuration(cdMinutes * 60 + cdSeconds, false)}
+								onclick={() =>
+									setCountdownDuration((Number(cdMinutes) || 0) * 60 + (Number(cdSeconds) || 0), false)}
 							>
 								Set Timer
 							</button>
@@ -2279,15 +2631,7 @@
 							<p class="muted">Enter map accuracies and scores, then push to the Map End scene.</p>
 						</div>
 						<div class="head-actions">
-							<button
-								class="btn"
-								onclick={() => {
-									sync.update((d) => {
-										d.mapEnd.history = [];
-									});
-									notify('Cleared series map history');
-								}}
-							>
+							<button class="btn" onclick={clearSeriesLog}>
 								Clear Series Log
 							</button>
 						</div>
@@ -2306,7 +2650,7 @@
 						<label class="field">
 							<span>Winner Determination</span>
 							<select bind:value={endWinnerMode}>
-								<option value="auto">Auto (higher accuracy)</option>
+								<option value="auto">Auto (higher score)</option>
 								<option value="p1">Force {sync.state.p1.name} (P1)</option>
 								<option value="p2">Force {sync.state.p2.name} (P2)</option>
 								<option value="draw">Draw</option>
@@ -2409,11 +2753,7 @@
 										</span>
 										<button
 											class="act-btn ban"
-											onclick={() => {
-												sync.update((d) => {
-													d.mapEnd.history.splice(idx, 1);
-												});
-											}}
+											onclick={() => removeHistoryEntry(idx)}
 										>
 											Remove
 										</button>
