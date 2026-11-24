@@ -192,7 +192,8 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		}
 
 		const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-		const wsUrl = `${protocol}//${window.location.host}/ws`;
+		const wsPath = role === 'control' ? '/control/ws' : '/ws';
+		const wsUrl = `${protocol}//${window.location.host}${wsPath}`;
 
 		try {
 			socket = new WebSocket(wsUrl);

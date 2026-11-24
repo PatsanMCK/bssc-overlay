@@ -17,7 +17,7 @@
 		</div>
 
 		<div class="hub-links">
-			<a class="hub-btn primary" href="/control">
+			<a class="hub-btn primary" href="/control" data-sveltekit-reload>
 				<span class="btn-title display">Control Desk</span>
 				<span class="btn-desc">Switch scenes, run picks/bans/protects, preview videos & push map results</span>
 			</a>
