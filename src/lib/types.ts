@@ -42,6 +42,14 @@ export interface DraftFlowState {
 	flipped: boolean;
 	autoTiebreaker: boolean;
 	history: DraftHistoryEntry[];
+	/** BeatKhana! match GUID currently synced with this flow */
+	bkMatchGuid?: string | null;
+	/** BeatKhana! flow signature (`${guid}:${parts.join(',')}`) so repeated updates don't clobber manual edits */
+	bkFlowSignature?: string | null;
+	/** Count of BeatKhana! map-draft actions (`mapPick`, `mapBan`, `tiebreaker`) recorded on the match */
+	bkMapActionCount?: number;
+	/** Operator skipped remaining manual protects so the flow can jump to BeatKhana's current step */
+	manualProtectsDone?: boolean;
 }
 
 export interface PlayerInfo {

@@ -7,6 +7,8 @@
 	import {
 		DRAFT_FLOW_PRESETS,
 		canApplyStepToMap,
+		computeSyncedFlowStepIndex,
+		countRemainingManualProtects,
 		createDraftFlowFromPreset,
 		formatStepShort,
 		getCurrentStep,
@@ -164,6 +166,10 @@
 
 	const effectiveFlowSteps = $derived(getEffectiveSteps(sync.state.draftFlow));
 	const activeFlowStep = $derived(getCurrentStep(sync.state.draftFlow));
+	const remainingManualProtects = $derived(
+		countRemainingManualProtects(sync.state.draftFlow, sync.state.maps)
+	);
+	const hasLeadingProtects = $derived(sync.state.draftFlow.steps[0]?.action === 'protect');
 	const isFlowComplete = $derived(
 		effectiveFlowSteps.length > 0 &&
 			sync.state.draftFlow.currentStepIndex >= effectiveFlowSteps.length
@@ -306,20 +312,34 @@
 		const preset = DRAFT_FLOW_PRESETS.find((p) => p.id === presetId);
 		if (!preset) return;
 		sync.update((d) => {
-			for (const m of d.maps) {
-				m.status = 'available';
-				m.actionedBy = null;
-				m.pickOrder = null;
-				m.protectedBy = null;
-				m.winner = null;
+			if (!d.beatkhana.enabled) {
+				for (const m of d.maps) {
+					m.status = 'available';
+					m.actionedBy = null;
+					m.pickOrder = null;
+					m.protectedBy = null;
+					m.winner = null;
+				}
+				d.lastDraftEvent = null;
 			}
+			const prevBkMatchGuid = d.draftFlow.bkMatchGuid ?? null;
+			const prevBkFlowSig = d.draftFlow.bkFlowSignature ?? null;
+			const prevBkMapActions = d.draftFlow.bkMapActionCount ?? 0;
 			d.bestOf = preset.bestOf;
-			d.draftFlow = createDraftFlowFromPreset(
-				preset.id,
-				d.draftFlow.flipped,
-				d.draftFlow.autoTiebreaker
-			);
-			d.lastDraftEvent = null;
+			d.draftFlow = {
+				...createDraftFlowFromPreset(
+					preset.id,
+					d.draftFlow.flipped,
+					d.draftFlow.autoTiebreaker
+				),
+				bkMatchGuid: prevBkMatchGuid,
+				bkFlowSignature: prevBkFlowSig,
+				bkMapActionCount: prevBkMapActions,
+				manualProtectsDone: false
+			};
+			d.draftFlow.currentStepIndex = d.beatkhana.enabled
+				? computeSyncedFlowStepIndex(d.draftFlow, d.maps)
+				: 0;
 		});
 		notify(`Selected flow: ${preset.name}`);
 	}
@@ -412,11 +432,12 @@
 				};
 			}
 
-			d.draftFlow.currentStepIndex = idx + 1;
+			const syncedNext = computeSyncedFlowStepIndex(d.draftFlow, d.maps);
+			d.draftFlow.currentStepIndex = Math.max(idx + 1, syncedNext);
 
 			// Auto-assign Tiebreaker if enabled and next step is TB with exactly 1 available map left
 			const nextStep = steps[d.draftFlow.currentStepIndex];
-			if (d.draftFlow.autoTiebreaker && nextStep?.action === 'tiebreaker') {
+			if (!d.beatkhana.enabled && d.draftFlow.autoTiebreaker && nextStep?.action === 'tiebreaker') {
 				const remaining = d.maps.filter((m) => m.status === 'available');
 				if (remaining.length === 1) {
 					const tbMap = remaining[0];
@@ -452,6 +473,9 @@
 					map.actionedBy = last.prevActionedBy;
 					map.pickOrder = last.prevPickOrder;
 					map.protectedBy = last.prevProtectedBy;
+				}
+				if (last.action === 'protect') {
+					d.draftFlow.manualProtectsDone = false;
 				}
 				d.draftFlow.currentStepIndex = last.stepIndex;
 				return last;
@@ -547,6 +571,7 @@
 			if (!map) return;
 			if (map.protectedBy === slot) {
 				map.protectedBy = null;
+				d.draftFlow.manualProtectsDone = false;
 			} else {
 				map.protectedBy = slot;
 				// Protecting a banned map clears the ban
@@ -555,6 +580,7 @@
 					map.actionedBy = null;
 				}
 			}
+			d.draftFlow.currentStepIndex = computeSyncedFlowStepIndex(d.draftFlow, d.maps);
 			d.lastDraftEvent = {
 				seq: (d.lastDraftEvent?.seq ?? 0) + 1,
 				mapId,
@@ -634,6 +660,7 @@
 			map.pickOrder = null;
 			map.protectedBy = null;
 			map.winner = null;
+			d.draftFlow.manualProtectsDone = false;
 			// Re-index remaining pick orders compactly
 			const picked = d.maps
 				.filter((m) => m.status === 'picked')
@@ -641,6 +668,7 @@
 			picked.forEach((m, i) => {
 				m.pickOrder = i + 1;
 			});
+			d.draftFlow.currentStepIndex = computeSyncedFlowStepIndex(d.draftFlow, d.maps);
 			d.lastDraftEvent = {
 				seq: (d.lastDraftEvent?.seq ?? 0) + 1,
 				mapId,
@@ -660,6 +688,8 @@
 				m.winner = null;
 			}
 			d.draftFlow.currentStepIndex = 0;
+			d.draftFlow.bkMapActionCount = 0;
+			d.draftFlow.manualProtectsDone = false;
 			d.draftFlow.history = [];
 			d.lastDraftEvent = null;
 		});
@@ -1379,12 +1409,15 @@
 									value={sync.state.draftFlow.presetId}
 									onchange={(e) => {
 										const val = (e.target as HTMLSelectElement).value;
-										if (val !== 'custom') selectFlowPreset(val);
+										if (val !== 'custom' && val !== 'beatkhana') selectFlowPreset(val);
 									}}
 								>
 									{#each DRAFT_FLOW_PRESETS as preset}
 										<option value={preset.id}>{preset.name}</option>
 									{/each}
+									{#if sync.state.draftFlow.presetId === 'beatkhana'}
+										<option value="beatkhana">{sync.state.draftFlow.flowName} ({sync.state.draftFlow.steps.length} steps)</option>
+									{/if}
 									{#if sync.state.draftFlow.presetId === 'custom'}
 										<option value="custom">Custom Match Flow ({sync.state.draftFlow.steps.length} steps)</option>
 									{/if}
@@ -1392,6 +1425,48 @@
 							</label>
 
 							<div class="flow-toggles">
+								{#if remainingManualProtects > 0}
+									<button
+										class="btn primary"
+										onclick={() => {
+											sync.update((d) => {
+												d.draftFlow.manualProtectsDone = true;
+												d.draftFlow.currentStepIndex = computeSyncedFlowStepIndex(
+													d.draftFlow,
+													d.maps
+												);
+											});
+											notify('Skipped remaining manual protects & synced to BeatKhana step');
+										}}
+										title="Jump directly to BeatKhana's current step without waiting for manual protects"
+									>
+										Skip Protects ({remainingManualProtects} left)
+									</button>
+								{/if}
+
+								{#if sync.state.draftFlow.presetId === 'beatkhana' && !hasLeadingProtects}
+									<button
+										class="btn"
+										onclick={() => {
+											sync.update((d) => {
+												d.draftFlow.steps = [
+													{ actor: 'p1', action: 'protect' },
+													{ actor: 'p2', action: 'protect' },
+													...d.draftFlow.steps
+												];
+												d.draftFlow.manualProtectsDone = false;
+												d.draftFlow.currentStepIndex = computeSyncedFlowStepIndex(
+													d.draftFlow,
+													d.maps
+												);
+											});
+											notify('Added manual P1/P2 Protect steps before BeatKhana flow');
+										}}
+									>
+										+ Add P1/P2 Protects
+									</button>
+								{/if}
+
 								<button
 									class="btn"
 									class:active-toggle={sync.state.draftFlow.flipped}

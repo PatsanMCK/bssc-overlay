@@ -33,14 +33,18 @@
 		return {
 			slot: currentStep.actor,
 			action: currentStep.action,
-			playerName: actor ? actor.name : 'Decider',
+			playerName: actor
+				? actor.name
+				: currentStep.action === 'tiebreaker'
+					? 'Decider'
+					: 'Next Player',
 			actionLabel: formatActionVerb(currentStep.action)
 		};
 	});
 
 	function stepShortLabel(action: DraftActionType, actor: PlayerSlot | null) {
 		if (action === 'tiebreaker') return 'TB';
-		const prefix = actor === 'p1' ? 'P1' : 'P2';
+		const prefix = actor === 'p1' ? 'P1' : actor === 'p2' ? 'P2' : 'TBD';
 		const tag = action === 'protect' ? 'PROT' : action === 'ban' ? 'BAN' : 'PICK';
 		return `${prefix} ${tag}`;
 	}

@@ -1,3 +1,4 @@
+import { computeSyncedFlowStepIndex, parseBeatKhanaFlowSteps } from '$lib/draftFlows';
 import type { OverlayState, PlayedMapResult, PlayerSlot, PoolMap } from '$lib/types';
 
 export interface ReplayDetection {
@@ -122,7 +123,10 @@ function emptyTelemetry() {
  * - BeatKhana! 2026 schema: `match.teams` array + `match.side1TeamGuid`
  * - Legacy schema: `match.sides.team1` / `match.sides.team2`
  */
-export function resolveMatchSides(match: any): {
+export function resolveMatchSides(
+	match: any,
+	side1Override?: string | null
+): {
 	side1: ResolvedTeamSlot | null;
 	side2: ResolvedTeamSlot | null;
 } {
@@ -137,8 +141,9 @@ export function resolveMatchSides(match: any): {
 		let first = sorted[0];
 		let second = sorted[1] ?? null;
 
-		if (match.side1TeamGuid && sorted.length >= 2) {
-			const s1 = String(match.side1TeamGuid);
+		const side1Guid = side1Override ?? match.side1TeamGuid;
+		if (side1Guid && sorted.length >= 2) {
+			const s1 = String(side1Guid);
 			const matchIdx = sorted.findIndex(
 				(t) => String(t?.teamGuid ?? t?.team?.guid ?? '') === s1
 			);
@@ -421,9 +426,32 @@ export function applyBeatKhanaOverlayToState(
 	const match = bkPayload?.match ?? bkPayload?.detail?.match;
 	if (!match) return { p1EnrichQuery: null, p2EnrichQuery: null };
 
-	const { side1, side2 } = resolveMatchSides(match);
+	const side1Override =
+		bkPayload?.detail?.operations?.side1TeamGuid ??
+		bkPayload?.matchOperationsState?.side1TeamGuid ??
+		match?.side1TeamGuid ??
+		null;
+	const { side1, side2 } = resolveMatchSides(match, side1Override);
 	const team1Guid = side1?.teamGuid ?? null;
 	const team2Guid = side2?.teamGuid ?? null;
+
+	const incomingMatchGuid = match?.guid ? String(match.guid) : null;
+	const isSameMatch =
+		Boolean(incomingMatchGuid) && incomingMatchGuid === (draft.draftFlow.bkMatchGuid ?? null);
+	if (!isSameMatch && incomingMatchGuid) {
+		draft.draftFlow.bkMatchGuid = incomingMatchGuid;
+		draft.draftFlow.bkFlowSignature = null;
+		draft.draftFlow.bkMapActionCount = 0;
+		draft.draftFlow.manualProtectsDone = false;
+		draft.draftFlow.history = [];
+	}
+
+	const bkFlowRecord =
+		bkPayload?.detail?.picksBansFlow ??
+		bkPayload?.assignedPicksBansFlow ??
+		bkPayload?.picksBansFlow ??
+		match?.picksBansFlow ??
+		null;
 
 	// Round & Best-Of
 	if (match.matchType) {
@@ -514,6 +542,27 @@ export function applyBeatKhanaOverlayToState(
 	const rawPoolMaps: any[] = Array.isArray(match.mapPool?.maps) ? match.mapPool.maps : [];
 	const bkPicksBans: any[] = Array.isArray(match.picksBans) ? match.picksBans : [];
 
+	const isProtectAction = (pb: any) =>
+		Boolean(pb?.isProtect) || String(pb?.actionType ?? '').toLowerCase().includes('protect');
+	const isPickAction = (pb: any) =>
+		Boolean(pb?.isPick) || String(pb?.actionType ?? '').toLowerCase() === 'mappick';
+	const isBanAction = (pb: any) =>
+		Boolean(pb?.isBan) || String(pb?.actionType ?? '').toLowerCase() === 'mapban';
+	const isTbAction = (pb: any) =>
+		Boolean(pb?.isTB) || String(pb?.actionType ?? '').toLowerCase().includes('tiebreaker');
+
+	const resolveActor = (pb: any): PlayerSlot | null => {
+		if (!pb) return null;
+		const actorGuid = String(pb.actionerGuid ?? pb.actioner?.guid ?? '');
+		if (team1Guid && actorGuid === team1Guid) return 'p1';
+		if (team2Guid && actorGuid === team2Guid) return 'p2';
+		return null;
+	};
+
+	const bkMapActions = bkPicksBans
+		.filter((pb) => isPickAction(pb) || isBanAction(pb) || isTbAction(pb))
+		.sort((a, b) => Number(a?.flowOrder ?? 0) - Number(b?.flowOrder ?? 0));
+
 	if (rawPoolMaps.length > 0) {
 		if (match.mapPool?.name) {
 			draft.poolName = String(match.mapPool.name);
@@ -522,6 +571,7 @@ export function applyBeatKhanaOverlayToState(
 		const sortedEntries = [...rawPoolMaps].sort(
 			(a, b) => Number(a?.sequence ?? 0) - Number(b?.sequence ?? 0)
 		);
+		const prevById = new Map(draft.maps.map((m) => [m.id, m]));
 		const prevByHash = new Map(draft.maps.map((m) => [m.hash.toUpperCase(), m]));
 
 		const mapped: PoolMap[] = sortedEntries.map((entry, idx) => {
@@ -529,7 +579,7 @@ export function applyBeatKhanaOverlayToState(
 			const m = entry?.map ?? entry;
 			const mapGuid = String(entry?.mapGuid ?? m?.guid ?? entry?.guid ?? m?.hash ?? idx);
 			const hash = String(m?.hash ?? '').toUpperCase();
-			const existing = hash ? prevByHash.get(hash) : undefined;
+			const existing = prevById.get(mapGuid) ?? (hash ? prevByHash.get(hash) : undefined);
 
 			const actionsForMap = bkPicksBans.filter(
 				(pb) =>
@@ -537,25 +587,8 @@ export function applyBeatKhanaOverlayToState(
 					(hash && String(pb?.map?.hash ?? '').toUpperCase() === hash)
 			);
 
-			const isProtectAction = (pb: any) =>
-				Boolean(pb?.isProtect) || String(pb?.actionType ?? '').toLowerCase().includes('protect');
-			const isPickAction = (pb: any) =>
-				Boolean(pb?.isPick) || String(pb?.actionType ?? '').toLowerCase() === 'mappick';
-			const isBanAction = (pb: any) =>
-				Boolean(pb?.isBan) || String(pb?.actionType ?? '').toLowerCase() === 'mapban';
-			const isTbAction = (pb: any) =>
-				Boolean(pb?.isTB) || String(pb?.actionType ?? '').toLowerCase().includes('tiebreaker');
-
 			const protectAction = actionsForMap.find(isProtectAction);
 			const mainAction = actionsForMap.find((pb) => isPickAction(pb) || isBanAction(pb) || isTbAction(pb));
-
-			const resolveActor = (pb: any): PlayerSlot | null => {
-				if (!pb) return null;
-				const actorGuid = String(pb.actionerGuid ?? pb.actioner?.guid ?? '');
-				if (team1Guid && actorGuid === team1Guid) return 'p1';
-				if (team2Guid && actorGuid === team2Guid) return 'p2';
-				return null;
-			};
 
 			let status: PoolMap['status'] = 'available';
 			if (isTbAction(mainAction)) status = 'tiebreaker';
@@ -591,7 +624,9 @@ export function applyBeatKhanaOverlayToState(
 				status,
 				actionedBy: resolveActor(mainAction),
 				pickOrder: isPickAction(mainAction) ? Number(mainAction?.flowOrder ?? null) : null,
-				protectedBy: resolveActor(protectAction),
+				// Preserve manual operator protects across same-match updates when BeatKhana doesn't have protects
+				protectedBy:
+					resolveActor(protectAction) ?? (isSameMatch ? (existing?.protectedBy ?? null) : null),
 				winner: existing?.winner ?? null,
 				previewFile: existing?.previewFile ?? null
 			};
@@ -611,11 +646,46 @@ export function applyBeatKhanaOverlayToState(
 			draft.activeMapId = firstPicked?.id ?? null;
 			draft.preview.mapId = firstPicked?.id ?? null;
 		}
-		draft.draftFlow.currentStepIndex = Math.min(
-			bkPicksBans.length,
-			draft.draftFlow.steps.length
-		);
 	}
+
+	// Import Match Flow from BeatKhana when assigned to the match, keeping leading manual protects
+	const rawFlowParts = Array.isArray(bkFlowRecord?.picksBansFlow)
+		? bkFlowRecord.picksBansFlow
+		: null;
+	if (rawFlowParts && rawFlowParts.length > 0) {
+		const resolvedDynamicActors = bkMapActions.map((pb) => resolveActor(pb));
+		const bkSteps = parseBeatKhanaFlowSteps(rawFlowParts, resolvedDynamicActors);
+		if (bkSteps.length > 0) {
+			const sig = `${bkFlowRecord?.guid ?? 'bk'}:${rawFlowParts.join(',')}`;
+			if (draft.draftFlow.bkFlowSignature !== sig) {
+				const leadingProtects: typeof draft.draftFlow.steps = [];
+				for (const st of draft.draftFlow.steps) {
+					if (st.action === 'protect') leadingProtects.push({ ...st });
+					else break;
+				}
+				draft.draftFlow.steps = [...leadingProtects, ...bkSteps];
+				draft.draftFlow.presetId = 'beatkhana';
+				draft.draftFlow.flowName = bkFlowRecord?.flowName
+					? `BeatKhana! · ${String(bkFlowRecord.flowName)}`
+					: 'BeatKhana! Match Flow';
+				draft.draftFlow.flipped = false;
+				draft.draftFlow.bkFlowSignature = sig;
+			} else if (draft.draftFlow.presetId === 'beatkhana') {
+				let nonProtectIdx = 0;
+				for (const st of draft.draftFlow.steps) {
+					if (st.action === 'protect') continue;
+					if (st.action !== 'tiebreaker' && st.actor === null) {
+						const resolved = resolvedDynamicActors[nonProtectIdx] ?? null;
+						if (resolved) st.actor = resolved;
+					}
+					nonProtectIdx += 1;
+				}
+			}
+		}
+	}
+
+	draft.draftFlow.bkMapActionCount = bkMapActions.length;
+	draft.draftFlow.currentStepIndex = computeSyncedFlowStepIndex(draft.draftFlow, draft.maps);
 
 	// Replay & Per-Map Scores
 	const replay = detectBeatKhanaReplay(match);

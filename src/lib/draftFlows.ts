@@ -138,7 +138,7 @@ export function createDraftFlowFromPreset(
 
 export function formatStepShort(step: DraftFlowStep, p1Name = 'P1', p2Name = 'P2'): string {
 	if (step.action === 'tiebreaker') return 'TB';
-	const who = step.actor === 'p1' ? p1Name : p2Name;
+	const who = step.actor === 'p1' ? p1Name : step.actor === 'p2' ? p2Name : 'TBD';
 	const act =
 		step.action === 'protect' ? 'Protect' : step.action === 'ban' ? 'Ban' : 'Pick';
 	return `${who} ${act}`;
@@ -170,7 +170,9 @@ export function canApplyStepToMap(
 	switch (step.action) {
 		case 'protect':
 			if (map.protectedBy !== null) return { ok: false, reason: 'Already protected' };
-			if (map.status !== 'available') return { ok: false, reason: 'Unavailable' };
+			if (map.status === 'banned' || map.status === 'tiebreaker') {
+				return { ok: false, reason: 'Unavailable' };
+			}
 			return { ok: true };
 
 		case 'ban':
@@ -186,4 +188,110 @@ export function canApplyStepToMap(
 			if (map.status !== 'available') return { ok: false, reason: 'Already drafted' };
 			return { ok: true };
 	}
+}
+
+/**
+ * Converts BeatKhana!'s `PicksBansFlowRecord['picksBansFlow']` token list into overlay `DraftFlowStep[]`.
+ * Ignores non-map-draft steps (`decideTeams`, `clearMaps`, `play`, `s1fp`, `s1fb`, `s2fp`, `s2fb`).
+ */
+export function parseBeatKhanaFlowSteps(
+	parts: readonly string[],
+	resolvedDynamicActors?: ReadonlyArray<PlayerSlot | null>
+): DraftFlowStep[] {
+	const steps: DraftFlowStep[] = [];
+	let mapStepIdx = 0;
+
+	for (const raw of parts) {
+		const token = String(raw ?? '').trim();
+		switch (token) {
+			case 's1p':
+				steps.push({ actor: 'p1', action: 'pick' });
+				mapStepIdx += 1;
+				break;
+			case 's2p':
+				steps.push({ actor: 'p2', action: 'pick' });
+				mapStepIdx += 1;
+				break;
+			case 's1b':
+				steps.push({ actor: 'p1', action: 'ban' });
+				mapStepIdx += 1;
+				break;
+			case 's2b':
+				steps.push({ actor: 'p2', action: 'ban' });
+				mapStepIdx += 1;
+				break;
+			case 'tbSet':
+				steps.push({ actor: null, action: 'tiebreaker' });
+				mapStepIdx += 1;
+				break;
+			case 'pwp':
+			case 'plp':
+				steps.push({ actor: resolvedDynamicActors?.[mapStepIdx] ?? null, action: 'pick' });
+				mapStepIdx += 1;
+				break;
+			case 'pwb':
+			case 'plb':
+				steps.push({ actor: resolvedDynamicActors?.[mapStepIdx] ?? null, action: 'ban' });
+				mapStepIdx += 1;
+				break;
+			default:
+				// Ignore decideTeams, clearMaps, play, and category flair picks/bans
+				break;
+		}
+	}
+
+	return steps;
+}
+
+/**
+ * Computes the active step index so the flow:
+ * 1. Waits on incomplete manual Protect steps (unless `manualProtectsDone` is set), and
+ * 2. Immediately jumps past any Ban/Pick/TB steps already completed on BeatKhana! once protects are done.
+ */
+export function computeSyncedFlowStepIndex(flow: DraftFlowState, maps: readonly PoolMap[]): number {
+	const steps = getEffectiveSteps(flow);
+	if (steps.length === 0) return 0;
+
+	const doneProtects = maps.filter((m) => m.protectedBy !== null).length;
+	const boardNonProtects = maps.filter(
+		(m) => m.status === 'banned' || m.status === 'picked' || m.status === 'tiebreaker'
+	).length;
+	const doneNonProtects = Math.max(flow.bkMapActionCount ?? 0, boardNonProtects);
+
+	let usedProtects = 0;
+	let usedNonProtects = 0;
+
+	for (let i = 0; i < steps.length; i++) {
+		const step = steps[i];
+		if (step.action === 'protect') {
+			if (flow.manualProtectsDone) continue;
+			if (usedProtects < doneProtects) {
+				usedProtects += 1;
+				continue;
+			}
+			return i;
+		}
+
+		if (usedNonProtects < doneNonProtects) {
+			usedNonProtects += 1;
+			continue;
+		}
+		return i;
+	}
+
+	return steps.length;
+}
+
+/**
+ * Counts how many manual Protect steps in the current flow still need operator input.
+ */
+export function countRemainingManualProtects(
+	flow: DraftFlowState,
+	maps: readonly PoolMap[]
+): number {
+	if (flow.manualProtectsDone) return 0;
+	const totalProtects = flow.steps.filter((step) => step.action === 'protect').length;
+	if (totalProtects === 0) return 0;
+	const doneProtects = maps.filter((m) => m.protectedBy !== null).length;
+	return Math.max(0, totalProtects - doneProtects);
 }
