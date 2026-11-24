@@ -34,11 +34,7 @@ npm start        # runs on http://localhost:3000 (or PORT=xxxx)
 
 Drop `.mp4` files into `static/previews/`. Auto-matching checks:
 
-- `51eb8.mp4` — DOESN'T MATTER
-- `4dc1c.mp4` — Kobayashi Maru (My Very Own)
-- `4edb9.mp4` — Looping the Rooms
-- `386bc.mp4` — Oborozuki
-- `44b25.mp4` — Duallel Spirit
+- `54a62.mp4` — The Fool
 
 Or pick any `.mp4` manually from `/control` → **Map Preview (.mp4)**.
 
