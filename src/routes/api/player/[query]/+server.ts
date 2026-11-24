@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 
 interface LookupPlayer {
 	scoresaberId: string;
+	platformIds: string[];
 	source: 'scoresaber' | 'beatleader';
 	name: string;
 	avatarUrl: string;
@@ -10,6 +11,25 @@ interface LookupPlayer {
 	globalRank: number;
 	countryRank: number;
 	pp: number;
+}
+
+function safeDecode(val: string): string {
+	try {
+		return decodeURIComponent(val);
+	} catch {
+		return val;
+	}
+}
+
+function collectNumericIds(...candidates: unknown[]): string[] {
+	const out: string[] = [];
+	for (const raw of candidates) {
+		const trimmed = raw != null ? String(raw).trim() : '';
+		if (/^\d+$/.test(trimmed) && !out.includes(trimmed)) {
+			out.push(trimmed);
+		}
+	}
+	return out;
 }
 
 async function fetchScoreSaber(
@@ -22,10 +42,12 @@ async function fetchScoreSaber(
 		if (res.ok) {
 			const p = await res.json();
 			if (p?.id) {
+				const idStr = String(p.id);
 				return {
 					exact: true,
 					player: {
-						scoresaberId: String(p.id),
+						scoresaberId: idStr,
+						platformIds: collectNumericIds(idStr),
 						source: 'scoresaber',
 						name: p.name,
 						avatarUrl: p.profilePicture,
@@ -53,11 +75,13 @@ async function fetchScoreSaber(
 		(p) => String(p.name ?? '').toLowerCase() === cleaned.toLowerCase()
 	);
 	const chosen = exactMatch ?? list[0];
+	const idStr = String(chosen.id);
 
 	return {
 		exact: Boolean(exactMatch),
 		player: {
-			scoresaberId: String(chosen.id),
+			scoresaberId: idStr,
+			platformIds: collectNumericIds(idStr),
 			source: 'scoresaber',
 			name: chosen.name,
 			avatarUrl: chosen.profilePicture,
@@ -80,10 +104,17 @@ async function fetchBeatLeader(
 	if (directRes.ok) {
 		const p = await directRes.json();
 		if (p?.id) {
+			const ids = collectNumericIds(
+				p.id,
+				p.linkedIds?.steamId,
+				p.linkedIds?.oculusPCId,
+				p.linkedIds?.questId
+			);
 			return {
 				exact: true,
 				player: {
-					scoresaberId: String(p.id),
+					scoresaberId: ids[0] ?? String(p.id),
+					platformIds: ids,
 					source: 'beatleader',
 					name: p.name,
 					avatarUrl: p.avatar,
@@ -113,11 +144,18 @@ async function fetchBeatLeader(
 			String(p.alias ?? '').toLowerCase() === lower
 	);
 	const chosen = exactMatch ?? list[0];
+	const ids = collectNumericIds(
+		chosen.id,
+		chosen.linkedIds?.steamId,
+		chosen.linkedIds?.oculusPCId,
+		chosen.linkedIds?.questId
+	);
 
 	return {
 		exact: Boolean(exactMatch),
 		player: {
-			scoresaberId: String(chosen.id),
+			scoresaberId: ids[0] ?? String(chosen.id),
+			platformIds: ids,
 			source: 'beatleader',
 			name: chosen.name,
 			avatarUrl: chosen.avatar,
@@ -130,7 +168,8 @@ async function fetchBeatLeader(
 }
 
 export const GET: RequestHandler = async ({ params, fetch }) => {
-	const raw = decodeURIComponent(params.query ?? '').trim();
+	// params.query is already decoded by SvelteKit; avoid double decodeURIComponent throwing URIError on '%'
+	const raw = (params.query ?? '').trim();
 	if (!raw) {
 		return json({ error: 'Missing query' }, { status: 400 });
 	}
@@ -142,7 +181,7 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 	try {
 		// Explicit BeatLeader URL -> query BeatLeader first (fallback to ScoreSaber if somehow missing)
 		if (blUrlMatch) {
-			const handle = decodeURIComponent(blUrlMatch[1]);
+			const handle = safeDecode(blUrlMatch[1]);
 			const bl = await fetchBeatLeader(handle, fetch);
 			if (bl) return json({ player: bl.player });
 			const ss = await fetchScoreSaber(handle, fetch);
@@ -150,7 +189,7 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 			return json({ error: 'Player not found on BeatLeader or ScoreSaber' }, { status: 404 });
 		}
 
-		const cleaned = ssUrlMatch ? decodeURIComponent(ssUrlMatch[1]) : raw;
+		const cleaned = ssUrlMatch ? safeDecode(ssUrlMatch[1]) : raw;
 
 		// Default priority: ScoreSaber first, BeatLeader fallback
 		const ss = await fetchScoreSaber(cleaned, fetch);

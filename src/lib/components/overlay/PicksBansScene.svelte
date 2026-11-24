@@ -16,8 +16,9 @@
 	}
 
 	function formatDuration(sec: number) {
-		const m = Math.floor(sec / 60);
-		const s = sec % 60;
+		const total = Math.max(0, Math.round(Number.isFinite(sec) ? sec : 0));
+		const m = Math.floor(total / 60);
+		const s = total % 60;
 		return `${m}:${String(s).padStart(2, '0')}`;
 	}
 
@@ -118,7 +119,9 @@
 			{@const protector = playerFor(map.protectedBy)}
 			{@const winnerPlayer = playerFor(map.winner)}
 			{@const justUpdated =
-				overlay.lastDraftEvent !== null && overlay.lastDraftEvent.mapId === map.id}
+				overlay.lastDraftEvent !== null &&
+				overlay.lastDraftEvent.kind !== 'clear' &&
+				overlay.lastDraftEvent.mapId === map.id}
 
 			<article
 				class="map-card"

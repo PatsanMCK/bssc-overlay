@@ -38,10 +38,26 @@ export const GET: RequestHandler = async ({ params, request }) => {
 
 	if (rangeHeader) {
 		const match = rangeHeader.match(/bytes=(\d*)-(\d*)/);
-		if (match) {
-			const start = match[1] ? parseInt(match[1], 10) : 0;
-			const end = match[2] ? Math.min(parseInt(match[2], 10), total - 1) : total - 1;
-			if (start >= total || start > end) {
+		if (match && (match[1] || match[2])) {
+			let start: number;
+			let end: number;
+			if (!match[1] && match[2]) {
+				// Suffix byte-range request: bytes=-N (last N bytes, e.g. trailing MP4 moov atom)
+				const suffixLen = parseInt(match[2], 10);
+				if (!Number.isFinite(suffixLen) || suffixLen <= 0 || total === 0) {
+					return new Response(null, {
+						status: 416,
+						headers: { 'Content-Range': `bytes */${total}` }
+					});
+				}
+				start = Math.max(0, total - suffixLen);
+				end = total - 1;
+			} else {
+				start = match[1] ? parseInt(match[1], 10) : 0;
+				end = match[2] ? Math.min(parseInt(match[2], 10), total - 1) : total - 1;
+			}
+
+			if (start >= total || start > end || start < 0) {
 				return new Response(null, {
 					status: 416,
 					headers: { 'Content-Range': `bytes */${total}` }
@@ -49,6 +65,7 @@ export const GET: RequestHandler = async ({ params, request }) => {
 			}
 			const chunkSize = end - start + 1;
 			const stream = fs.createReadStream(filePath, { start, end });
+			stream.on('error', () => {});
 			return new Response(Readable.toWeb(stream) as ReadableStream, {
 				status: 206,
 				headers: {
@@ -63,6 +80,7 @@ export const GET: RequestHandler = async ({ params, request }) => {
 	}
 
 	const stream = fs.createReadStream(filePath);
+	stream.on('error', () => {});
 	return new Response(Readable.toWeb(stream) as ReadableStream, {
 		status: 200,
 		headers: {

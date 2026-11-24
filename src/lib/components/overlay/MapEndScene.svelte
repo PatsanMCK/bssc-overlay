@@ -253,7 +253,7 @@
 	<footer class="series-strip anim-up">
 		<div class="strip-label display">Series Log</div>
 		<div class="strip-items">
-			{#each stripEntries.slice(0, 5) as item (item.key)}
+			{#each stripEntries.slice(-5) as item (item.key)}
 				<div
 					class="strip-card"
 					class:current={item.isCurrent}

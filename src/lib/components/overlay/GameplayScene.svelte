@@ -54,7 +54,7 @@
 		if (!hasData) return null;
 		const out: ReplayScore = {
 			score: tel.score,
-			accuracy: tel.accuracy > 1 ? tel.accuracy / 100 : tel.accuracy,
+			accuracy: Math.max(0, Math.min(1, tel.accuracy / 100)),
 			combo: tel.combo,
 			notesMissed: tel.notesMissed,
 			badCuts: tel.badCuts,

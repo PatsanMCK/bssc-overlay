@@ -36,9 +36,17 @@
 	onMount(() => {
 		refreshFiles();
 		const pollFiles = setInterval(refreshFiles, 5000);
-		// Accumulate active preview playback time cleanly even across loops
+		// Accumulate active preview playback time cleanly only while video frames are actually playing
 		const tick = setInterval(() => {
-			if (hasVideo && overlay.preview.playing && !videoFailed) {
+			if (
+				hasVideo &&
+				overlay.preview.playing &&
+				!videoFailed &&
+				videoEl &&
+				!videoEl.paused &&
+				!videoEl.ended &&
+				videoEl.readyState >= 2
+			) {
 				elapsedPlaybackSec += 0.25;
 			}
 		}, 250);
@@ -71,10 +79,10 @@
 				if (assigned) return assigned.url;
 			}
 			const candidates = [
-				selectedMap.key.toLowerCase(),
-				selectedMap.hash.toLowerCase(),
+				selectedMap.key.trim().toLowerCase(),
+				selectedMap.hash.trim().toLowerCase(),
 				selectedMap.songName.trim().toLowerCase()
-			];
+			].filter((c) => c.length > 0 && c !== '—');
 			const matched = availableFiles.find((f) => {
 				const stem = f.filename.replace(/\.[^.]+$/, '').toLowerCase();
 				return candidates.includes(stem);
@@ -177,8 +185,9 @@
 	});
 
 	function formatDuration(sec: number) {
-		const m = Math.floor(sec / 60);
-		const s = sec % 60;
+		const total = Math.max(0, Math.round(Number.isFinite(sec) ? sec : 0));
+		const m = Math.floor(total / 60);
+		const s = total % 60;
 		return `${m}:${String(s).padStart(2, '0')}`;
 	}
 </script>
@@ -192,7 +201,7 @@
 			src={resolvedUrl}
 			playsinline
 			loop={overlay.preview.loop}
-			muted={overlay.preview.muted}
+			muted={monitorMode || overlay.preview.muted}
 			onerror={() => (videoFailed = true)}
 		></video>
 

@@ -2,7 +2,7 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ params, fetch }) => {
-	const raw = decodeURIComponent(params.query ?? '').trim();
+	const raw = (params.query ?? '').trim();
 	if (!raw) {
 		return json({ error: 'Missing query' }, { status: 400 });
 	}
@@ -11,7 +11,11 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 	let cleaned = raw;
 	const urlMatch = raw.match(/scoresaber\.com\/u\/([^/?#]+)/i);
 	if (urlMatch) {
-		cleaned = urlMatch[1];
+		try {
+			cleaned = decodeURIComponent(urlMatch[1]);
+		} catch {
+			cleaned = urlMatch[1];
+		}
 	}
 
 	try {
