@@ -1,0 +1,257 @@
+export type SceneId = 'waiting' | 'picksbans' | 'preview' | 'gameplay' | 'mapend' | 'matchend';
+
+export type TransitionStyle = 'stinger' | 'shutter' | 'cut';
+
+export type PlayerSlot = 'p1' | 'p2';
+
+export type DraftStatus = 'available' | 'picked' | 'banned' | 'tiebreaker';
+
+export type DraftActionType = 'protect' | 'ban' | 'pick' | 'tiebreaker';
+
+export interface DraftFlowStep {
+	action: DraftActionType;
+	actor: PlayerSlot | null; // null for 'tiebreaker'
+}
+
+export interface DraftFlowPreset {
+	id: string;
+	name: string;
+	bestOf: number;
+	recommendedMaps: number;
+	description: string;
+	steps: DraftFlowStep[];
+}
+
+export interface DraftHistoryEntry {
+	stepIndex: number;
+	mapId: string;
+	action: DraftActionType;
+	actor: PlayerSlot | null;
+	prevStatus: DraftStatus;
+	prevActionedBy: PlayerSlot | null;
+	prevPickOrder: number | null;
+	prevProtectedBy: PlayerSlot | null;
+	autoAssigned?: boolean;
+}
+
+export interface DraftFlowState {
+	presetId: string;
+	flowName: string;
+	steps: DraftFlowStep[];
+	currentStepIndex: number;
+	flipped: boolean;
+	autoTiebreaker: boolean;
+	history: DraftHistoryEntry[];
+}
+
+export interface PlayerInfo {
+	id: string;
+	scoresaberId: string;
+	/** All known numeric platform IDs (Steam / Oculus / Quest / ScoreSaber / BeatLeader) for ReplayCompositor */
+	platformIds?: string[];
+	source?: 'scoresaber' | 'beatleader';
+	name: string;
+	avatarUrl: string;
+	country: string;
+	globalRank: number;
+	countryRank: number;
+	pp: number;
+	seed: number;
+	score: number;
+}
+
+export interface PoolMap {
+	id: string;
+	hash: string;
+	key: string;
+	songName: string;
+	songSubName: string;
+	songAuthorName: string;
+	levelAuthorName: string;
+	coverUrl: string;
+	characteristic: string;
+	difficulty: 'Easy' | 'Normal' | 'Hard' | 'Expert' | 'ExpertPlus';
+	modifiers: string[];
+	bpm: number;
+	duration: number;
+	njs: number;
+	nps: number;
+	notes: number;
+	stars: number | null;
+	// Picks / Bans / Protects state
+	status: DraftStatus;
+	actionedBy: PlayerSlot | null;
+	pickOrder: number | null;
+	protectedBy: PlayerSlot | null;
+	winner: PlayerSlot | null;
+	// Optional explicit local .mp4 filename inside static/previews/
+	previewFile: string | null;
+}
+
+export interface MapPlayerResult {
+	accuracy: number;
+	score: number;
+	misses: number;
+	badCuts: number;
+	fullCombo: boolean;
+}
+
+export interface PlayedMapResult {
+	mapId: string;
+	mapName: string;
+	songAuthorName: string;
+	levelAuthorName: string;
+	difficulty: PoolMap['difficulty'];
+	modifiers?: string[];
+	coverUrl: string;
+	key: string;
+	pickedBy: PlayerSlot | 'tb' | null;
+	p1: MapPlayerResult;
+	p2: MapPlayerResult;
+	winner: PlayerSlot | 'draw' | null;
+}
+
+export interface CountdownState {
+	/** Remaining seconds when paused, or base seconds when startedAtMs is set */
+	remainingSeconds: number;
+	running: boolean;
+	/** Epoch ms when timer was last started/synced */
+	startedAtMs: number | null;
+	label: string;
+}
+
+export interface PreviewState {
+	/** Map ID being previewed, or null */
+	mapId: string | null;
+	/** Explicit .mp4 filename in /previews/<file> (overrides mapId auto-match when set) */
+	manualFile: string | null;
+	/** Force pure black screen even if a file matches */
+	forceBlack: boolean;
+	playing: boolean;
+	muted: boolean;
+	loop: boolean;
+	volume: number;
+	showHud: boolean;
+	/** Seconds of playback before video blurs into Map (left) + PvP (right) showcase */
+	blurAfterSeconds: number;
+	/** Manual operator override to immediately show the blurred split showcase */
+	forceShowcase: boolean;
+	/** Incremented to trigger a clean restart from 0s on all overlay clients */
+	restartToken: number;
+}
+
+export interface LivePlayerTelemetry {
+	accuracy: number;
+	score: number;
+	combo: number;
+	notesMissed: number;
+	badCuts: number;
+	wallHits: number;
+	bombHits: number;
+	/** Optional extended TA fields forwarded to ChroViewer ReplayCompositor for frame-synced scores */
+	songPosition?: number;
+	scoreWithModifiers?: number;
+	maxScore?: number;
+	maxScoreWithModifiers?: number;
+	maxCombo?: number;
+	playerHealth?: number;
+}
+
+export interface BeatKhanaRuntimeConfig {
+	enabled: boolean;
+	wsUrl: string;
+	apiUrl: string;
+	tournamentSlug: string;
+	tournamentGuid: string;
+	overlayGuid: string;
+	/** Optional direct BeatKhana! Match GUID (uses match:subscribe if Overlay GUID is empty) */
+	matchGuid: string;
+	/** BeatKhana! OAuth 2.0 Application Client ID (from beatkhana.com/developers) */
+	oauthClientId: string;
+	/** Optional BeatKhana! OAuth 2.0 Client Secret (leave empty for PKCE public apps) */
+	oauthClientSecret: string;
+	oauthScopes: string;
+	taHost: string;
+	taPort: string;
+	/** BeatKhana! API Key (bk_...) or OAuth 2.0 Bearer access_token */
+	authToken: string;
+	refreshToken: string;
+}
+
+export interface ReplayCompositorConfig {
+	enabled: boolean;
+	syncKind: 'slow' | 'wait-for-all';
+	waitSeconds: number;
+	saber:
+		| 'default'
+		| 'beatkhana'
+		| 'cg5'
+		| 'cube-community-new'
+		| 'cube-community-v1'
+		| 'euc'
+		| 'spider-slider-sticks';
+	lights: 'full' | 'static' | 'none';
+	masterVolume: number;
+	hitsoundVolume: number;
+	disableGameUI: boolean;
+	hidePlatform: boolean;
+}
+
+export interface GameplayStreamState {
+	/** Synchronized ChroViewer ReplayCompositor settings */
+	replay: ReplayCompositorConfig;
+	/** Replay "Score to Beat" metadata from BeatKhana */
+	isReplay: boolean;
+	replaySide: 'left' | 'right' | null;
+	toBeatAccuracy: number;
+	toBeatScore: number;
+	/** Optional preview simulation toggle for testing live gameplay HUD */
+	simulateLive: boolean;
+	p1Telemetry: LivePlayerTelemetry;
+	p2Telemetry: LivePlayerTelemetry;
+}
+
+export interface OverlayState {
+	version: number;
+	tournamentName: string;
+	tournamentShort: string;
+	roundName: string;
+	bestOf: number;
+	scene: SceneId;
+	transition: TransitionStyle;
+	/** Incremented whenever a scene change is triggered */
+	sceneSeq: number;
+	/** Last map action timestamp & metadata for highlight animations */
+	lastDraftEvent: {
+		seq: number;
+		mapId: string;
+		kind: 'pick' | 'ban' | 'protect' | 'tb' | 'clear';
+		by: PlayerSlot | null;
+	} | null;
+	p1: PlayerInfo;
+	p2: PlayerInfo;
+	poolName: string;
+	poolAuthor: string;
+	draftFlow: DraftFlowState;
+	maps: PoolMap[];
+	activeMapId: string | null;
+	waiting: {
+		headline: string;
+		ticker: string;
+		countdown: CountdownState;
+	};
+	preview: PreviewState;
+	mapEnd: {
+		currentResult: PlayedMapResult;
+		history: PlayedMapResult[];
+		revealSeq: number;
+	};
+	beatkhana: BeatKhanaRuntimeConfig;
+	gameplay: GameplayStreamState;
+}
+
+export interface PreviewFileInfo {
+	filename: string;
+	url: string;
+	sizeBytes: number;
+}

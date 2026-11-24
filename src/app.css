@@ -1,0 +1,80 @@
+:root {
+	/* BSSC monochrome core (from New Project.png & BSSC_QUALIFIERS.bplist) */
+	--bg-ground: #000000;
+	--bg-plate: #0d0d0d;
+	--bg-elevated: #141414;
+	--bg-invert: #ffffff;
+
+	--ink-primary: #ffffff;
+	--ink-secondary: #b8b8b8;
+	--ink-muted: #787878;
+	--ink-on-invert: #000000;
+
+	--line-strong: #ffffff;
+	--line-mid: rgba(255, 255, 255, 0.28);
+	--line-subtle: rgba(255, 255, 255, 0.14);
+
+	/* Minimal semantic accents (badges & player edges only) */
+	--accent-p1: #c82838;
+	--accent-p2: #2864c8;
+	--accent-pick: #1f8a65;
+	--accent-ban: #b83232;
+	--accent-protect: #c9972e;
+
+	/* Typography */
+	--font-display: 'Unbounded', sans-serif;
+	--font-body: 'Golos Text', sans-serif;
+
+	/* Motion */
+	--ease-snap: cubic-bezier(0.16, 1, 0.3, 1);
+	--ease-slam: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+	margin: 0;
+	padding: 0;
+}
+
+html,
+body {
+	width: 100%;
+	height: 100%;
+	background: var(--bg-ground);
+	color: var(--ink-primary);
+	font-family: var(--font-body);
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+
+.tabular {
+	font-variant-numeric: tabular-nums;
+}
+
+.display {
+	font-family: var(--font-display);
+}
+
+/* Broadcast outlined lettering echoing BSSC_QUALIFIERS.bplist */
+.stroke-text-white {
+	color: transparent;
+	-webkit-text-stroke: 2px #ffffff;
+}
+
+.stroke-text-black {
+	color: #ffffff;
+	-webkit-text-stroke: 3px #000000;
+	paint-order: stroke fill;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+	}
+}

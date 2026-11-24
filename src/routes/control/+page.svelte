@@ -1,0 +1,3946 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { browser } from '$app/environment';
+	import { env } from '$env/dynamic/public';
+	import { createOverlaySync } from '$lib/client/sync.svelte';
+	import { QUALIFIERS_MAPS } from '$lib/defaultState';
+	import {
+		DRAFT_FLOW_PRESETS,
+		canApplyStepToMap,
+		createDraftFlowFromPreset,
+		formatStepShort,
+		getCurrentStep,
+		getEffectiveSteps
+	} from '$lib/draftFlows';
+	import {
+		BEAT_SABER_MODIFIERS,
+		DIFFICULTY_OPTIONS,
+		toggleModifierList
+	} from '$lib/modifiers';
+	import {
+		lightOptions,
+		saberOptions,
+		syncOptions,
+		type ReplayLightMode,
+		type ReplaySaberModel,
+		type ReplaySyncKind
+	} from '$lib/components/overlay/ReplayCompositor.svelte';
+	import { createBeatKhanaBridge } from '$lib/services/beatkhanaClient.svelte';
+	import { applyBeatKhanaOverlayToState, resolveMatchSides } from '$lib/services/beatkhanaProcessor';
+	import type {
+		DraftActionType,
+		PlayedMapResult,
+		PlayerSlot,
+		PoolMap,
+		PreviewFileInfo,
+		SceneId,
+		TransitionStyle
+	} from '$lib/types';
+
+	const sync = createOverlaySync('control');
+
+	let activeTab = $state<'draft' | 'match' | 'waiting' | 'preview' | 'mapend' | 'beatkhana'>('draft');
+	let showLivePreview = $state(true);
+	let showFlowEditor = $state(false);
+	let showManualOverride = $state(false);
+	let showBkAdvanced = $state(false);
+	let editingMapId = $state<string | null>(null);
+	let copiedUrl = $state(false);
+	let statusToast = $state<string | null>(null);
+	let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+	// BeatKhana! credentials persistence & upcoming matches
+	const BK_CREDS_STORAGE_KEY = 'bssc_beatkhana_creds_v1';
+	const BK_PKCE_STORAGE_KEY = 'bssc_beatkhana_pkce_v1';
+	let upcomingBkMatches = $state<any[]>([]);
+	let loadingUpcoming = $state(false);
+	let savingBkCreds = $state(false);
+	let bkCredsSavedAt = $state<string | null>(null);
+
+	// Enrich BeatKhana player rank/PP/country via ScoreSaber (BeatLeader fallback)
+	async function enrichPlayerStats(slot: PlayerSlot, query: string) {
+		try {
+			const res = await fetch(`/api/player/${encodeURIComponent(query)}`);
+			if (!res.ok) return;
+			const data = await res.json();
+			if (!data?.player) return;
+			sync.update((d) => {
+				const target = slot === 'p1' ? d.p1 : d.p2;
+				target.source = data.player.source;
+				target.country = data.player.country || target.country;
+				target.globalRank = data.player.globalRank ?? target.globalRank;
+				target.countryRank = data.player.countryRank ?? target.countryRank;
+				target.pp = data.player.pp ?? target.pp;
+				const numericId = String(data.player.scoresaberId ?? '').trim();
+				if (/^\d+$/.test(numericId)) {
+					if (!/^\d+$/.test(String(target.scoresaberId ?? '').trim())) {
+						target.scoresaberId = numericId;
+					}
+					const existing = target.platformIds ?? [];
+					if (!existing.includes(numericId)) {
+						target.platformIds = [...existing, numericId];
+					}
+				}
+				if (!target.avatarUrl && data.player.avatarUrl) {
+					target.avatarUrl = data.player.avatarUrl;
+				}
+			});
+		} catch {
+			// Enrichment is best-effort
+		}
+	}
+
+	// Throttle high-frequency TournamentAssistant realtimeScore broadcasts to ~8Hz
+	let lastTelemetryPushMs = 0;
+	const bkBridge = createBeatKhanaBridge({
+		onOverlayData: (bkOverlay) => {
+			let enrich = { p1EnrichQuery: null as string | null, p2EnrichQuery: null as string | null };
+			sync.update((d) => {
+				enrich = applyBeatKhanaOverlayToState(d, bkOverlay);
+			});
+			if (enrich.p1EnrichQuery) enrichPlayerStats('p1', enrich.p1EnrichQuery);
+			if (enrich.p2EnrichQuery) enrichPlayerStats('p2', enrich.p2EnrichQuery);
+		},
+		onRealtimeScores: (updates) => {
+			const now = performance.now();
+			if (now - lastTelemetryPushMs < 120) return;
+			lastTelemetryPushMs = now;
+			sync.update((d) => {
+				if (updates.p1) d.gameplay.p1Telemetry = updates.p1;
+				if (updates.p2) d.gameplay.p2Telemetry = updates.p2;
+			});
+		},
+		onTaMapHash: (hash) => {
+			const matched = sync.state.maps.find((m) => m.hash.toUpperCase() === hash.toUpperCase());
+			if (matched && sync.state.activeMapId !== matched.id) {
+				sync.update((d) => {
+					d.activeMapId = matched.id;
+				});
+			}
+		}
+	});
+
+	// Local preview files discovered in static/previews/
+	let previewFiles = $state<PreviewFileInfo[]>([]);
+	let loadingPreviews = $state(false);
+
+	// ScoreSaber lookup fields
+	let p1Query = $state('');
+	let p2Query = $state('');
+	let fetchingPlayer = $state<PlayerSlot | null>(null);
+
+	// Bplist upload state
+	let uploadingPool = $state(false);
+
+	// Countdown editor inputs
+	let cdMinutes = $state(5);
+	let cdSeconds = $state(0);
+
+	// Map End editor local draft
+	let endMapId = $state(sync.state.mapEnd.currentResult.mapId);
+	let endP1Acc = $state(sync.state.mapEnd.currentResult.p1.accuracy);
+	let endP1Score = $state(sync.state.mapEnd.currentResult.p1.score);
+	let endP1Misses = $state(sync.state.mapEnd.currentResult.p1.misses);
+	let endP1BadCuts = $state(sync.state.mapEnd.currentResult.p1.badCuts);
+	let endP1Fc = $state(sync.state.mapEnd.currentResult.p1.fullCombo);
+
+	let endP2Acc = $state(sync.state.mapEnd.currentResult.p2.accuracy);
+	let endP2Score = $state(sync.state.mapEnd.currentResult.p2.score);
+	let endP2Misses = $state(sync.state.mapEnd.currentResult.p2.misses);
+	let endP2BadCuts = $state(sync.state.mapEnd.currentResult.p2.badCuts);
+	let endP2Fc = $state(sync.state.mapEnd.currentResult.p2.fullCombo);
+	let endWinnerMode = $state<'auto' | 'p1' | 'p2' | 'draw'>('auto');
+
+	const overlayUrl = $derived(browser ? `${window.location.origin}/overlay` : '/overlay');
+
+	const SCENES: { id: SceneId; label: string; key: string }[] = [
+		{ id: 'waiting', label: 'Waiting', key: '1' },
+		{ id: 'picksbans', label: 'Picks & Bans', key: '2' },
+		{ id: 'preview', label: 'Map Preview', key: '3' },
+		{ id: 'gameplay', label: 'Gameplay', key: '4' },
+		{ id: 'mapend', label: 'Map End', key: '5' },
+		{ id: 'matchend', label: 'Match End', key: '6' }
+	];
+
+	const effectiveFlowSteps = $derived(getEffectiveSteps(sync.state.draftFlow));
+	const activeFlowStep = $derived(getCurrentStep(sync.state.draftFlow));
+	const isFlowComplete = $derived(
+		effectiveFlowSteps.length > 0 &&
+			sync.state.draftFlow.currentStepIndex >= effectiveFlowSteps.length
+	);
+
+	// Custom step builder inputs
+	let newStepActor = $state<PlayerSlot>('p1');
+	let newStepAction = $state<DraftActionType>('pick');
+
+	function notify(message: string) {
+		statusToast = message;
+		if (toastTimer) clearTimeout(toastTimer);
+		toastTimer = setTimeout(() => {
+			statusToast = null;
+		}, 2600);
+	}
+
+	async function copyOverlayUrl() {
+		try {
+			await navigator.clipboard.writeText(overlayUrl);
+			copiedUrl = true;
+			setTimeout(() => (copiedUrl = false), 1600);
+		} catch {
+			notify('Copy failed — select URL manually');
+		}
+	}
+
+	async function refreshPreviews() {
+		loadingPreviews = true;
+		try {
+			const res = await fetch('/api/previews');
+			if (res.ok) {
+				const data = await res.json();
+				previewFiles = Array.isArray(data.files) ? data.files : [];
+			}
+		} catch {
+			previewFiles = [];
+		} finally {
+			loadingPreviews = false;
+		}
+	}
+
+	async function lookupPlayer(slot: PlayerSlot) {
+		const q = (slot === 'p1' ? p1Query : p2Query).trim();
+		if (!q) return;
+		fetchingPlayer = slot;
+		try {
+			const res = await fetch(`/api/player/${encodeURIComponent(q)}`);
+			const data = await res.json();
+			if (!res.ok || !data.player) {
+				notify(data.error ?? 'Player not found on ScoreSaber or BeatLeader');
+				return;
+			}
+			sync.update((d) => {
+				const target = slot === 'p1' ? d.p1 : d.p2;
+				target.scoresaberId = data.player.scoresaberId;
+				target.platformIds = /^\d+$/.test(String(data.player.scoresaberId ?? '').trim())
+					? [String(data.player.scoresaberId).trim()]
+					: [];
+				target.source = data.player.source;
+				target.name = data.player.name;
+				target.avatarUrl = data.player.avatarUrl;
+				target.country = data.player.country;
+				target.globalRank = data.player.globalRank;
+				target.countryRank = data.player.countryRank;
+				target.pp = data.player.pp;
+			});
+			const srcLabel = data.player.source === 'beatleader' ? 'BeatLeader' : 'ScoreSaber';
+			notify(`Loaded ${data.player.name} from ${srcLabel}`);
+		} catch {
+			notify('Player lookup failed');
+		} finally {
+			fetchingPlayer = null;
+		}
+	}
+
+	async function handlePfpUpload(slot: PlayerSlot, event: Event) {
+		const input = event.target as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		try {
+			const img = await createImageBitmap(file);
+			const size = 256;
+			const canvas = document.createElement('canvas');
+			canvas.width = size;
+			canvas.height = size;
+			const ctx = canvas.getContext('2d');
+			if (!ctx) return;
+
+			// Center-crop square
+			const minSide = Math.min(img.width, img.height);
+			const sx = (img.width - minSide) / 2;
+			const sy = (img.height - minSide) / 2;
+			ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+			const dataUrl = canvas.toDataURL('image/webp', 0.9);
+			img.close();
+
+			sync.update((d) => {
+				const target = slot === 'p1' ? d.p1 : d.p2;
+				target.avatarUrl = dataUrl;
+			});
+			notify(`Updated ${slot === 'p1' ? sync.state.p1.name : sync.state.p2.name} profile picture`);
+		} catch {
+			// Fallback to raw FileReader if createImageBitmap fails (e.g. SVG)
+			const reader = new FileReader();
+			reader.onload = () => {
+				if (typeof reader.result === 'string') {
+					sync.update((d) => {
+						const target = slot === 'p1' ? d.p1 : d.p2;
+						target.avatarUrl = reader.result as string;
+					});
+					notify(`Updated ${slot === 'p1' ? sync.state.p1.name : sync.state.p2.name} profile picture`);
+				}
+			};
+			reader.readAsDataURL(file);
+		} finally {
+			input.value = '';
+		}
+	}
+
+	function swapPlayers() {
+		sync.update((d) => {
+			const prevP1 = structuredClone(d.p1);
+			const prevP2 = structuredClone(d.p2);
+			d.p1 = { ...prevP2, id: 'p1' };
+			d.p2 = { ...prevP1, id: 'p2' };
+		});
+		notify('Swapped Player 1 and Player 2');
+	}
+
+	function adjustScore(slot: PlayerSlot, delta: number) {
+		sync.update((d) => {
+			const p = slot === 'p1' ? d.p1 : d.p2;
+			p.score = Math.max(0, Math.min(9, p.score + delta));
+		});
+	}
+
+	// === MATCH FLOW SEQUENCER ===
+	function selectFlowPreset(presetId: string) {
+		const preset = DRAFT_FLOW_PRESETS.find((p) => p.id === presetId);
+		if (!preset) return;
+		sync.update((d) => {
+			for (const m of d.maps) {
+				m.status = 'available';
+				m.actionedBy = null;
+				m.pickOrder = null;
+				m.protectedBy = null;
+				m.winner = null;
+			}
+			d.bestOf = preset.bestOf;
+			d.draftFlow = createDraftFlowFromPreset(
+				preset.id,
+				d.draftFlow.flipped,
+				d.draftFlow.autoTiebreaker
+			);
+			d.lastDraftEvent = null;
+		});
+		notify(`Selected flow: ${preset.name}`);
+	}
+
+	function toggleFlipFlow() {
+		sync.update((d) => {
+			d.draftFlow.flipped = !d.draftFlow.flipped;
+		});
+		notify(sync.state.draftFlow.flipped ? 'Flow flipped (P2 starts)' : 'Flow standard (P1 starts)');
+	}
+
+	function applyCurrentFlowStep(mapId: string) {
+		const step = activeFlowStep;
+		if (!step) return;
+		const targetMap = sync.state.maps.find((m) => m.id === mapId);
+		if (!targetMap) return;
+		const check = canApplyStepToMap(step, targetMap);
+		if (!check.ok) {
+			notify(check.reason ?? 'Cannot apply step to this map');
+			return;
+		}
+
+		sync.update((d) => {
+			const steps = getEffectiveSteps(d.draftFlow);
+			const idx = d.draftFlow.currentStepIndex;
+			const cur = steps[idx];
+			const map = d.maps.find((m) => m.id === mapId);
+			if (!cur || !map) return;
+
+			// Record snapshot for clean undo
+			d.draftFlow.history.push({
+				stepIndex: idx,
+				mapId: map.id,
+				action: cur.action,
+				actor: cur.actor,
+				prevStatus: map.status,
+				prevActionedBy: map.actionedBy,
+				prevPickOrder: map.pickOrder,
+				prevProtectedBy: map.protectedBy
+			});
+
+			if (cur.action === 'protect') {
+				map.protectedBy = cur.actor;
+				d.lastDraftEvent = {
+					seq: (d.lastDraftEvent?.seq ?? 0) + 1,
+					mapId: map.id,
+					kind: 'protect',
+					by: cur.actor
+				};
+			} else if (cur.action === 'ban') {
+				map.status = 'banned';
+				map.actionedBy = cur.actor;
+				map.pickOrder = null;
+				d.lastDraftEvent = {
+					seq: (d.lastDraftEvent?.seq ?? 0) + 1,
+					mapId: map.id,
+					kind: 'ban',
+					by: cur.actor
+				};
+			} else if (cur.action === 'pick') {
+				const maxOrder = d.maps.reduce((acc, m) => Math.max(acc, m.pickOrder ?? 0), 0);
+				map.status = 'picked';
+				map.actionedBy = cur.actor;
+				map.pickOrder = maxOrder + 1;
+				d.activeMapId = map.id;
+				d.preview.mapId = map.id;
+				d.lastDraftEvent = {
+					seq: (d.lastDraftEvent?.seq ?? 0) + 1,
+					mapId: map.id,
+					kind: 'pick',
+					by: cur.actor
+				};
+			} else if (cur.action === 'tiebreaker') {
+				for (const m of d.maps) {
+					if (m.status === 'tiebreaker') {
+						m.status = 'available';
+						m.actionedBy = null;
+					}
+				}
+				map.status = 'tiebreaker';
+				map.actionedBy = null;
+				map.pickOrder = null;
+				d.activeMapId = map.id;
+				d.preview.mapId = map.id;
+				d.lastDraftEvent = {
+					seq: (d.lastDraftEvent?.seq ?? 0) + 1,
+					mapId: map.id,
+					kind: 'tb',
+					by: null
+				};
+			}
+
+			d.draftFlow.currentStepIndex = idx + 1;
+
+			// Auto-assign Tiebreaker if enabled and next step is TB with exactly 1 available map left
+			const nextStep = steps[d.draftFlow.currentStepIndex];
+			if (d.draftFlow.autoTiebreaker && nextStep?.action === 'tiebreaker') {
+				const remaining = d.maps.filter((m) => m.status === 'available');
+				if (remaining.length === 1) {
+					const tbMap = remaining[0];
+					d.draftFlow.history.push({
+						stepIndex: d.draftFlow.currentStepIndex,
+						mapId: tbMap.id,
+						action: 'tiebreaker',
+						actor: null,
+						prevStatus: tbMap.status,
+						prevActionedBy: tbMap.actionedBy,
+						prevPickOrder: tbMap.pickOrder,
+						prevProtectedBy: tbMap.protectedBy,
+						autoAssigned: true
+					});
+					tbMap.status = 'tiebreaker';
+					tbMap.actionedBy = null;
+					tbMap.pickOrder = null;
+					d.draftFlow.currentStepIndex += 1;
+				}
+			}
+		});
+	}
+
+	function undoLastFlowStep() {
+		if (sync.state.draftFlow.history.length === 0) return;
+		sync.update((d) => {
+			const popOne = () => {
+				const last = d.draftFlow.history.pop();
+				if (!last) return null;
+				const map = d.maps.find((m) => m.id === last.mapId);
+				if (map) {
+					map.status = last.prevStatus;
+					map.actionedBy = last.prevActionedBy;
+					map.pickOrder = last.prevPickOrder;
+					map.protectedBy = last.prevProtectedBy;
+				}
+				d.draftFlow.currentStepIndex = last.stepIndex;
+				return last;
+			};
+
+			const firstPopped = popOne();
+			// If the last action was an auto-assigned tiebreaker, also undo the pick that triggered it
+			if (firstPopped?.autoAssigned && d.draftFlow.history.length > 0) {
+				popOne();
+			}
+		});
+		notify('Undid last draft step');
+	}
+
+	function addCustomStep() {
+		sync.update((d) => {
+			d.draftFlow.presetId = 'custom';
+			d.draftFlow.flowName = 'Custom Match Flow';
+			d.draftFlow.steps.push({
+				action: newStepAction,
+				actor: newStepAction === 'tiebreaker' ? null : newStepActor
+			});
+		});
+	}
+
+	function removeCustomStep(index: number) {
+		sync.update((d) => {
+			d.draftFlow.presetId = 'custom';
+			d.draftFlow.flowName = 'Custom Match Flow';
+			d.draftFlow.steps.splice(index, 1);
+			if (d.draftFlow.currentStepIndex > d.draftFlow.steps.length) {
+				d.draftFlow.currentStepIndex = d.draftFlow.steps.length;
+			}
+		});
+	}
+
+	function moveCustomStep(index: number, delta: -1 | 1) {
+		const target = index + delta;
+		if (target < 0 || target >= sync.state.draftFlow.steps.length) return;
+		sync.update((d) => {
+			d.draftFlow.presetId = 'custom';
+			d.draftFlow.flowName = 'Custom Match Flow';
+			const arr = d.draftFlow.steps;
+			const [item] = arr.splice(index, 1);
+			arr.splice(target, 0, item);
+		});
+	}
+
+	function historyMapNameForStep(stepIdx: number): string | null {
+		const entry = sync.state.draftFlow.history.find((h) => h.stepIndex === stepIdx);
+		if (!entry) return null;
+		return sync.state.maps.find((m) => m.id === entry.mapId)?.songName ?? null;
+	}
+
+	// === DIFFICULTY & MODIFIERS ===
+	function setMapDifficulty(mapId: string, difficulty: PoolMap['difficulty']) {
+		sync.update((d) => {
+			const map = d.maps.find((m) => m.id === mapId);
+			if (!map) return;
+			map.difficulty = difficulty;
+			if (d.mapEnd.currentResult.mapId === mapId) {
+				d.mapEnd.currentResult.difficulty = difficulty;
+			}
+		});
+	}
+
+	function toggleMapModifier(mapId: string, code: string) {
+		sync.update((d) => {
+			const map = d.maps.find((m) => m.id === mapId);
+			if (!map) return;
+			map.modifiers = toggleModifierList(map.modifiers, code);
+			if (d.mapEnd.currentResult.mapId === mapId) {
+				d.mapEnd.currentResult.modifiers = [...map.modifiers];
+			}
+		});
+	}
+
+	function clearMapModifiers(mapId: string) {
+		sync.update((d) => {
+			const map = d.maps.find((m) => m.id === mapId);
+			if (!map) return;
+			map.modifiers = [];
+			if (d.mapEnd.currentResult.mapId === mapId) {
+				d.mapEnd.currentResult.modifiers = [];
+			}
+		});
+	}
+
+	// === MANUAL OVERRIDE ACTIONS ===
+	function toggleProtect(mapId: string, slot: PlayerSlot) {
+		sync.update((d) => {
+			const map = d.maps.find((m) => m.id === mapId);
+			if (!map) return;
+			if (map.protectedBy === slot) {
+				map.protectedBy = null;
+			} else {
+				map.protectedBy = slot;
+				// Protecting a banned map clears the ban
+				if (map.status === 'banned') {
+					map.status = 'available';
+					map.actionedBy = null;
+				}
+			}
+			d.lastDraftEvent = {
+				seq: (d.lastDraftEvent?.seq ?? 0) + 1,
+				mapId,
+				kind: 'protect',
+				by: map.protectedBy
+			};
+		});
+	}
+
+	function setMapPick(mapId: string, slot: PlayerSlot) {
+		sync.update((d) => {
+			const map = d.maps.find((m) => m.id === mapId);
+			if (!map) return;
+			const maxOrder = d.maps.reduce((acc, m) => Math.max(acc, m.pickOrder ?? 0), 0);
+			if (map.status !== 'picked') {
+				map.pickOrder = maxOrder + 1;
+			}
+			map.status = 'picked';
+			map.actionedBy = slot;
+			d.activeMapId = map.id;
+			d.preview.mapId = map.id;
+			d.lastDraftEvent = {
+				seq: (d.lastDraftEvent?.seq ?? 0) + 1,
+				mapId,
+				kind: 'pick',
+				by: slot
+			};
+		});
+	}
+
+	function setMapBan(mapId: string, slot: PlayerSlot) {
+		sync.update((d) => {
+			const map = d.maps.find((m) => m.id === mapId);
+			if (!map) return;
+			map.status = 'banned';
+			map.actionedBy = slot;
+			map.pickOrder = null;
+			d.lastDraftEvent = {
+				seq: (d.lastDraftEvent?.seq ?? 0) + 1,
+				mapId,
+				kind: 'ban',
+				by: slot
+			};
+		});
+	}
+
+	function setMapTiebreaker(mapId: string) {
+		sync.update((d) => {
+			for (const m of d.maps) {
+				if (m.status === 'tiebreaker') {
+					m.status = 'available';
+					m.actionedBy = null;
+				}
+			}
+			const map = d.maps.find((m) => m.id === mapId);
+			if (!map) return;
+			map.status = 'tiebreaker';
+			map.actionedBy = null;
+			map.pickOrder = null;
+			d.activeMapId = map.id;
+			d.preview.mapId = map.id;
+			d.lastDraftEvent = {
+				seq: (d.lastDraftEvent?.seq ?? 0) + 1,
+				mapId,
+				kind: 'tb',
+				by: null
+			};
+		});
+	}
+
+	function clearMapDraft(mapId: string) {
+		sync.update((d) => {
+			const map = d.maps.find((m) => m.id === mapId);
+			if (!map) return;
+			map.status = 'available';
+			map.actionedBy = null;
+			map.pickOrder = null;
+			map.protectedBy = null;
+			map.winner = null;
+			// Re-index remaining pick orders compactly
+			const picked = d.maps
+				.filter((m) => m.status === 'picked')
+				.sort((a, b) => (a.pickOrder ?? 99) - (b.pickOrder ?? 99));
+			picked.forEach((m, i) => {
+				m.pickOrder = i + 1;
+			});
+			d.lastDraftEvent = {
+				seq: (d.lastDraftEvent?.seq ?? 0) + 1,
+				mapId,
+				kind: 'clear',
+				by: null
+			};
+		});
+	}
+
+	function resetDraftOnly() {
+		sync.update((d) => {
+			for (const m of d.maps) {
+				m.status = 'available';
+				m.actionedBy = null;
+				m.pickOrder = null;
+				m.protectedBy = null;
+				m.winner = null;
+			}
+			d.draftFlow.currentStepIndex = 0;
+			d.draftFlow.history = [];
+			d.lastDraftEvent = null;
+		});
+		notify('Map draft reset to Step 1');
+	}
+
+	function reloadQualifiersPool() {
+		sync.update((d) => {
+			d.poolName = 'BSSC QUALIFIERS';
+			d.poolAuthor = 'snowwisslow';
+			d.maps = QUALIFIERS_MAPS.map((m) => ({ ...m }));
+			d.activeMapId = d.maps[0]?.id ?? null;
+			d.preview.mapId = d.maps[0]?.id ?? null;
+		});
+		notify('Reloaded BSSC Qualifiers pool');
+	}
+
+	async function handleBplistUpload(event: Event) {
+		const input = event.target as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		uploadingPool = true;
+		try {
+			const text = await file.text();
+			const pl = JSON.parse(text);
+			const rawSongs: any[] = Array.isArray(pl.songs) ? pl.songs : [];
+			if (rawSongs.length === 0) {
+				notify('Playlist contains no songs');
+				return;
+			}
+
+			const enriched: PoolMap[] = [];
+			for (const s of rawSongs) {
+				const hash = String(s.hash ?? '').toUpperCase();
+				const reqDiff = s.difficulties?.[0] ?? { characteristic: 'Standard', name: 'ExpertPlus' };
+				let meta: any = null;
+				if (hash.length === 40) {
+					try {
+						const r = await fetch(`/api/beatsaver/hash/${hash.toLowerCase()}`);
+						if (r.ok) meta = await r.json();
+					} catch {
+						// Use fallback metadata from .bplist
+					}
+				}
+				const ver =
+					meta?.versions?.find((v: any) => String(v.hash).toUpperCase() === hash) ??
+					meta?.versions?.[0];
+				const diff =
+					ver?.diffs?.find(
+						(d: any) =>
+							d.characteristic === reqDiff.characteristic && d.difficulty === reqDiff.name
+					) ?? ver?.diffs?.[0];
+
+				const diffName = (diff?.difficulty ?? reqDiff.name ?? 'ExpertPlus') as PoolMap['difficulty'];
+				enriched.push({
+					id: hash || `${s.songName}-${enriched.length}`,
+					hash,
+					key: meta?.id ?? '—',
+					songName: meta?.metadata?.songName ?? s.songName ?? 'Unknown Map',
+					songSubName: meta?.metadata?.songSubName ?? '',
+					songAuthorName: meta?.metadata?.songAuthorName ?? '',
+					levelAuthorName: meta?.metadata?.levelAuthorName ?? s.levelAuthorName ?? 'Unknown',
+					coverUrl: ver?.coverURL ?? '/saba-mark-white.png',
+					characteristic: diff?.characteristic ?? reqDiff.characteristic ?? 'Standard',
+					difficulty: diffName,
+					modifiers: [],
+					bpm: meta?.metadata?.bpm ?? 0,
+					duration: meta?.metadata?.duration ?? 0,
+					njs: diff?.njs ?? 0,
+					nps: diff?.nps ? Math.round(diff.nps * 100) / 100 : 0,
+					notes: diff?.notes ?? 0,
+					stars: diff?.stars ?? null,
+					status: 'available',
+					actionedBy: null,
+					pickOrder: null,
+					protectedBy: null,
+					winner: null,
+					previewFile: null
+				});
+			}
+
+			sync.update((d) => {
+				d.poolName = pl.playlistTitle || file.name.replace(/\.bplist$/i, '');
+				d.poolAuthor = pl.playlistAuthor || 'BSSC';
+				d.maps = enriched;
+				d.activeMapId = enriched[0]?.id ?? null;
+				d.preview.mapId = enriched[0]?.id ?? null;
+				d.draftFlow.currentStepIndex = 0;
+				d.draftFlow.history = [];
+				d.lastDraftEvent = null;
+			});
+			notify(`Loaded ${enriched.length} maps from ${pl.playlistTitle || file.name}`);
+		} catch {
+			notify('Failed to parse .bplist file');
+		} finally {
+			uploadingPool = false;
+			input.value = '';
+		}
+	}
+
+	// === WAITING COUNTDOWN CONTROLS ===
+	function setCountdownDuration(totalSec: number, autoStart = false) {
+		cdMinutes = Math.floor(totalSec / 60);
+		cdSeconds = totalSec % 60;
+		sync.update((d) => {
+			d.waiting.countdown.remainingSeconds = totalSec;
+			d.waiting.countdown.running = autoStart;
+			d.waiting.countdown.startedAtMs = autoStart ? Date.now() : null;
+		});
+	}
+
+	function toggleCountdown() {
+		sync.update((d) => {
+			const cd = d.waiting.countdown;
+			if (cd.running && cd.startedAtMs) {
+				const elapsed = Math.floor((Date.now() - cd.startedAtMs) / 1000);
+				cd.remainingSeconds = Math.max(0, cd.remainingSeconds - elapsed);
+				cd.running = false;
+				cd.startedAtMs = null;
+			} else {
+				cd.running = true;
+				cd.startedAtMs = Date.now();
+			}
+		});
+	}
+
+	// === MAP END PUSH ===
+	function buildPlayedResult(): PlayedMapResult {
+		const map =
+			sync.state.maps.find((m) => m.id === endMapId) ??
+			sync.state.maps[0];
+
+		let winner: PlayedMapResult['winner'] = null;
+		if (endWinnerMode === 'auto') {
+			if (endP1Acc > endP2Acc) winner = 'p1';
+			else if (endP2Acc > endP1Acc) winner = 'p2';
+			else if (endP1Score > endP2Score) winner = 'p1';
+			else if (endP2Score > endP1Score) winner = 'p2';
+			else winner = 'draw';
+		} else {
+			winner = endWinnerMode;
+		}
+
+		const pickedBy =
+			map?.status === 'tiebreaker'
+				? 'tb'
+				: map?.status === 'picked'
+					? map.actionedBy
+					: null;
+
+		return {
+			mapId: map?.id ?? 'custom',
+			mapName: map?.songName ?? 'Unknown Map',
+			songAuthorName: map?.songAuthorName ?? '',
+			levelAuthorName: map?.levelAuthorName ?? '',
+			difficulty: map?.difficulty ?? 'ExpertPlus',
+			modifiers: [...(map?.modifiers ?? [])],
+			coverUrl: map?.coverUrl ?? '/saba-mark-white.png',
+			key: map?.key ?? '—',
+			pickedBy,
+			p1: {
+				accuracy: Number(endP1Acc) || 0,
+				score: Math.round(Number(endP1Score) || 0),
+				misses: Math.max(0, Math.round(Number(endP1Misses) || 0)),
+				badCuts: Math.max(0, Math.round(Number(endP1BadCuts) || 0)),
+				fullCombo: endP1Fc
+			},
+			p2: {
+				accuracy: Number(endP2Acc) || 0,
+				score: Math.round(Number(endP2Score) || 0),
+				misses: Math.max(0, Math.round(Number(endP2Misses) || 0)),
+				badCuts: Math.max(0, Math.round(Number(endP2BadCuts) || 0)),
+				fullCombo: endP2Fc
+			},
+			winner
+		};
+	}
+
+	function pushMapResult(opts: { addPoint: boolean; switchScene: boolean }) {
+		const result = buildPlayedResult();
+		sync.update((d) => {
+			d.mapEnd.currentResult = result;
+			d.mapEnd.revealSeq += 1;
+
+			if (opts.addPoint) {
+				d.mapEnd.history = [...d.mapEnd.history, result];
+				const poolMap = d.maps.find((m) => m.id === result.mapId);
+				if (poolMap && (result.winner === 'p1' || result.winner === 'p2')) {
+					poolMap.winner = result.winner;
+				}
+				if (result.winner === 'p1') d.p1.score += 1;
+				if (result.winner === 'p2') d.p2.score += 1;
+			}
+
+			if (opts.switchScene) {
+				d.scene = 'mapend';
+				d.sceneSeq += 1;
+			}
+		});
+		notify(opts.addPoint ? 'Map result recorded & score updated' : 'Map End screen updated');
+	}
+
+	// === BEATKHANA! ACTIONS ===
+	// === BEATKHANA! CREDENTIALS & OAUTH 2.0 (PKCE) ===
+	const bkRedirectUri = $derived(browser ? `${window.location.origin}/control` : '');
+
+	function base64UrlEncode(bytes: Uint8Array): string {
+		let bin = '';
+		for (const b of bytes) bin += String.fromCharCode(b);
+		return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+	}
+
+	async function generatePkcePair(): Promise<{ verifier: string; challenge: string; state: string }> {
+		const verifierBytes = new Uint8Array(32);
+		crypto.getRandomValues(verifierBytes);
+		const verifier = base64UrlEncode(verifierBytes);
+
+		const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+		const challenge = base64UrlEncode(new Uint8Array(digest));
+
+		const stateBytes = new Uint8Array(16);
+		crypto.getRandomValues(stateBytes);
+		const state = base64UrlEncode(stateBytes);
+
+		return { verifier, challenge, state };
+	}
+
+	async function saveBeatKhanaCredentials(silent = false) {
+		const snap = $state.snapshot(sync.state.beatkhana);
+		if (browser) {
+			try {
+				localStorage.setItem(BK_CREDS_STORAGE_KEY, JSON.stringify(snap));
+			} catch {
+				// Ignore storage errors
+			}
+		}
+		savingBkCreds = true;
+		try {
+			const res = await fetch('/api/beatkhana/config', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ config: snap })
+			});
+			if (res.ok) {
+				bkCredsSavedAt = new Date().toLocaleTimeString([], {
+					hour: '2-digit',
+					minute: '2-digit',
+					second: '2-digit'
+				});
+				if (!silent) notify('Saved BeatKhana! credentials to beatkhana.config.json');
+			} else if (!silent) {
+				notify('Saved locally, but failed to write beatkhana.config.json');
+			}
+		} catch {
+			if (!silent) notify('Saved to browser storage (server config write failed)');
+		} finally {
+			savingBkCreds = false;
+		}
+	}
+
+	async function startBeatKhanaOAuth() {
+		const clientId = sync.state.beatkhana.oauthClientId.trim();
+		if (!clientId) {
+			notify('Enter your BeatKhana! OAuth Application Client ID first');
+			return;
+		}
+		await saveBeatKhanaCredentials(true);
+
+		const { verifier, challenge, state } = await generatePkcePair();
+		sessionStorage.setItem(
+			BK_PKCE_STORAGE_KEY,
+			JSON.stringify({ verifier, state, redirectUri: bkRedirectUri })
+		);
+
+		const apiBase = (sync.state.beatkhana.apiUrl || 'https://api.beatkhana.com/api').replace(
+			/\/$/,
+			''
+		);
+		const scopes = sync.state.beatkhana.oauthScopes.trim() || 'ws:read rest:read tournamentassistant';
+		const authUrl = new URL(`${apiBase}/oauth/authorize`);
+		authUrl.searchParams.set('response_type', 'code');
+		authUrl.searchParams.set('client_id', clientId);
+		authUrl.searchParams.set('redirect_uri', bkRedirectUri);
+		authUrl.searchParams.set('scope', scopes);
+		authUrl.searchParams.set('state', state);
+		authUrl.searchParams.set('code_challenge', challenge);
+		authUrl.searchParams.set('code_challenge_method', 'S256');
+
+		window.location.href = authUrl.toString();
+	}
+
+	async function refreshBeatKhanaToken() {
+		const cfg = sync.state.beatkhana;
+		if (!cfg.refreshToken || !cfg.oauthClientId) {
+			notify('Refresh requires an OAuth Client ID and saved refresh token');
+			return;
+		}
+		try {
+			const res = await fetch('/api/beatkhana/auth', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					grantType: 'refresh_token',
+					apiUrl: cfg.apiUrl,
+					clientId: cfg.oauthClientId,
+					clientSecret: cfg.oauthClientSecret,
+					refreshToken: cfg.refreshToken
+				})
+			});
+			const data = await res.json();
+			if (!res.ok || !data?.accessToken) {
+				notify(data?.error ?? 'Token refresh failed');
+				return;
+			}
+			sync.update((d) => {
+				d.beatkhana.authToken = String(data.accessToken);
+				if (data.refreshToken) d.beatkhana.refreshToken = String(data.refreshToken);
+			});
+			await saveBeatKhanaCredentials(true);
+			notify('Refreshed BeatKhana! access token & saved');
+			if (sync.state.beatkhana.enabled) {
+				bkBridge.connect($state.snapshot(sync.state.beatkhana));
+			}
+		} catch {
+			notify('BeatKhana! token refresh request failed');
+		}
+	}
+
+	async function toggleBeatKhanaLive(enable: boolean) {
+		sync.update((d) => {
+			d.beatkhana.enabled = enable;
+		});
+		await saveBeatKhanaCredentials(true);
+		if (enable) {
+			bkBridge.connect($state.snapshot(sync.state.beatkhana));
+			notify('Connecting to BeatKhana! Live Mode...');
+		} else {
+			bkBridge.disconnect();
+			notify('Switched to Manual Mode');
+		}
+	}
+
+	async function reconnectBeatKhana() {
+		if (!sync.state.beatkhana.enabled) {
+			sync.update((d) => {
+				d.beatkhana.enabled = true;
+			});
+		}
+		await saveBeatKhanaCredentials(true);
+		bkBridge.connect($state.snapshot(sync.state.beatkhana));
+		notify('Reconnecting BeatKhana! WebSocket & TA...');
+	}
+
+	async function fetchBeatKhanaUpcoming() {
+		const slug = sync.state.beatkhana.tournamentSlug.trim();
+		if (!slug) {
+			notify('Enter a BeatKhana! Tournament Slug first');
+			return;
+		}
+		loadingUpcoming = true;
+		try {
+			const res = await fetch(
+				`/api/beatkhana/upcoming?slug=${encodeURIComponent(slug)}&apiUrl=${encodeURIComponent(sync.state.beatkhana.apiUrl)}`
+			);
+			const data = await res.json();
+			if (!res.ok) {
+				notify(data.error ?? 'Failed to fetch BeatKhana! tournament');
+				return;
+			}
+			upcomingBkMatches = Array.isArray(data.upcoming) ? data.upcoming : [];
+			if (data.tournamentGuid && !sync.state.beatkhana.tournamentGuid) {
+				sync.update((d) => {
+					d.beatkhana.tournamentGuid = String(data.tournamentGuid);
+				});
+				await saveBeatKhanaCredentials(true);
+			}
+			notify(
+				`Found ${upcomingBkMatches.length} upcoming match${upcomingBkMatches.length === 1 ? '' : 'es'}${data.tournamentGuid ? ' + saved Tournament GUID' : ''}`
+			);
+		} catch {
+			notify('BeatKhana! REST lookup failed');
+		} finally {
+			loadingUpcoming = false;
+		}
+	}
+
+	function loadUpcomingMatchIntoWaiting(match: any) {
+		const { side1, side2 } = resolveMatchSides(match);
+		const t1 = side1?.team;
+		const t2 = side2?.team;
+		if (!t1 || !t2) return;
+		sync.update((d) => {
+			if (match.matchType || match.bracketName) {
+				d.roundName = String(match.matchType || match.bracketName);
+			}
+			d.p1.name = dName(t1);
+			d.p1.avatarUrl = t1.isSolo ? t1.captain?.avatarUrl || d.p1.avatarUrl : t1.imageUrl || d.p1.avatarUrl;
+			d.p1.country = t1.captain?.ssCountry || t1.captain?.blCountry || t1.captain?.country || d.p1.country;
+			d.p1.globalRank = 0;
+			d.p1.countryRank = 0;
+			d.p1.pp = 0;
+
+			d.p2.name = dName(t2);
+			d.p2.avatarUrl = t2.isSolo ? t2.captain?.avatarUrl || d.p2.avatarUrl : t2.imageUrl || d.p2.avatarUrl;
+			d.p2.country = t2.captain?.ssCountry || t2.captain?.blCountry || t2.captain?.country || d.p2.country;
+			d.p2.globalRank = 0;
+			d.p2.countryRank = 0;
+			d.p2.pp = 0;
+		});
+		if (side1?.platformId || t1) enrichPlayerStats('p1', side1?.platformId || dName(t1));
+		if (side2?.platformId || t2) enrichPlayerStats('p2', side2?.platformId || dName(t2));
+		notify(`Loaded ${dName(t1)} vs ${dName(t2)} into Waiting screen`);
+	}
+
+	function dName(team: any): string {
+		const inner = team?.team ?? team;
+		return inner?.isSolo
+			? inner?.captain?.preferredName || inner?.captain?.username || inner?.name || 'TBD'
+			: inner?.name || 'TBD';
+	}
+
+	function upcomingMatchLabel(match: any): string {
+		const { side1, side2 } = resolveMatchSides(match);
+		return `${dName(side1?.team)} vs ${dName(side2?.team)}`;
+	}
+
+	async function hydrateBeatKhanaCredentialsAndOAuth() {
+		// 1. Load persisted BeatKhana credentials (server beatkhana.config.json -> localStorage -> .env)
+		let diskCfg: Record<string, any> | null = null;
+		try {
+			const res = await fetch('/api/beatkhana/config');
+			if (res.ok) {
+				const data = await res.json();
+				if (data?.found && data.config) diskCfg = data.config;
+			}
+		} catch {
+			// Ignore disk config fetch error
+		}
+
+		let localCfg: Record<string, any> | null = null;
+		try {
+			const raw = localStorage.getItem(BK_CREDS_STORAGE_KEY);
+			if (raw) localCfg = JSON.parse(raw);
+		} catch {
+			// Ignore localStorage parse error
+		}
+
+		sync.update((d) => {
+			const pick = (key: string, envVal?: string) => {
+				const fromDisk = diskCfg?.[key];
+				const fromLocal = localCfg?.[key];
+				if (typeof fromDisk === 'string' && fromDisk.length > 0) return fromDisk;
+				if (typeof fromLocal === 'string' && fromLocal.length > 0) return fromLocal;
+				if (envVal) return envVal;
+				return (d.beatkhana as any)[key] ?? '';
+			};
+
+			d.beatkhana.enabled =
+				typeof diskCfg?.enabled === 'boolean'
+					? diskCfg.enabled
+					: typeof localCfg?.enabled === 'boolean'
+						? localCfg.enabled
+						: d.beatkhana.enabled;
+			d.beatkhana.wsUrl = pick('wsUrl', env.PUBLIC_BK_WS_URL) || 'wss://wss.beatkhana.com';
+			d.beatkhana.apiUrl = pick('apiUrl', env.PUBLIC_BK_API_URL) || 'https://api.beatkhana.com/api';
+			d.beatkhana.tournamentSlug = pick('tournamentSlug', env.PUBLIC_TOURNAMENT_SLUG);
+			d.beatkhana.tournamentGuid = pick('tournamentGuid', env.PUBLIC_TOURNAMENT_GUID);
+			d.beatkhana.overlayGuid = pick('overlayGuid', env.PUBLIC_OVERLAY_GUID);
+			d.beatkhana.matchGuid = pick('matchGuid');
+			d.beatkhana.oauthClientId = pick('oauthClientId', env.PUBLIC_BK_OAUTH_CLIENT_ID);
+			d.beatkhana.oauthClientSecret = pick('oauthClientSecret');
+			d.beatkhana.oauthScopes =
+				pick('oauthScopes', env.PUBLIC_BK_OAUTH_SCOPES) || 'ws:read rest:read tournamentassistant';
+			d.beatkhana.taHost = pick('taHost', env.PUBLIC_TA_SERVER_HOST) || 'server.tournamentassistant.net';
+			d.beatkhana.taPort = pick('taPort', env.PUBLIC_TA_SERVER_PORT) || '8676';
+			d.beatkhana.authToken = pick('authToken');
+			d.beatkhana.refreshToken = pick('refreshToken');
+		});
+
+		// 2. Handle BeatKhana! OAuth 2.0 Authorization Code callback (?code=...&state=...)
+		const search = new URLSearchParams(window.location.search);
+		const oauthCode = search.get('code');
+		const oauthState = search.get('state');
+		const oauthError = search.get('error');
+
+		if (oauthError) {
+			activeTab = 'beatkhana';
+			const desc = search.get('error_description') || oauthError;
+			window.history.replaceState(null, '', window.location.pathname);
+			notify(`BeatKhana! OAuth error: ${desc}`);
+			return;
+		}
+
+		if (oauthCode) {
+			activeTab = 'beatkhana';
+			window.history.replaceState(null, '', window.location.pathname);
+
+			let pkce: { verifier?: string; state?: string; redirectUri?: string } | null = null;
+			try {
+				const rawPkce = sessionStorage.getItem(BK_PKCE_STORAGE_KEY);
+				if (rawPkce) pkce = JSON.parse(rawPkce);
+				sessionStorage.removeItem(BK_PKCE_STORAGE_KEY);
+			} catch {
+				pkce = null;
+			}
+
+			if (pkce?.state && oauthState && pkce.state !== oauthState) {
+				notify('BeatKhana! OAuth state mismatch — please try signing in again');
+				return;
+			}
+
+			try {
+				const cfg = sync.state.beatkhana;
+				const res = await fetch('/api/beatkhana/auth', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						grantType: 'authorization_code',
+						code: oauthCode,
+						redirectUri: pkce?.redirectUri || `${window.location.origin}/control`,
+						codeVerifier: pkce?.verifier || '',
+						clientId: cfg.oauthClientId,
+						clientSecret: cfg.oauthClientSecret,
+						apiUrl: cfg.apiUrl
+					})
+				});
+				const data = await res.json();
+				if (res.ok && data?.accessToken) {
+					sync.update((d) => {
+						d.beatkhana.authToken = String(data.accessToken);
+						if (data.refreshToken) d.beatkhana.refreshToken = String(data.refreshToken);
+					});
+					await saveBeatKhanaCredentials(true);
+					notify('Signed in with BeatKhana! & saved token');
+					if (sync.state.beatkhana.enabled) {
+						bkBridge.connect($state.snapshot(sync.state.beatkhana));
+					}
+				} else {
+					notify(data?.error ?? 'BeatKhana! OAuth code exchange failed');
+				}
+			} catch {
+				notify('Failed to exchange BeatKhana! authorization code');
+			}
+			return;
+		}
+
+		// 3. Auto-connect BeatKhana bridge if Live Mode is enabled
+		if (sync.state.beatkhana.enabled && sync.state.beatkhana.authToken) {
+			bkBridge.connect($state.snapshot(sync.state.beatkhana));
+		}
+	}
+
+	onMount(() => {
+		sync.connect();
+		refreshPreviews();
+		hydrateBeatKhanaCredentialsAndOAuth();
+
+		const onKey = (e: KeyboardEvent) => {
+			if (!e.altKey) return;
+			const match = SCENES.find((s) => s.key === e.key);
+			if (match) {
+				e.preventDefault();
+				sync.setScene(match.id);
+			}
+		};
+		window.addEventListener('keydown', onKey);
+		return () => {
+			window.removeEventListener('keydown', onKey);
+			bkBridge.disconnect();
+			sync.destroy();
+		};
+	});
+</script>
+
+<div class="desk">
+	<!-- Top Operator Bar -->
+	<header class="desk-header">
+		<div class="desk-brand">
+			<div class="brand-mark">
+				<img src="/saba-mark-black.png" alt="BSSC" />
+			</div>
+			<div>
+				<div class="brand-title display">BSSC Control Desk</div>
+				<div class="brand-sub">Beat Saber Saba Cup · Live Broadcast Operator</div>
+			</div>
+		</div>
+
+		<div class="desk-actions">
+			<div class="conn-pill" class:online={sync.connected}>
+				<span class="conn-dot"></span>
+				<span>{sync.connected ? 'WebSocket Live' : 'Reconnecting'}</span>
+			</div>
+
+			<button class="btn" onclick={copyOverlayUrl}>
+				{copiedUrl ? 'Copied OBS URL' : 'Copy OBS URL'}
+			</button>
+
+			<a class="btn" href="/overlay" target="_blank" rel="noreferrer">Open /overlay</a>
+
+			<button class="btn" onclick={() => (showLivePreview = !showLivePreview)}>
+				{showLivePreview ? 'Hide Preview' : 'Show Preview'}
+			</button>
+
+			<button
+				class="btn danger"
+				onclick={() => {
+					const savedBk = structuredClone($state.snapshot(sync.state.beatkhana));
+					sync.resetAll();
+					sync.update((d) => {
+						d.beatkhana = savedBk;
+					});
+					notify('Reset match state (kept saved BeatKhana! credentials)');
+				}}
+			>
+				Reset All
+			</button>
+		</div>
+	</header>
+
+	<!-- Scene Switcher & Transition Bar -->
+	<section class="switcher-bar">
+		<div class="scene-buttons">
+			{#each SCENES as sc}
+				<button
+					class="scene-btn"
+					class:active={sync.state.scene === sc.id}
+					onclick={() => sync.setScene(sc.id)}
+				>
+					<span class="scene-key tabular">Alt+{sc.key}</span>
+					<span class="scene-name display">{sc.label}</span>
+				</button>
+			{/each}
+		</div>
+
+		<div class="transition-controls">
+			<label class="inline-field">
+				<span>Transition</span>
+				<select
+					value={sync.state.transition}
+					onchange={(e) => {
+						const val = (e.target as HTMLSelectElement).value as TransitionStyle;
+						sync.update((d) => {
+							d.transition = val;
+						});
+					}}
+				>
+					<option value="stinger">Saba Stinger</option>
+					<option value="shutter">Shutter Wipe</option>
+					<option value="cut">Instant Cut</option>
+				</select>
+			</label>
+			<button class="btn primary" onclick={() => sync.setScene(sync.state.scene)}>
+				Replay Transition
+			</button>
+		</div>
+	</section>
+
+	<!-- Main Workspace -->
+	<div class="workspace" class:with-preview={showLivePreview}>
+		<div class="controls-column">
+			<!-- Navigation Tabs -->
+			<nav class="tab-bar">
+				<button class:active={activeTab === 'draft'} onclick={() => (activeTab = 'draft')}>
+					Map Pool &amp; Draft
+				</button>
+				<button class:active={activeTab === 'match'} onclick={() => (activeTab = 'match')}>
+					Match &amp; Players
+				</button>
+				<button class:active={activeTab === 'waiting'} onclick={() => (activeTab = 'waiting')}>
+					Waiting Screen
+				</button>
+				<button class:active={activeTab === 'preview'} onclick={() => (activeTab = 'preview')}>
+					Map Preview (.mp4)
+				</button>
+				<button class:active={activeTab === 'mapend'} onclick={() => (activeTab = 'mapend')}>
+					Map &amp; Match End
+				</button>
+				<button
+					class:active={activeTab === 'beatkhana'}
+					onclick={() => (activeTab = 'beatkhana')}
+				>
+					BeatKhana! {sync.state.beatkhana.enabled ? '(Live)' : ''}
+				</button>
+			</nav>
+
+			<!-- TAB 1: MAP POOL & PICKS / BANS / PROTECTS -->
+			{#if activeTab === 'draft'}
+				<div class="panel">
+					<div class="panel-head">
+						<div>
+							<h2 class="display">Map Pool &amp; Draft</h2>
+							<p class="muted">Select a match flow and click maps in order — turns advance automatically.</p>
+						</div>
+						<div class="head-actions">
+							<label class="btn file-btn">
+								{uploadingPool ? 'Loading .bplist...' : 'Import .bplist'}
+								<input type="file" accept=".bplist,.json" onchange={handleBplistUpload} hidden />
+							</label>
+							<button class="btn" onclick={reloadQualifiersPool}>Qualifiers Pool</button>
+							<button
+								class="btn"
+								disabled={sync.state.draftFlow.history.length === 0}
+								onclick={undoLastFlowStep}
+							>
+								Undo Step
+							</button>
+							<button class="btn danger" onclick={resetDraftOnly}>Reset Draft</button>
+						</div>
+					</div>
+
+					<!-- Selectable Match Flow Box -->
+					<div class="flow-box">
+						<div class="flow-toolbar">
+							<label class="field flow-select-field">
+								<span>Match Flow Preset</span>
+								<select
+									value={sync.state.draftFlow.presetId}
+									onchange={(e) => {
+										const val = (e.target as HTMLSelectElement).value;
+										if (val !== 'custom') selectFlowPreset(val);
+									}}
+								>
+									{#each DRAFT_FLOW_PRESETS as preset}
+										<option value={preset.id}>{preset.name}</option>
+									{/each}
+									{#if sync.state.draftFlow.presetId === 'custom'}
+										<option value="custom">Custom Match Flow ({sync.state.draftFlow.steps.length} steps)</option>
+									{/if}
+								</select>
+							</label>
+
+							<div class="flow-toggles">
+								<button
+									class="btn"
+									class:active-toggle={sync.state.draftFlow.flipped}
+									onclick={toggleFlipFlow}
+									title="Swap P1 and P2 across every step in the flow"
+								>
+									{sync.state.draftFlow.flipped ? 'Flipped: P2 Starts' : 'Standard: P1 Starts'}
+								</button>
+
+								<button
+									class="btn"
+									class:active-toggle={sync.state.draftFlow.autoTiebreaker}
+									onclick={() =>
+										sync.update((d) => {
+											d.draftFlow.autoTiebreaker = !d.draftFlow.autoTiebreaker;
+										})}
+									title="Automatically assign the final open map as Tiebreaker"
+								>
+									Auto-TB: {sync.state.draftFlow.autoTiebreaker ? 'On' : 'Off'}
+								</button>
+
+								<button
+									class="btn"
+									class:active-toggle={showFlowEditor}
+									onclick={() => (showFlowEditor = !showFlowEditor)}
+								>
+									{showFlowEditor ? 'Done Editing Flow' : 'Customize Steps'}
+								</button>
+
+								<button
+									class="btn"
+									class:active-toggle={showManualOverride}
+									onclick={() => (showManualOverride = !showManualOverride)}
+								>
+									{showManualOverride ? 'Hide Manual Override' : 'Manual Override'}
+								</button>
+							</div>
+						</div>
+
+						<!-- Live Flow Timeline -->
+						<div class="flow-timeline">
+							{#each effectiveFlowSteps as step, idx}
+								{@const isDone = idx < sync.state.draftFlow.currentStepIndex}
+								{@const isActive = idx === sync.state.draftFlow.currentStepIndex}
+								{@const chosenMap = historyMapNameForStep(idx)}
+								<div
+									class="step-chip {step.action} {step.actor ?? 'tb'}"
+									class:done={isDone}
+									class:active={isActive}
+								>
+									<div class="step-chip-top">
+										<span class="step-idx tabular">{idx + 1}</span>
+										<span class="step-name">
+											{formatStepShort(step, sync.state.p1.name, sync.state.p2.name)}
+										</span>
+									</div>
+									{#if chosenMap}
+										<div class="step-chosen">{chosenMap}</div>
+									{:else if isActive}
+										<div class="step-now">Active step</div>
+									{/if}
+								</div>
+							{/each}
+						</div>
+
+						<!-- Optional Custom Flow Step Builder -->
+						{#if showFlowEditor}
+							<div class="flow-editor">
+								<div class="editor-head">
+									<span class="field-label">Edit Match Flow Steps ({sync.state.draftFlow.steps.length})</span>
+									<div class="add-step-row">
+										<select bind:value={newStepActor} disabled={newStepAction === 'tiebreaker'}>
+											<option value="p1">P1 ({sync.state.p1.name})</option>
+											<option value="p2">P2 ({sync.state.p2.name})</option>
+										</select>
+										<select bind:value={newStepAction}>
+											<option value="protect">Protect</option>
+											<option value="ban">Ban</option>
+											<option value="pick">Pick</option>
+											<option value="tiebreaker">Tiebreaker</option>
+										</select>
+										<button class="btn primary" onclick={addCustomStep}>+ Add Step</button>
+									</div>
+								</div>
+
+								<div class="editor-list">
+									{#each sync.state.draftFlow.steps as step, idx}
+										<div class="editor-row">
+											<span class="step-idx tabular">{idx + 1}</span>
+											<span class="editor-step-label">
+												{formatStepShort(step, 'P1', 'P2')}
+											</span>
+											<div class="editor-row-btns">
+												<button
+													class="act-btn"
+													disabled={idx === 0}
+													onclick={() => moveCustomStep(idx, -1)}
+												>
+													↑
+												</button>
+												<button
+													class="act-btn"
+													disabled={idx === sync.state.draftFlow.steps.length - 1}
+													onclick={() => moveCustomStep(idx, 1)}
+												>
+													↓
+												</button>
+												<button class="act-btn ban" onclick={() => removeCustomStep(idx)}>
+													✕
+												</button>
+											</div>
+										</div>
+									{/each}
+								</div>
+							</div>
+						{/if}
+					</div>
+
+					<div class="map-list">
+						{#each sync.state.maps as map (map.id)}
+							{@const eligibility = canApplyStepToMap(activeFlowStep, map)}
+							<div
+								class="map-row"
+								class:is-picked={map.status === 'picked'}
+								class:is-banned={map.status === 'banned'}
+								class:is-protected={map.protectedBy !== null}
+								class:is-tb={map.status === 'tiebreaker'}
+							>
+								<img src={map.coverUrl} alt={map.songName} class="row-cover" />
+								<div class="row-info">
+									<div class="row-title">
+										<strong>{map.songName}</strong>
+										<span class="mini-tag tabular">!bsr {map.key}</span>
+										<span class="mini-tag">{map.difficulty === 'ExpertPlus' ? 'Expert+' : map.difficulty}</span>
+										{#if map.modifiers && map.modifiers.length > 0}
+											<span class="mini-tag mod tabular">{map.modifiers.join(' + ')}</span>
+										{/if}
+										{#if map.protectedBy}
+											<span class="mini-tag gold">Protected ({map.protectedBy === 'p1' ? sync.state.p1.name : sync.state.p2.name})</span>
+										{/if}
+										{#if map.status === 'picked'}
+											<span class="mini-tag pick">Pick #{map.pickOrder} ({map.actionedBy === 'p1' ? sync.state.p1.name : sync.state.p2.name})</span>
+										{:else if map.status === 'banned'}
+											<span class="mini-tag ban">Banned ({map.actionedBy === 'p1' ? sync.state.p1.name : sync.state.p2.name})</span>
+										{:else if map.status === 'tiebreaker'}
+											<span class="mini-tag tb">TB</span>
+										{/if}
+									</div>
+									<div class="row-sub">
+										{map.songAuthorName} · Mapped by {map.levelAuthorName} · {Math.round(map.bpm)} BPM · {map.nps} NPS
+									</div>
+								</div>
+
+								<!-- Primary Guided Flow Action -->
+								<div class="row-flow-action">
+									{#if activeFlowStep}
+										<button
+											class="guided-btn {activeFlowStep.action} {activeFlowStep.actor ?? 'tb'}"
+											disabled={!eligibility.ok}
+											onclick={() => applyCurrentFlowStep(map.id)}
+										>
+											{#if eligibility.ok}
+												{formatStepShort(activeFlowStep, sync.state.p1.name, sync.state.p2.name)}
+											{:else}
+												{eligibility.reason}
+											{/if}
+										</button>
+									{:else if isFlowComplete}
+										<span class="flow-done-tag">Draft Done</span>
+									{/if}
+
+									<button
+										class="act-btn"
+										class:selected={editingMapId === map.id}
+										onclick={() => (editingMapId = editingMapId === map.id ? null : map.id)}
+									>
+										Diff / Mods
+									</button>
+
+									<button
+										class="act-btn"
+										onclick={() => {
+											sync.update((d) => {
+												d.activeMapId = map.id;
+												d.preview.mapId = map.id;
+											});
+											endMapId = map.id;
+											notify(`Active map set to ${map.songName}`);
+										}}
+									>
+										Set Active
+									</button>
+								</div>
+
+								<!-- Inline Difficulty & Modifiers Editor -->
+								{#if editingMapId === map.id}
+									<div class="map-meta-editor">
+										<label class="inline-field">
+											<span>Difficulty</span>
+											<select
+												value={map.difficulty}
+												onchange={(e) =>
+													setMapDifficulty(
+														map.id,
+														(e.target as HTMLSelectElement).value as PoolMap['difficulty']
+													)}
+											>
+												{#each DIFFICULTY_OPTIONS as opt}
+													<option value={opt.value}>{opt.label}</option>
+												{/each}
+											</select>
+										</label>
+
+										<div class="mods-picker">
+											<span class="mods-label">Modifiers</span>
+											<div class="mods-chips">
+												{#each BEAT_SABER_MODIFIERS as mod}
+													{@const isOn = map.modifiers?.includes(mod.code) ?? false}
+													<button
+														class="act-btn mod-chip tabular"
+														class:selected={isOn}
+														title={mod.label}
+														onclick={() => toggleMapModifier(map.id, mod.code)}
+													>
+														{mod.code}
+													</button>
+												{/each}
+												{#if map.modifiers && map.modifiers.length > 0}
+													<button
+														class="act-btn ban"
+														onclick={() => clearMapModifiers(map.id)}
+													>
+														Clear Mods
+													</button>
+												{/if}
+											</div>
+										</div>
+									</div>
+								{/if}
+
+								<!-- Optional Manual Override Drawer -->
+								{#if showManualOverride}
+									<div class="row-controls">
+										<div class="btn-group">
+											<button
+												class="act-btn gold"
+												class:selected={map.protectedBy === 'p1'}
+												onclick={() => toggleProtect(map.id, 'p1')}
+												title="Toggle P1 Protect"
+											>
+												Prot P1
+											</button>
+											<button
+												class="act-btn gold"
+												class:selected={map.protectedBy === 'p2'}
+												onclick={() => toggleProtect(map.id, 'p2')}
+												title="Toggle P2 Protect"
+											>
+												Prot P2
+											</button>
+										</div>
+
+										<div class="btn-group">
+											<button
+												class="act-btn pick"
+												class:selected={map.status === 'picked' && map.actionedBy === 'p1'}
+												onclick={() => setMapPick(map.id, 'p1')}
+											>
+												Pick P1
+											</button>
+											<button
+												class="act-btn pick"
+												class:selected={map.status === 'picked' && map.actionedBy === 'p2'}
+												onclick={() => setMapPick(map.id, 'p2')}
+											>
+												Pick P2
+											</button>
+										</div>
+
+										<div class="btn-group">
+											<button
+												class="act-btn ban"
+												class:selected={map.status === 'banned' && map.actionedBy === 'p1'}
+												onclick={() => setMapBan(map.id, 'p1')}
+											>
+												Ban P1
+											</button>
+											<button
+												class="act-btn ban"
+												class:selected={map.status === 'banned' && map.actionedBy === 'p2'}
+												onclick={() => setMapBan(map.id, 'p2')}
+											>
+												Ban P2
+											</button>
+										</div>
+
+										<div class="btn-group">
+											<button
+												class="act-btn"
+												class:selected={map.status === 'tiebreaker'}
+												onclick={() => setMapTiebreaker(map.id)}
+											>
+												TB
+											</button>
+											<button class="act-btn" onclick={() => clearMapDraft(map.id)}>Clear</button>
+										</div>
+									</div>
+								{/if}
+							</div>
+						{/each}
+					</div>
+				</div>
+			{/if}
+
+			<!-- TAB 2: MATCH & PLAYERS -->
+			{#if activeTab === 'match'}
+				<div class="panel">
+					<div class="panel-head">
+						<div>
+							<h2 class="display">Match &amp; Players</h2>
+							<p class="muted">Update series score, round info, manual PFPs, or pull players from ScoreSaber (BeatLeader fallback).</p>
+						</div>
+						<button class="btn" onclick={swapPlayers}>Swap P1 ↔ P2</button>
+					</div>
+
+					<div class="grid-3">
+						<label class="field">
+							<span>Round Name</span>
+							<input
+								type="text"
+								value={sync.state.roundName}
+								oninput={(e) => {
+									const val = (e.target as HTMLInputElement).value;
+									sync.update((d) => {
+										d.roundName = val;
+									});
+								}}
+							/>
+						</label>
+						<label class="field">
+							<span>Best Of</span>
+							<select
+								value={sync.state.bestOf}
+								onchange={(e) => {
+									const val = Number((e.target as HTMLSelectElement).value);
+									sync.update((d) => {
+										d.bestOf = val;
+									});
+								}}
+							>
+								<option value={3}>Bo3 (First to 2)</option>
+								<option value={5}>Bo5 (First to 3)</option>
+								<option value={7}>Bo7 (First to 4)</option>
+							</select>
+						</label>
+						<label class="field">
+							<span>Pool Label</span>
+							<input
+								type="text"
+								value={sync.state.poolName}
+								oninput={(e) => {
+									const val = (e.target as HTMLInputElement).value;
+									sync.update((d) => {
+										d.poolName = val;
+									});
+								}}
+							/>
+						</label>
+					</div>
+
+					<div class="players-grid">
+						<!-- Player 1 Box -->
+						<div class="player-editor p1">
+							<div class="pe-head">
+								<img src={sync.state.p1.avatarUrl} alt="" class="pe-avatar" />
+								<div class="pe-title">
+									<div class="pe-meta-line">
+										<span class="pe-side p1-label">Player 1 (Left)</span>
+										<span class="mini-tag">
+											{sync.state.p1.source === 'beatleader' ? 'BeatLeader' : 'ScoreSaber'}
+										</span>
+									</div>
+									<strong class="display">{sync.state.p1.name}</strong>
+								</div>
+								<div class="score-stepper">
+									<button class="btn" onclick={() => adjustScore('p1', -1)}>−</button>
+									<span class="step-val display tabular">{sync.state.p1.score}</span>
+									<button class="btn primary" onclick={() => adjustScore('p1', 1)}>+</button>
+								</div>
+							</div>
+
+							<div class="lookup-row">
+								<input
+									type="text"
+									placeholder="ScoreSaber / BeatLeader URL, ID, or name..."
+									bind:value={p1Query}
+									onkeydown={(e) => e.key === 'Enter' && lookupPlayer('p1')}
+								/>
+								<button
+									class="btn"
+									disabled={fetchingPlayer === 'p1'}
+									onclick={() => lookupPlayer('p1')}
+								>
+									{fetchingPlayer === 'p1' ? 'Fetching...' : 'Fetch Player'}
+								</button>
+							</div>
+
+							<div class="grid-2">
+								<label class="field">
+									<span>Display Name</span>
+									<input
+										type="text"
+										value={sync.state.p1.name}
+										oninput={(e) => {
+											const v = (e.target as HTMLInputElement).value;
+											sync.update((d) => {
+												d.p1.name = v;
+											});
+										}}
+									/>
+								</label>
+								<label class="field">
+									<span>Seed #</span>
+									<input
+										type="number"
+										value={sync.state.p1.seed}
+										oninput={(e) => {
+											const v = Number((e.target as HTMLInputElement).value) || 1;
+											sync.update((d) => {
+												d.p1.seed = v;
+											});
+										}}
+									/>
+								</label>
+							</div>
+
+							<div class="field">
+								<span>Profile Picture (URL or local upload)</span>
+								<div class="lookup-row">
+									<input
+										type="text"
+										placeholder="https://... or upload an image"
+										value={sync.state.p1.avatarUrl.startsWith('data:') ? '' : sync.state.p1.avatarUrl}
+										oninput={(e) => {
+											const v = (e.target as HTMLInputElement).value.trim();
+											if (v) {
+												sync.update((d) => {
+													d.p1.avatarUrl = v;
+												});
+											}
+										}}
+									/>
+									<label class="btn file-btn">
+										Upload PFP
+										<input
+											type="file"
+											accept="image/*"
+											onchange={(e) => handlePfpUpload('p1', e)}
+											hidden
+										/>
+									</label>
+								</div>
+							</div>
+						</div>
+
+						<!-- Player 2 Box -->
+						<div class="player-editor p2">
+							<div class="pe-head">
+								<img src={sync.state.p2.avatarUrl} alt="" class="pe-avatar" />
+								<div class="pe-title">
+									<div class="pe-meta-line">
+										<span class="pe-side p2-label">Player 2 (Right)</span>
+										<span class="mini-tag">
+											{sync.state.p2.source === 'beatleader' ? 'BeatLeader' : 'ScoreSaber'}
+										</span>
+									</div>
+									<strong class="display">{sync.state.p2.name}</strong>
+								</div>
+								<div class="score-stepper">
+									<button class="btn" onclick={() => adjustScore('p2', -1)}>−</button>
+									<span class="step-val display tabular">{sync.state.p2.score}</span>
+									<button class="btn primary" onclick={() => adjustScore('p2', 1)}>+</button>
+								</div>
+							</div>
+
+							<div class="lookup-row">
+								<input
+									type="text"
+									placeholder="ScoreSaber / BeatLeader URL, ID, or name..."
+									bind:value={p2Query}
+									onkeydown={(e) => e.key === 'Enter' && lookupPlayer('p2')}
+								/>
+								<button
+									class="btn"
+									disabled={fetchingPlayer === 'p2'}
+									onclick={() => lookupPlayer('p2')}
+								>
+									{fetchingPlayer === 'p2' ? 'Fetching...' : 'Fetch Player'}
+								</button>
+							</div>
+
+							<div class="grid-2">
+								<label class="field">
+									<span>Display Name</span>
+									<input
+										type="text"
+										value={sync.state.p2.name}
+										oninput={(e) => {
+											const v = (e.target as HTMLInputElement).value;
+											sync.update((d) => {
+												d.p2.name = v;
+											});
+										}}
+									/>
+								</label>
+								<label class="field">
+									<span>Seed #</span>
+									<input
+										type="number"
+										value={sync.state.p2.seed}
+										oninput={(e) => {
+											const v = Number((e.target as HTMLInputElement).value) || 2;
+											sync.update((d) => {
+												d.p2.seed = v;
+											});
+										}}
+									/>
+								</label>
+							</div>
+
+							<div class="field">
+								<span>Profile Picture (URL or local upload)</span>
+								<div class="lookup-row">
+									<input
+										type="text"
+										placeholder="https://... or upload an image"
+										value={sync.state.p2.avatarUrl.startsWith('data:') ? '' : sync.state.p2.avatarUrl}
+										oninput={(e) => {
+											const v = (e.target as HTMLInputElement).value.trim();
+											if (v) {
+												sync.update((d) => {
+													d.p2.avatarUrl = v;
+												});
+											}
+										}}
+									/>
+									<label class="btn file-btn">
+										Upload PFP
+										<input
+											type="file"
+											accept="image/*"
+											onchange={(e) => handlePfpUpload('p2', e)}
+											hidden
+										/>
+									</label>
+								</div>
+							</div>
+						</div>
+					</div>
+				</div>
+			{/if}
+
+			<!-- TAB 3: WAITING SCREEN -->
+			{#if activeTab === 'waiting'}
+				<div class="panel">
+					<div class="panel-head">
+						<div>
+							<h2 class="display">Waiting for Match</h2>
+							<p class="muted">Control countdown timer, center headline, and countdown label.</p>
+						</div>
+						<button class="btn primary" onclick={() => sync.setScene('waiting')}>
+							Show Waiting Scene
+						</button>
+					</div>
+
+					<div class="countdown-controls">
+						<div class="preset-row">
+							<button class="btn" onclick={() => setCountdownDuration(60)}>1:00</button>
+							<button class="btn" onclick={() => setCountdownDuration(180)}>3:00</button>
+							<button class="btn" onclick={() => setCountdownDuration(300)}>5:00</button>
+							<button class="btn" onclick={() => setCountdownDuration(600)}>10:00</button>
+							<button class="btn primary" onclick={toggleCountdown}>
+								{sync.state.waiting.countdown.running ? 'Pause Timer' : 'Start Timer'}
+							</button>
+						</div>
+
+						<div class="custom-cd">
+							<label class="field">
+								<span>Minutes</span>
+								<input type="number" min="0" max="120" bind:value={cdMinutes} />
+							</label>
+							<label class="field">
+								<span>Seconds</span>
+								<input type="number" min="0" max="59" bind:value={cdSeconds} />
+							</label>
+							<button
+								class="btn"
+								onclick={() => setCountdownDuration(cdMinutes * 60 + cdSeconds, false)}
+							>
+								Set Timer
+							</button>
+						</div>
+					</div>
+
+					<div class="grid-2">
+						<label class="field">
+							<span>Center Seal Headline</span>
+							<input
+								type="text"
+								value={sync.state.waiting.headline}
+								oninput={(e) => {
+									const v = (e.target as HTMLInputElement).value;
+									sync.update((d) => {
+										d.waiting.headline = v;
+									});
+								}}
+							/>
+						</label>
+						<label class="field">
+							<span>Countdown Label</span>
+							<input
+								type="text"
+								value={sync.state.waiting.countdown.label}
+								oninput={(e) => {
+									const v = (e.target as HTMLInputElement).value;
+									sync.update((d) => {
+										d.waiting.countdown.label = v;
+									});
+								}}
+							/>
+						</label>
+					</div>
+				</div>
+			{/if}
+
+			<!-- TAB 4: MAP PREVIEW (.mp4) -->
+			{#if activeTab === 'preview'}
+				<div class="panel">
+					<div class="panel-head">
+						<div>
+							<h2 class="display">Local Map Preview (.mp4)</h2>
+							<p class="muted">
+								Drop <code>.mp4</code> files into <code>static/previews/</code> named by BeatSaver key (e.g.
+								<code>4dc1c.mp4</code>) or hash. If no file matches, the overlay shows a pure black screen.
+							</p>
+						</div>
+						<div class="head-actions">
+							<button class="btn" onclick={refreshPreviews} disabled={loadingPreviews}>
+								{loadingPreviews ? 'Scanning...' : 'Rescan Folder'}
+							</button>
+							<button class="btn primary" onclick={() => sync.setScene('preview')}>
+								Show Preview Scene
+							</button>
+						</div>
+					</div>
+
+					<div class="grid-2">
+						<label class="field">
+							<span>Preview Map (for auto-match &amp; Lower-Third)</span>
+							<select
+								value={sync.state.preview.mapId ?? ''}
+								onchange={(e) => {
+									const v = (e.target as HTMLSelectElement).value || null;
+									sync.update((d) => {
+										d.preview.mapId = v;
+										d.preview.restartToken += 1;
+									});
+								}}
+							>
+								{#each sync.state.maps as m}
+									<option value={m.id}>!bsr {m.key} — {m.songName}</option>
+								{/each}
+							</select>
+						</label>
+
+						<label class="field">
+							<span>Local Video Override ({previewFiles.length} found)</span>
+							<select
+								value={sync.state.preview.manualFile ?? ''}
+								onchange={(e) => {
+									const v = (e.target as HTMLSelectElement).value || null;
+									sync.update((d) => {
+										d.preview.manualFile = v;
+										d.preview.forceBlack = false;
+										d.preview.restartToken += 1;
+									});
+								}}
+							>
+								<option value="">Auto-match by map key / hash</option>
+								{#each previewFiles as f}
+									<option value={f.filename}>{f.filename}</option>
+								{/each}
+							</select>
+						</label>
+					</div>
+
+					<div class="playback-bar">
+						<button
+							class="btn primary"
+							onclick={() =>
+								sync.update((d) => {
+									d.preview.playing = !d.preview.playing;
+								})}
+						>
+							{sync.state.preview.playing ? 'Pause Video' : 'Play Video'}
+						</button>
+						<button
+							class="btn"
+							onclick={() =>
+								sync.update((d) => {
+									d.preview.restartToken += 1;
+									d.preview.forceShowcase = false;
+									d.preview.playing = true;
+								})}
+						>
+							Restart 0:00
+						</button>
+						<button
+							class="btn"
+							class:active-toggle={sync.state.preview.muted}
+							onclick={() =>
+								sync.update((d) => {
+									d.preview.muted = !d.preview.muted;
+								})}
+						>
+							{sync.state.preview.muted ? 'Muted' : 'Audio On'}
+						</button>
+						<button
+							class="btn"
+							class:active-toggle={sync.state.preview.showHud}
+							onclick={() =>
+								sync.update((d) => {
+									d.preview.showHud = !d.preview.showHud;
+								})}
+						>
+							HUD: {sync.state.preview.showHud ? 'Visible' : 'Hidden'}
+						</button>
+						<button
+							class="btn"
+							class:active-toggle={sync.state.preview.forceShowcase}
+							onclick={() =>
+								sync.update((d) => {
+									d.preview.forceShowcase = !d.preview.forceShowcase;
+								})}
+						>
+							{sync.state.preview.forceShowcase ? 'Split Showcase Active' : 'Force Split Showcase'}
+						</button>
+						<button
+							class="btn"
+							class:active-toggle={sync.state.preview.forceBlack}
+							onclick={() =>
+								sync.update((d) => {
+									d.preview.forceBlack = !d.preview.forceBlack;
+								})}
+						>
+							{sync.state.preview.forceBlack ? 'Black Screen Forced' : 'Force Black Screen'}
+						</button>
+					</div>
+
+					<div class="grid-2">
+						<label class="field">
+							<span>Blur &amp; Split Showcase After (seconds, 0 = off)</span>
+							<input
+								type="number"
+								min="0"
+								max="300"
+								value={sync.state.preview.blurAfterSeconds}
+								oninput={(e) => {
+									const v = Math.max(0, Number((e.target as HTMLInputElement).value) || 0);
+									sync.update((d) => {
+										d.preview.blurAfterSeconds = v;
+									});
+								}}
+							/>
+						</label>
+
+						<div class="field">
+							<span>Volume ({Math.round(sync.state.preview.volume * 100)}%)</span>
+							<input
+								type="range"
+								min="0"
+								max="1"
+								step="0.05"
+								value={sync.state.preview.volume}
+								oninput={(e) => {
+									const v = Number((e.target as HTMLInputElement).value);
+									sync.update((d) => {
+										d.preview.volume = v;
+									});
+								}}
+							/>
+						</div>
+					</div>
+
+					{#if previewFiles.length === 0}
+						<div class="empty-box">
+							No <code>.mp4</code> files currently detected in <code>static/previews/</code>. The Map Preview
+							scene will render a pure black screen until a video file is added.
+						</div>
+					{/if}
+				</div>
+			{/if}
+
+			<!-- TAB 5: MAP END RESULT -->
+			{#if activeTab === 'mapend'}
+				<div class="panel">
+					<div class="panel-head">
+						<div>
+							<h2 class="display">Map End Result</h2>
+							<p class="muted">Enter map accuracies and scores, then push to the Map End scene.</p>
+						</div>
+						<div class="head-actions">
+							<button
+								class="btn"
+								onclick={() => {
+									sync.update((d) => {
+										d.mapEnd.history = [];
+									});
+									notify('Cleared series map history');
+								}}
+							>
+								Clear Series Log
+							</button>
+						</div>
+					</div>
+
+					<div class="grid-2">
+						<label class="field">
+							<span>Map Played</span>
+							<select bind:value={endMapId}>
+								{#each sync.state.maps as m}
+									<option value={m.id}>!bsr {m.key} — {m.songName}</option>
+								{/each}
+							</select>
+						</label>
+
+						<label class="field">
+							<span>Winner Determination</span>
+							<select bind:value={endWinnerMode}>
+								<option value="auto">Auto (higher accuracy)</option>
+								<option value="p1">Force {sync.state.p1.name} (P1)</option>
+								<option value="p2">Force {sync.state.p2.name} (P2)</option>
+								<option value="draw">Draw</option>
+							</select>
+						</label>
+					</div>
+
+					<div class="players-grid">
+						<div class="player-editor p1">
+							<div class="pe-side p1-label">{sync.state.p1.name} (P1)</div>
+							<div class="grid-2">
+								<label class="field">
+									<span>Accuracy (%)</span>
+									<input type="number" step="0.01" min="0" max="100" bind:value={endP1Acc} />
+								</label>
+								<label class="field">
+									<span>Score</span>
+									<input type="number" step="100" min="0" bind:value={endP1Score} />
+								</label>
+								<label class="field">
+									<span>Misses</span>
+									<input type="number" min="0" bind:value={endP1Misses} />
+								</label>
+								<label class="field">
+									<span>Bad Cuts</span>
+									<input type="number" min="0" bind:value={endP1BadCuts} />
+								</label>
+							</div>
+							<label class="check-field">
+								<input type="checkbox" bind:checked={endP1Fc} />
+								<span>Full Combo (FC)</span>
+							</label>
+						</div>
+
+						<div class="player-editor p2">
+							<div class="pe-side p2-label">{sync.state.p2.name} (P2)</div>
+							<div class="grid-2">
+								<label class="field">
+									<span>Accuracy (%)</span>
+									<input type="number" step="0.01" min="0" max="100" bind:value={endP2Acc} />
+								</label>
+								<label class="field">
+									<span>Score</span>
+									<input type="number" step="100" min="0" bind:value={endP2Score} />
+								</label>
+								<label class="field">
+									<span>Misses</span>
+									<input type="number" min="0" bind:value={endP2Misses} />
+								</label>
+								<label class="field">
+									<span>Bad Cuts</span>
+									<input type="number" min="0" bind:value={endP2BadCuts} />
+								</label>
+							</div>
+							<label class="check-field">
+								<input type="checkbox" bind:checked={endP2Fc} />
+								<span>Full Combo (FC)</span>
+							</label>
+						</div>
+					</div>
+
+					<div class="push-bar">
+						<button class="btn" onclick={() => pushMapResult({ addPoint: false, switchScene: false })}>
+							Update Display Only
+						</button>
+						<button class="btn" onclick={() => pushMapResult({ addPoint: false, switchScene: true })}>
+							Update &amp; Switch to Map End
+						</button>
+						<button
+							class="btn primary"
+							onclick={() => pushMapResult({ addPoint: true, switchScene: true })}
+						>
+							Record Result + Add Series Point &amp; Switch
+						</button>
+						<button class="btn" onclick={() => sync.setScene('matchend')}>
+							Show Match End Overview
+						</button>
+					</div>
+
+					<!-- Recorded Series Overview Log (feeds Match End screen) -->
+					<div class="history-box">
+						<div class="history-head">
+							<span class="field-label">
+								Match Overview Log ({sync.state.mapEnd.history.length} recorded maps)
+							</span>
+						</div>
+						{#if sync.state.mapEnd.history.length === 0}
+							<p class="muted">
+								Click "Record Result + Add Series Point" after each map to build the Match End overview.
+							</p>
+						{:else}
+							<div class="history-list">
+								{#each sync.state.mapEnd.history as entry, idx}
+									<div class="history-row tabular">
+										<span class="mini-tag">M{idx + 1}</span>
+										<strong class="history-map">{entry.mapName}</strong>
+										<span class="history-scores">
+											{sync.state.p1.name} {entry.p1.accuracy.toFixed(2)}% vs {sync.state.p2.name}
+											{entry.p2.accuracy.toFixed(2)}%
+										</span>
+										<button
+											class="act-btn ban"
+											onclick={() => {
+												sync.update((d) => {
+													d.mapEnd.history.splice(idx, 1);
+												});
+											}}
+										>
+											Remove
+										</button>
+									</div>
+								{/each}
+							</div>
+						{/if}
+					</div>
+				</div>
+			{/if}
+
+			<!-- TAB 6: BEATKHANA! LIVE INTEGRATION -->
+			{#if activeTab === 'beatkhana'}
+				<div class="panel">
+					<div class="panel-head">
+						<div>
+							<h2 class="display">BeatKhana! &amp; Replay Compositor</h2>
+							<p class="muted">
+								Connect live match data, picks/bans, synchronized ChroViewer replays, and real-time TA scores —
+								or stay in Manual Mode anytime.
+							</p>
+						</div>
+						<div class="head-actions">
+							{#if sync.state.beatkhana.enabled}
+								<button class="btn" onclick={reconnectBeatKhana}>Reconnect</button>
+								<button class="btn danger" onclick={() => toggleBeatKhanaLive(false)}>
+									Switch to Manual Mode
+								</button>
+							{:else}
+								<button class="btn primary" onclick={() => toggleBeatKhanaLive(true)}>
+									Enable BeatKhana! Live Mode
+								</button>
+							{/if}
+						</div>
+					</div>
+
+					<!-- Connection Status Strip -->
+					<div class="bk-status-grid">
+						<div class="bk-status-card" class:ok={bkBridge.wsStatus === 'authenticated'} class:err={bkBridge.wsStatus === 'error'}>
+							<span class="bk-k">BeatKhana! WebSocket</span>
+							<strong class="bk-v">{bkBridge.wsMessage}</strong>
+						</div>
+						<div class="bk-status-card" class:ok={bkBridge.taStatus === 'in_match' || bkBridge.taStatus === 'connected'} class:err={bkBridge.taStatus === 'error'}>
+							<span class="bk-k">TournamentAssistant (TA)</span>
+							<strong class="bk-v">{bkBridge.taMessage}</strong>
+						</div>
+					</div>
+
+					<!-- Gameplay HUD Test Controls -->
+					<div class="playback-bar">
+						<button
+							class="btn"
+							class:active-toggle={sync.state.gameplay.replay.enabled}
+							onclick={() =>
+								sync.update((d) => {
+									d.gameplay.replay.enabled = !d.gameplay.replay.enabled;
+								})}
+						>
+							{sync.state.gameplay.replay.enabled
+								? 'Replay Compositor: On'
+								: 'Replay Compositor: Off'}
+						</button>
+						<button
+							class="btn"
+							class:active-toggle={sync.state.gameplay.simulateLive}
+							onclick={() =>
+								sync.update((d) => {
+									d.gameplay.simulateLive = !d.gameplay.simulateLive;
+								})}
+						>
+							{sync.state.gameplay.simulateLive ? 'Live Gameplay HUD Simulated' : 'Simulate Live Gameplay HUD'}
+						</button>
+						<button
+							class="btn"
+							class:active-toggle={sync.state.gameplay.isReplay}
+							onclick={() =>
+								sync.update((d) => {
+									d.gameplay.isReplay = !d.gameplay.isReplay;
+									d.gameplay.replaySide = d.gameplay.isReplay ? 'left' : null;
+									d.gameplay.toBeatAccuracy = d.gameplay.isReplay ? 95.88 : 0;
+									d.gameplay.toBeatScore = d.gameplay.isReplay ? 541090 : 0;
+								})}
+						>
+							{sync.state.gameplay.isReplay ? 'Replay Banner: On' : 'Preview Replay Banner'}
+						</button>
+						<button class="btn" onclick={() => sync.setScene('gameplay')}>Show Gameplay Scene</button>
+					</div>
+
+					<!-- Synchronized Replay Compositor (ChroViewer) Settings -->
+					<div class="bk-auth-box">
+						<div class="history-head">
+							<span class="field-label">Replay Compositor (ChroViewer Multiview)</span>
+						</div>
+
+						<div class="grid-3">
+							<label class="field">
+								<span>Sync Mode</span>
+								<select
+									value={sync.state.gameplay.replay.syncKind}
+									onchange={(e) => {
+										const v = (e.target as HTMLSelectElement).value as ReplaySyncKind;
+										sync.update((d) => {
+											d.gameplay.replay.syncKind = v;
+										});
+									}}
+								>
+									{#each syncOptions as opt}
+										<option value={opt.value}>{opt.label}</option>
+									{/each}
+								</select>
+							</label>
+
+							<label class="field">
+								<span>Saber Model</span>
+								<select
+									value={sync.state.gameplay.replay.saber}
+									onchange={(e) => {
+										const v = (e.target as HTMLSelectElement).value as ReplaySaberModel;
+										sync.update((d) => {
+											d.gameplay.replay.saber = v;
+										});
+									}}
+								>
+									{#each saberOptions as opt}
+										<option value={opt.value}>{opt.label}</option>
+									{/each}
+								</select>
+							</label>
+
+							<label class="field">
+								<span>Lighting Mode</span>
+								<select
+									value={sync.state.gameplay.replay.lights}
+									onchange={(e) => {
+										const v = (e.target as HTMLSelectElement).value as ReplayLightMode;
+										sync.update((d) => {
+											d.gameplay.replay.lights = v;
+										});
+									}}
+								>
+									{#each lightOptions as opt}
+										<option value={opt.value}>{opt.label}</option>
+									{/each}
+								</select>
+							</label>
+						</div>
+
+						<div class="grid-3">
+							<div class="field">
+								<span>Master Volume ({Math.round(sync.state.gameplay.replay.masterVolume * 100)}%)</span>
+								<input
+									type="range"
+									min="0"
+									max="1"
+									step="0.05"
+									value={sync.state.gameplay.replay.masterVolume}
+									oninput={(e) => {
+										const v = Number((e.target as HTMLInputElement).value);
+										sync.update((d) => {
+											d.gameplay.replay.masterVolume = v;
+										});
+									}}
+								/>
+							</div>
+
+							<div class="field">
+								<span>Hitsound Volume ({Math.round(sync.state.gameplay.replay.hitsoundVolume * 100)}%)</span>
+								<input
+									type="range"
+									min="0"
+									max="1"
+									step="0.05"
+									value={sync.state.gameplay.replay.hitsoundVolume}
+									oninput={(e) => {
+										const v = Number((e.target as HTMLInputElement).value);
+										sync.update((d) => {
+											d.gameplay.replay.hitsoundVolume = v;
+										});
+									}}
+								/>
+							</div>
+
+							<label class="field">
+								<span>Wait Timeout (seconds)</span>
+								<input
+									type="number"
+									min="1"
+									max="60"
+									value={sync.state.gameplay.replay.waitSeconds}
+									oninput={(e) => {
+										const v = Math.max(1, Math.min(60, Number((e.target as HTMLInputElement).value) || 30));
+										sync.update((d) => {
+											d.gameplay.replay.waitSeconds = v;
+										});
+									}}
+								/>
+							</label>
+						</div>
+
+						<div class="grid-2">
+							<label class="field">
+								<span>{sync.state.p1.name} Numeric Platform ID (P1)</span>
+								<input
+									type="text"
+									placeholder="e.g. 76561199105171243"
+									value={sync.state.p1.scoresaberId}
+									oninput={(e) => {
+										const v = (e.target as HTMLInputElement).value.trim();
+										sync.update((d) => {
+											d.p1.scoresaberId = v;
+											if (/^\d+$/.test(v)) {
+												const rest = (d.p1.platformIds ?? []).filter((id) => id !== v);
+												d.p1.platformIds = [v, ...rest];
+											}
+										});
+									}}
+								/>
+							</label>
+
+							<label class="field">
+								<span>{sync.state.p2.name} Numeric Platform ID (P2)</span>
+								<input
+									type="text"
+									placeholder="e.g. 76561198873815741"
+									value={sync.state.p2.scoresaberId}
+									oninput={(e) => {
+										const v = (e.target as HTMLInputElement).value.trim();
+										sync.update((d) => {
+											d.p2.scoresaberId = v;
+											if (/^\d+$/.test(v)) {
+												const rest = (d.p2.platformIds ?? []).filter((id) => id !== v);
+												d.p2.platformIds = [v, ...rest];
+											}
+										});
+									}}
+								/>
+							</label>
+						</div>
+
+						<div class="playback-bar">
+							<label class="check-field">
+								<input
+									type="checkbox"
+									checked={sync.state.gameplay.replay.disableGameUI}
+									onchange={(e) => {
+										const checked = (e.target as HTMLInputElement).checked;
+										sync.update((d) => {
+											d.gameplay.replay.disableGameUI = checked;
+										});
+									}}
+								/>
+								<span>Hide In-Game HUD (use BSSC broadcast HUD)</span>
+							</label>
+							<label class="check-field">
+								<input
+									type="checkbox"
+									checked={sync.state.gameplay.replay.hidePlatform}
+									onchange={(e) => {
+										const checked = (e.target as HTMLInputElement).checked;
+										sync.update((d) => {
+											d.gameplay.replay.hidePlatform = checked;
+										});
+									}}
+								/>
+								<span>Hide Beat Saber Platform</span>
+							</label>
+						</div>
+					</div>
+
+					<!-- Tournament Slug + Auto-Lookup -->
+					<div class="lookup-row">
+						<input
+							type="text"
+							placeholder="BeatKhana! Tournament Slug (e.g. BSSC2026)"
+							value={sync.state.beatkhana.tournamentSlug}
+							oninput={(e) => {
+								const v = (e.target as HTMLInputElement).value;
+								sync.update((d) => {
+									d.beatkhana.tournamentSlug = v;
+								});
+							}}
+						/>
+						<button class="btn" disabled={loadingUpcoming} onclick={fetchBeatKhanaUpcoming}>
+							{loadingUpcoming ? 'Fetching...' : 'Auto-Find GUID & Upcoming Matches'}
+						</button>
+					</div>
+
+					<div class="grid-3">
+						<label class="field">
+							<span>Tournament GUID (UUID)</span>
+							<input
+								type="text"
+								placeholder="Auto-filled from Slug above"
+								value={sync.state.beatkhana.tournamentGuid}
+								oninput={(e) => {
+									const v = (e.target as HTMLInputElement).value.trim();
+									sync.update((d) => {
+										d.beatkhana.tournamentGuid = v;
+									});
+								}}
+							/>
+						</label>
+
+						<label class="field">
+							<span>Overlay GUID (optional)</span>
+							<input
+								type="text"
+								placeholder="From beatkhana.com/overlay/manage/..."
+								value={sync.state.beatkhana.overlayGuid}
+								oninput={(e) => {
+									const v = (e.target as HTMLInputElement).value.trim();
+									sync.update((d) => {
+										d.beatkhana.overlayGuid = v;
+									});
+								}}
+							/>
+						</label>
+
+						<label class="field">
+							<span>Direct Match GUID (optional)</span>
+							<input
+								type="text"
+								placeholder="Or follow any single match directly"
+								value={sync.state.beatkhana.matchGuid}
+								oninput={(e) => {
+									const v = (e.target as HTMLInputElement).value.trim();
+									sync.update((d) => {
+										d.beatkhana.matchGuid = v;
+									});
+								}}
+							/>
+						</label>
+					</div>
+
+					<!-- BeatKhana! Auth: Personal API Key OR BeatKhana OAuth 2.0 (PKCE) -->
+					<div class="bk-auth-box">
+						<label class="field">
+							<span>BeatKhana! API Key (<code>bk_...</code> — fastest) or OAuth Access Token</span>
+							<input
+								type="password"
+								placeholder="Paste bk_... API key from beatkhana.com/developers, or sign in via OAuth below"
+								value={sync.state.beatkhana.authToken}
+								oninput={(e) => {
+									const v = (e.target as HTMLInputElement).value.trim();
+									sync.update((d) => {
+										d.beatkhana.authToken = v;
+									});
+								}}
+							/>
+						</label>
+
+						<div class="grid-2">
+							<label class="field">
+								<span>BeatKhana! OAuth Client ID (optional, from beatkhana.com/developers)</span>
+								<input
+									type="text"
+									placeholder="From beatkhana.com/developers -> Applications"
+									value={sync.state.beatkhana.oauthClientId}
+									oninput={(e) => {
+										const v = (e.target as HTMLInputElement).value.trim();
+										sync.update((d) => {
+											d.beatkhana.oauthClientId = v;
+										});
+									}}
+								/>
+							</label>
+
+							<label class="field">
+								<span>OAuth Client Secret (leave blank for Public PKCE apps)</span>
+								<input
+									type="password"
+									placeholder="Optional — only for confidential BeatKhana OAuth apps"
+									value={sync.state.beatkhana.oauthClientSecret}
+									oninput={(e) => {
+										const v = (e.target as HTMLInputElement).value.trim();
+										sync.update((d) => {
+											d.beatkhana.oauthClientSecret = v;
+										});
+									}}
+								/>
+							</label>
+						</div>
+
+						<div class="playback-bar">
+							<button
+								class="btn primary"
+								disabled={savingBkCreds}
+								onclick={() => saveBeatKhanaCredentials(false)}
+							>
+								{savingBkCreds ? 'Saving...' : 'Save Credentials'}
+							</button>
+							<button class="btn" onclick={startBeatKhanaOAuth}>Sign in with BeatKhana! (OAuth)</button>
+							{#if sync.state.beatkhana.refreshToken}
+								<button class="btn" onclick={refreshBeatKhanaToken}>Refresh OAuth Token</button>
+							{/if}
+							{#if sync.state.beatkhana.authToken}
+								<button
+									class="btn danger"
+									onclick={async () => {
+										sync.update((d) => {
+											d.beatkhana.authToken = '';
+											d.beatkhana.refreshToken = '';
+										});
+										await saveBeatKhanaCredentials(true);
+										notify('Cleared saved token');
+									}}
+								>
+									Clear Token
+								</button>
+							{/if}
+							{#if sync.state.beatkhana.tournamentSlug && sync.state.beatkhana.overlayGuid}
+								<a
+									class="btn"
+									href={`https://beatkhana.com/overlay/manage/${sync.state.beatkhana.tournamentSlug}/${sync.state.beatkhana.overlayGuid}`}
+									target="_blank"
+									rel="noreferrer"
+								>
+									Open BK Overlay Manager
+								</a>
+								<a
+									class="btn"
+									href={`https://beatkhana.com/coordinate/${sync.state.beatkhana.tournamentSlug}/${sync.state.beatkhana.overlayGuid}`}
+									target="_blank"
+									rel="noreferrer"
+								>
+									Open BK Coordinator
+								</a>
+							{/if}
+							<button class="btn" onclick={() => (showBkAdvanced = !showBkAdvanced)}>
+								{showBkAdvanced ? 'Hide Endpoints' : 'Advanced Endpoints'}
+							</button>
+						</div>
+
+						<p class="muted">
+							{#if bkCredsSavedAt}
+								Saved to <code>beatkhana.config.json</code> at {bkCredsSavedAt}. ·
+							{/if}
+							BeatKhana! OAuth Redirect URI: <code>{bkRedirectUri}</code> · Required scopes:
+							<code>{sync.state.beatkhana.oauthScopes}</code>
+						</p>
+					</div>
+
+					{#if showBkAdvanced}
+						<div class="grid-2">
+							<label class="field">
+								<span>BeatKhana! WebSocket URL</span>
+								<input
+									type="text"
+									value={sync.state.beatkhana.wsUrl}
+									oninput={(e) => {
+										const v = (e.target as HTMLInputElement).value.trim();
+										sync.update((d) => {
+											d.beatkhana.wsUrl = v;
+										});
+									}}
+								/>
+							</label>
+							<label class="field">
+								<span>BeatKhana! API URL</span>
+								<input
+									type="text"
+									value={sync.state.beatkhana.apiUrl}
+									oninput={(e) => {
+										const v = (e.target as HTMLInputElement).value.trim();
+										sync.update((d) => {
+											d.beatkhana.apiUrl = v;
+										});
+									}}
+								/>
+							</label>
+							<label class="field">
+								<span>TournamentAssistant Host</span>
+								<input
+									type="text"
+									value={sync.state.beatkhana.taHost}
+									oninput={(e) => {
+										const v = (e.target as HTMLInputElement).value.trim();
+										sync.update((d) => {
+											d.beatkhana.taHost = v;
+										});
+									}}
+								/>
+							</label>
+							<label class="field">
+								<span>TournamentAssistant Port</span>
+								<input
+									type="text"
+									value={sync.state.beatkhana.taPort}
+									oninput={(e) => {
+										const v = (e.target as HTMLInputElement).value.trim();
+										sync.update((d) => {
+											d.beatkhana.taPort = v;
+										});
+									}}
+								/>
+							</label>
+						</div>
+					{/if}
+
+					<!-- Upcoming Matches from BeatKhana REST -->
+					{#if upcomingBkMatches.length > 0}
+						<div class="history-box">
+							<span class="field-label">Upcoming BeatKhana! Matches ({upcomingBkMatches.length})</span>
+							<div class="history-list">
+								{#each upcomingBkMatches as m}
+									<div class="history-row">
+										<span class="mini-tag">{m.matchType || m.bracketName || 'Match'}</span>
+										<strong class="history-map">
+											{upcomingMatchLabel(m)}
+										</strong>
+										<button class="act-btn" onclick={() => loadUpcomingMatchIntoWaiting(m)}>
+											Load Waiting
+										</button>
+										{#if m.guid}
+											<button
+												class="act-btn pick"
+												onclick={async () => {
+													sync.update((d) => {
+														d.beatkhana.matchGuid = String(m.guid);
+														d.beatkhana.enabled = true;
+													});
+													await saveBeatKhanaCredentials(true);
+													bkBridge.connect($state.snapshot(sync.state.beatkhana));
+													notify(`Following live match: ${upcomingMatchLabel(m)}`);
+												}}
+											>
+												Follow Live
+											</button>
+										{/if}
+									</div>
+								{/each}
+							</div>
+						</div>
+					{/if}
+				</div>
+			{/if}
+		</div>
+
+		<!-- Live 16:9 Embedded Broadcast Monitor -->
+		{#if showLivePreview}
+			<aside class="monitor-column">
+				<div class="monitor-head">
+					<span class="display">Program Output</span>
+					<span class="monitor-scene">{sync.state.scene}</span>
+				</div>
+				<div class="monitor-frame">
+					<iframe src="/overlay?monitor=1" title="Live BSSC Overlay Preview"></iframe>
+				</div>
+				<div class="monitor-foot">
+					<span>1920 × 1080 · Live WebSocket mirror</span>
+					<a href="/overlay" target="_blank" rel="noreferrer">Pop out</a>
+				</div>
+			</aside>
+		{/if}
+	</div>
+
+	{#if statusToast}
+		<div class="toast">{statusToast}</div>
+	{/if}
+</div>
+
+<style>
+	.desk {
+		min-height: 100vh;
+		background: #000000;
+		color: #ffffff;
+		display: flex;
+		flex-direction: column;
+	}
+
+	/* Header */
+	.desk-header {
+		padding: 16px 28px;
+		border-bottom: 2px solid #ffffff;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		flex-wrap: wrap;
+	}
+
+	.desk-brand {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+	}
+
+	.brand-mark {
+		width: 44px;
+		height: 44px;
+		background: #ffffff;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.brand-mark img {
+		width: 32px;
+		height: auto;
+	}
+
+	.brand-title {
+		font-size: 18px;
+		font-weight: 900;
+		line-height: 1.1;
+	}
+
+	.brand-sub {
+		font-size: 13px;
+		color: var(--ink-muted);
+	}
+
+	.desk-actions {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		flex-wrap: wrap;
+	}
+
+	.conn-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		padding: 7px 12px;
+		border: 1.5px solid rgba(255, 255, 255, 0.3);
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ink-secondary);
+	}
+
+	.conn-dot {
+		width: 8px;
+		height: 8px;
+		background: var(--accent-ban);
+	}
+
+	.conn-pill.online {
+		border-color: var(--accent-pick);
+		color: #ffffff;
+	}
+
+	.conn-pill.online .conn-dot {
+		background: var(--accent-pick);
+	}
+
+	/* Buttons & Inputs */
+	.btn {
+		appearance: none;
+		background: #0d0d0d;
+		color: #ffffff;
+		border: 1.5px solid rgba(255, 255, 255, 0.36);
+		padding: 8px 14px;
+		font-family: var(--font-body);
+		font-size: 13px;
+		font-weight: 600;
+		cursor: pointer;
+		text-decoration: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		transition:
+			background 140ms ease,
+			border-color 140ms ease,
+			color 140ms ease;
+	}
+
+	.btn:hover {
+		background: #1c1c1c;
+		border-color: #ffffff;
+	}
+
+	.btn.primary {
+		background: #ffffff;
+		color: #000000;
+		border-color: #ffffff;
+	}
+
+	.btn.primary:hover {
+		background: #e4e4e4;
+	}
+
+	.btn.danger {
+		border-color: rgba(184, 50, 50, 0.7);
+		color: #f08a8a;
+	}
+
+	.btn.danger:hover {
+		background: var(--accent-ban);
+		color: #ffffff;
+		border-color: var(--accent-ban);
+	}
+
+	.btn.active-toggle {
+		background: #ffffff;
+		color: #000000;
+		border-color: #ffffff;
+	}
+
+	.file-btn {
+		cursor: pointer;
+	}
+
+	/* Switcher Bar */
+	.switcher-bar {
+		padding: 14px 28px;
+		border-bottom: 1.5px solid rgba(255, 255, 255, 0.22);
+		background: #080808;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		flex-wrap: wrap;
+	}
+
+	.scene-buttons {
+		display: flex;
+		gap: 10px;
+		flex-wrap: wrap;
+	}
+
+	.scene-btn {
+		appearance: none;
+		background: #000000;
+		color: #ffffff;
+		border: 2px solid rgba(255, 255, 255, 0.32);
+		padding: 10px 18px;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		cursor: pointer;
+		transition:
+			background 140ms ease,
+			border-color 140ms ease,
+			color 140ms ease;
+	}
+
+	.scene-btn:hover {
+		border-color: #ffffff;
+	}
+
+	.scene-btn.active {
+		background: #ffffff;
+		color: #000000;
+		border-color: #ffffff;
+	}
+
+	.scene-key {
+		font-size: 11px;
+		font-weight: 700;
+		padding: 2px 6px;
+		border: 1px solid currentColor;
+		opacity: 0.65;
+	}
+
+	.scene-name {
+		font-size: 14px;
+		font-weight: 700;
+	}
+
+	.transition-controls {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+
+	.inline-field {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 13px;
+		color: var(--ink-secondary);
+	}
+
+	/* Workspace */
+	.workspace {
+		flex: 1;
+		padding: 24px 28px;
+		display: grid;
+		grid-template-columns: 1fr;
+		gap: 24px;
+		align-items: start;
+	}
+
+	.workspace.with-preview {
+		grid-template-columns: minmax(0, 1fr) 520px;
+	}
+
+	@media (max-width: 1280px) {
+		.workspace.with-preview {
+			grid-template-columns: 1fr;
+		}
+	}
+
+	/* Tabs */
+	.tab-bar {
+		display: flex;
+		gap: 6px;
+		margin-bottom: 16px;
+		border-bottom: 1.5px solid rgba(255, 255, 255, 0.24);
+		padding-bottom: 10px;
+		flex-wrap: wrap;
+	}
+
+	.tab-bar button {
+		appearance: none;
+		background: transparent;
+		color: var(--ink-secondary);
+		border: 1.5px solid transparent;
+		padding: 8px 16px;
+		font-family: var(--font-body);
+		font-size: 14px;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.tab-bar button:hover {
+		color: #ffffff;
+		border-color: rgba(255, 255, 255, 0.3);
+	}
+
+	.tab-bar button.active {
+		background: #ffffff;
+		color: #000000;
+		border-color: #ffffff;
+	}
+
+	/* Panel */
+	.panel {
+		background: #0a0a0a;
+		border: 1.5px solid rgba(255, 255, 255, 0.26);
+		padding: 22px;
+		display: flex;
+		flex-direction: column;
+		gap: 20px;
+	}
+
+	.panel-head {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 16px;
+		flex-wrap: wrap;
+		padding-bottom: 16px;
+		border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+	}
+
+	.panel-head h2 {
+		font-size: 18px;
+		font-weight: 700;
+	}
+
+	.muted {
+		margin-top: 4px;
+		font-size: 13px;
+		color: var(--ink-muted);
+	}
+
+	.head-actions {
+		display: flex;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	/* Match Flow Box */
+	.flow-box {
+		border: 1.5px solid rgba(255, 255, 255, 0.24);
+		background: #000000;
+		padding: 16px;
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+	}
+
+	.flow-toolbar {
+		display: flex;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: 12px;
+		flex-wrap: wrap;
+	}
+
+	.flow-select-field {
+		flex: 1;
+		min-width: 260px;
+	}
+
+	.flow-toggles {
+		display: flex;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.flow-timeline {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+		gap: 8px;
+	}
+
+	.step-chip {
+		border: 1.5px solid rgba(255, 255, 255, 0.2);
+		background: #0b0b0b;
+		padding: 8px 10px;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		border-top-width: 3px;
+	}
+
+	.step-chip.p1 {
+		border-top-color: var(--accent-p1);
+	}
+
+	.step-chip.p2 {
+		border-top-color: var(--accent-p2);
+	}
+
+	.step-chip.tb {
+		border-top-color: #ffffff;
+	}
+
+	.step-chip.done {
+		opacity: 0.62;
+	}
+
+	.step-chip.active {
+		background: #ffffff;
+		color: #000000;
+		border-color: #ffffff;
+	}
+
+	.step-chip.active.protect {
+		border-top-color: var(--accent-protect);
+	}
+
+	.step-chip.active.ban {
+		border-top-color: var(--accent-ban);
+	}
+
+	.step-chip.active.pick {
+		border-top-color: var(--accent-pick);
+	}
+
+	.step-chip-top {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 12px;
+		font-weight: 700;
+	}
+
+	.step-idx {
+		font-size: 11px;
+		opacity: 0.6;
+	}
+
+	.step-name {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.step-chosen {
+		font-size: 11px;
+		color: var(--ink-secondary);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.step-now {
+		font-size: 11px;
+		font-weight: 700;
+		color: #000000;
+		opacity: 0.72;
+	}
+
+	.flow-editor {
+		border-top: 1px solid rgba(255, 255, 255, 0.16);
+		padding-top: 14px;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.editor-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		flex-wrap: wrap;
+	}
+
+	.add-step-row {
+		display: flex;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.editor-list {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+		gap: 6px;
+	}
+
+	.editor-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		border: 1px solid rgba(255, 255, 255, 0.2);
+		padding: 6px 8px;
+		background: #0a0a0a;
+		font-size: 12px;
+	}
+
+	.editor-step-label {
+		flex: 1;
+		font-weight: 600;
+	}
+
+	.editor-row-btns {
+		display: flex;
+		gap: 3px;
+	}
+
+	.row-flow-action {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-shrink: 0;
+	}
+
+	.guided-btn {
+		appearance: none;
+		padding: 9px 14px;
+		font-family: var(--font-body);
+		font-size: 13px;
+		font-weight: 700;
+		border: 2px solid #ffffff;
+		background: #ffffff;
+		color: #000000;
+		cursor: pointer;
+		white-space: nowrap;
+	}
+
+	.guided-btn.protect {
+		background: var(--accent-protect);
+		border-color: var(--accent-protect);
+		color: #000000;
+	}
+
+	.guided-btn.ban {
+		background: var(--accent-ban);
+		border-color: var(--accent-ban);
+		color: #ffffff;
+	}
+
+	.guided-btn.pick {
+		background: var(--accent-pick);
+		border-color: var(--accent-pick);
+		color: #ffffff;
+	}
+
+	.guided-btn:disabled {
+		background: #121212;
+		border-color: rgba(255, 255, 255, 0.2);
+		color: var(--ink-muted);
+		cursor: not-allowed;
+	}
+
+	.flow-done-tag {
+		font-size: 12px;
+		font-weight: 700;
+		padding: 6px 10px;
+		border: 1px solid rgba(255, 255, 255, 0.3);
+		color: var(--ink-secondary);
+	}
+
+	.field-label {
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ink-secondary);
+	}
+
+	/* Map List */
+	.map-list {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+
+	.map-row {
+		border: 1.5px solid rgba(255, 255, 255, 0.22);
+		background: #000000;
+		padding: 12px;
+		display: grid;
+		grid-template-columns: 60px 1fr auto;
+		gap: 14px;
+		align-items: center;
+	}
+
+	@media (max-width: 720px) {
+		.map-row {
+			grid-template-columns: 60px 1fr;
+		}
+		.row-flow-action {
+			grid-column: 1 / -1;
+		}
+	}
+
+	.map-row.is-protected {
+		border-color: var(--accent-protect);
+	}
+
+	.map-row.is-picked {
+		border-color: #ffffff;
+		background: #101010;
+	}
+
+	.map-row.is-banned {
+		border-color: rgba(184, 50, 50, 0.6);
+		opacity: 0.72;
+	}
+
+	.row-cover {
+		width: 60px;
+		height: 60px;
+		object-fit: cover;
+		border: 1px solid rgba(255, 255, 255, 0.4);
+	}
+
+	.row-info {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		min-width: 0;
+	}
+
+	.row-title {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+		font-size: 15px;
+	}
+
+	.row-sub {
+		font-size: 12px;
+		color: var(--ink-muted);
+	}
+
+	.mini-tag {
+		font-size: 11px;
+		font-weight: 700;
+		padding: 2px 7px;
+		border: 1px solid rgba(255, 255, 255, 0.35);
+		color: #ffffff;
+	}
+
+	.mini-tag.gold {
+		border-color: var(--accent-protect);
+		color: #f2cf7e;
+	}
+
+	.mini-tag.pick {
+		background: var(--accent-pick);
+		border-color: var(--accent-pick);
+	}
+
+	.mini-tag.ban {
+		background: var(--accent-ban);
+		border-color: var(--accent-ban);
+	}
+
+	.mini-tag.tb {
+		background: #ffffff;
+		color: #000000;
+	}
+
+	.mini-tag.mod {
+		background: #ffffff;
+		color: #000000;
+		border-color: #ffffff;
+	}
+
+	.map-meta-editor {
+		grid-column: 1 / -1;
+		border-top: 1px solid rgba(255, 255, 255, 0.16);
+		padding-top: 10px;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.mods-picker {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		flex-wrap: wrap;
+	}
+
+	.mods-label {
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--ink-secondary);
+	}
+
+	.mods-chips {
+		display: flex;
+		gap: 5px;
+		flex-wrap: wrap;
+	}
+
+	.mod-chip {
+		min-width: 38px;
+		text-align: center;
+	}
+
+	.row-controls {
+		grid-column: 1 / -1;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		padding-top: 8px;
+		border-top: 1px solid rgba(255, 255, 255, 0.12);
+	}
+
+	.btn-group {
+		display: flex;
+		gap: 4px;
+	}
+
+	.act-btn {
+		appearance: none;
+		background: #0e0e0e;
+		color: var(--ink-secondary);
+		border: 1px solid rgba(255, 255, 255, 0.25);
+		padding: 5px 10px;
+		font-size: 12px;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.act-btn:hover {
+		color: #ffffff;
+		border-color: #ffffff;
+	}
+
+	.act-btn.gold.selected {
+		background: var(--accent-protect);
+		color: #000000;
+		border-color: var(--accent-protect);
+	}
+
+	.act-btn.pick.selected {
+		background: var(--accent-pick);
+		color: #ffffff;
+		border-color: var(--accent-pick);
+	}
+
+	.act-btn.ban.selected {
+		background: var(--accent-ban);
+		color: #ffffff;
+		border-color: var(--accent-ban);
+	}
+
+	.act-btn.selected {
+		background: #ffffff;
+		color: #000000;
+		border-color: #ffffff;
+	}
+
+	/* Forms */
+	.grid-2 {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 14px;
+	}
+
+	.grid-3 {
+		display: grid;
+		grid-template-columns: 1fr 1fr 1fr;
+		gap: 14px;
+	}
+
+	.players-grid {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 16px;
+	}
+
+	@media (max-width: 820px) {
+		.players-grid,
+		.grid-2,
+		.grid-3 {
+			grid-template-columns: 1fr;
+		}
+	}
+
+	.field {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		font-size: 13px;
+		color: var(--ink-secondary);
+	}
+
+	input[type='text'],
+	input[type='number'],
+	select {
+		background: #000000;
+		color: #ffffff;
+		border: 1.5px solid rgba(255, 255, 255, 0.3);
+		padding: 8px 10px;
+		font-family: var(--font-body);
+		font-size: 14px;
+	}
+
+	input:focus,
+	select:focus {
+		outline: none;
+		border-color: #ffffff;
+	}
+
+	.player-editor {
+		border: 1.5px solid rgba(255, 255, 255, 0.24);
+		padding: 16px;
+		background: #000000;
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+	}
+
+	.player-editor.p1 {
+		border-top: 4px solid var(--accent-p1);
+	}
+
+	.player-editor.p2 {
+		border-top: 4px solid var(--accent-p2);
+	}
+
+	.pe-head {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+
+	.pe-avatar {
+		width: 48px;
+		height: 48px;
+		object-fit: cover;
+		border: 1.5px solid #ffffff;
+	}
+
+	.pe-title {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.pe-meta-line {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.pe-side {
+		font-size: 12px;
+		font-weight: 700;
+	}
+
+	.p1-label {
+		color: #e66b77;
+	}
+
+	.p2-label {
+		color: #6b9ee6;
+	}
+
+	.score-stepper {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.step-val {
+		font-size: 22px;
+		font-weight: 900;
+		min-width: 28px;
+		text-align: center;
+	}
+
+	.lookup-row {
+		display: flex;
+		gap: 8px;
+	}
+
+	.lookup-row input {
+		flex: 1;
+	}
+
+	/* Waiting & Preview helpers */
+	.countdown-controls {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+	}
+
+	.preset-row,
+	.playback-bar,
+	.push-bar {
+		display: flex;
+		gap: 10px;
+		flex-wrap: wrap;
+	}
+
+	.custom-cd {
+		display: flex;
+		align-items: flex-end;
+		gap: 12px;
+		flex-wrap: wrap;
+	}
+
+	.history-box {
+		border-top: 1px solid rgba(255, 255, 255, 0.16);
+		padding-top: 16px;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.history-list {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	.history-row {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		border: 1px solid rgba(255, 255, 255, 0.2);
+		background: #000000;
+		padding: 8px 12px;
+		font-size: 13px;
+	}
+
+	.history-map {
+		flex: 1;
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.history-scores {
+		color: var(--ink-secondary);
+		white-space: nowrap;
+	}
+
+	.bk-status-grid {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 12px;
+	}
+
+	.bk-status-card {
+		border: 1.5px solid rgba(255, 255, 255, 0.24);
+		background: #000000;
+		padding: 12px 14px;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.bk-status-card.ok {
+		border-color: var(--accent-pick);
+	}
+
+	.bk-status-card.err {
+		border-color: var(--accent-ban);
+	}
+
+	.bk-k {
+		font-size: 12px;
+		color: var(--ink-muted);
+	}
+
+	.bk-v {
+		font-size: 13px;
+		color: #ffffff;
+	}
+
+	.bk-auth-box {
+		border: 1.5px solid rgba(255, 255, 255, 0.2);
+		background: #000000;
+		padding: 16px;
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+	}
+
+	input[type='password'] {
+		background: #000000;
+		color: #ffffff;
+		border: 1.5px solid rgba(255, 255, 255, 0.3);
+		padding: 8px 10px;
+		font-family: var(--font-body);
+		font-size: 14px;
+	}
+
+	.empty-box {
+		border: 1.5px dashed rgba(255, 255, 255, 0.28);
+		padding: 16px;
+		font-size: 13px;
+		color: var(--ink-secondary);
+		line-height: 1.5;
+	}
+
+	.check-field {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 13px;
+		color: #ffffff;
+		cursor: pointer;
+	}
+
+	code {
+		background: rgba(255, 255, 255, 0.14);
+		padding: 1px 6px;
+		color: #ffffff;
+	}
+
+	/* Monitor */
+	.monitor-column {
+		border: 2px solid #ffffff;
+		background: #080808;
+		position: sticky;
+		top: 20px;
+	}
+
+	.monitor-head {
+		padding: 12px 16px;
+		border-bottom: 1.5px solid rgba(255, 255, 255, 0.24);
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		font-size: 14px;
+		font-weight: 700;
+	}
+
+	.monitor-scene {
+		background: #ffffff;
+		color: #000000;
+		font-size: 12px;
+		font-weight: 700;
+		padding: 2px 8px;
+		text-transform: uppercase;
+	}
+
+	.monitor-frame {
+		width: 100%;
+		aspect-ratio: 16 / 9;
+		background: #000000;
+		overflow: hidden;
+	}
+
+	.monitor-frame iframe {
+		width: 100%;
+		height: 100%;
+		border: 0;
+		display: block;
+	}
+
+	.monitor-foot {
+		padding: 10px 16px;
+		border-top: 1px solid rgba(255, 255, 255, 0.2);
+		display: flex;
+		justify-content: space-between;
+		font-size: 12px;
+		color: var(--ink-muted);
+	}
+
+	.monitor-foot a {
+		color: #ffffff;
+		text-decoration: none;
+		font-weight: 600;
+	}
+
+	.toast {
+		position: fixed;
+		bottom: 24px;
+		right: 24px;
+		background: #ffffff;
+		color: #000000;
+		padding: 12px 20px;
+		font-size: 14px;
+		font-weight: 700;
+		border: 2px solid #000000;
+		box-shadow: 0 0 0 2px #ffffff;
+		z-index: 200;
+	}
+</style>

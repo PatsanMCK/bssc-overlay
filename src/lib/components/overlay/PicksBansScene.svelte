@@ -1,0 +1,887 @@
+<script lang="ts">
+	import { formatActionVerb, getCurrentStep, getEffectiveSteps } from '$lib/draftFlows';
+	import type { DraftActionType, OverlayState, PlayerSlot, PoolMap } from '$lib/types';
+	import MatchHeader from './MatchHeader.svelte';
+
+	let { state: overlay }: { state: OverlayState } = $props();
+
+	function playerFor(slot: PlayerSlot | null) {
+		if (slot === 'p1') return overlay.p1;
+		if (slot === 'p2') return overlay.p2;
+		return null;
+	}
+
+	function formatDifficulty(diff: PoolMap['difficulty']) {
+		return diff === 'ExpertPlus' ? 'Expert+' : diff;
+	}
+
+	function formatDuration(sec: number) {
+		const m = Math.floor(sec / 60);
+		const s = sec % 60;
+		return `${m}:${String(s).padStart(2, '0')}`;
+	}
+
+	const flowSteps = $derived(getEffectiveSteps(overlay.draftFlow));
+	const currentStep = $derived(getCurrentStep(overlay.draftFlow));
+	const isDraftComplete = $derived(
+		flowSteps.length > 0 && overlay.draftFlow.currentStepIndex >= flowSteps.length
+	);
+
+	const turnInfo = $derived.by(() => {
+		if (!currentStep) return null;
+		const actor = playerFor(currentStep.actor);
+		return {
+			slot: currentStep.actor,
+			action: currentStep.action,
+			playerName: actor ? actor.name : 'Decider',
+			actionLabel: formatActionVerb(currentStep.action)
+		};
+	});
+
+	function stepShortLabel(action: DraftActionType, actor: PlayerSlot | null) {
+		if (action === 'tiebreaker') return 'TB';
+		const prefix = actor === 'p1' ? 'P1' : 'P2';
+		const tag = action === 'protect' ? 'PROT' : action === 'ban' ? 'BAN' : 'PICK';
+		return `${prefix} ${tag}`;
+	}
+
+	const stats = $derived({
+		protected: overlay.maps.filter((m) => m.protectedBy !== null).length,
+		banned: overlay.maps.filter((m) => m.status === 'banned').length,
+		picked: overlay.maps.filter((m) => m.status === 'picked').length,
+		open: overlay.maps.filter((m) => m.status === 'available').length
+	});
+
+	// Layout sizing adapts cleanly for 5 maps (3+2) vs 6–9+ maps
+	const isCompact = $derived(overlay.maps.length > 6);
+</script>
+
+<section class="picksbans-scene">
+	<MatchHeader
+		p1={overlay.p1}
+		p2={overlay.p2}
+		roundName={overlay.roundName}
+		bestOf={overlay.bestOf}
+		tournamentShort={overlay.tournamentShort}
+		subtitle="Map Pool Draft"
+	/>
+
+	<!-- Draft Control & Turn Banner -->
+	<div class="draft-strip">
+		<div class="strip-spacer" aria-hidden="true"></div>
+
+		<div class="turn-center">
+			{#if turnInfo}
+				{#key overlay.draftFlow.currentStepIndex}
+					<div class="turn-banner {turnInfo.slot ?? 'tb'} {turnInfo.action}">
+						<span class="turn-edge"></span>
+						{#if turnInfo.action === 'tiebreaker'}
+							<span class="turn-player display">Select Tiebreaker</span>
+							<span class="turn-verb">TB</span>
+						{:else}
+							<span class="turn-player display">{turnInfo.playerName}</span>
+							<span class="turn-verb">{turnInfo.actionLabel}</span>
+						{/if}
+					</div>
+				{/key}
+			{:else if isDraftComplete}
+				<div class="turn-complete display">Draft Complete</div>
+			{:else}
+				<div class="turn-idle display">Draft Overview</div>
+			{/if}
+		</div>
+
+		<div class="draft-counters tabular">
+			<span class="counter-item">
+				<span class="swatch protect"></span>
+				{stats.protected} Protected
+			</span>
+			<span class="counter-item">
+				<span class="swatch pick"></span>
+				{stats.picked} Picked
+			</span>
+			<span class="counter-item">
+				<span class="swatch ban"></span>
+				{stats.banned} Banned
+			</span>
+		</div>
+	</div>
+
+	<!-- Map Pool Grid -->
+	<div class="pool-stage" class:compact={isCompact}>
+		{#each overlay.maps as map, idx (map.id)}
+			{@const actor = playerFor(map.actionedBy)}
+			{@const protector = playerFor(map.protectedBy)}
+			{@const winnerPlayer = playerFor(map.winner)}
+			{@const justUpdated =
+				overlay.lastDraftEvent !== null && overlay.lastDraftEvent.mapId === map.id}
+
+			<article
+				class="map-card"
+				class:picked={map.status === 'picked'}
+				class:banned={map.status === 'banned'}
+				class:tiebreaker={map.status === 'tiebreaker'}
+				class:protected={map.protectedBy !== null}
+				class:p1-actor={map.actionedBy === 'p1'}
+				class:p2-actor={map.actionedBy === 'p2'}
+				class:just-hit={justUpdated}
+				style="--stagger: {idx * 65}ms"
+			>
+				<!-- Protected Gold Corner Brackets -->
+				{#if map.protectedBy}
+					<div class="protect-corner tl"></div>
+					<div class="protect-corner br"></div>
+				{/if}
+
+				<!-- Cover Art -->
+				<div class="cover-box">
+					<img src={map.coverUrl} alt={map.songName} />
+
+					{#if map.status === 'banned'}
+						<div class="ban-hatch"></div>
+					{/if}
+
+					{#if map.status === 'picked' && map.pickOrder}
+						<div class="order-stamp display tabular">#{map.pickOrder}</div>
+					{:else if map.status === 'tiebreaker'}
+						<div class="order-stamp tb-stamp display">TB</div>
+					{/if}
+
+					<div class="cover-bottom-tags">
+						<div class="diff-tag">{formatDifficulty(map.difficulty)}</div>
+						{#if map.modifiers && map.modifiers.length > 0}
+							<div class="mod-tag tabular">{map.modifiers.join(' + ')}</div>
+						{/if}
+					</div>
+				</div>
+
+				<!-- Card Body -->
+				<div class="card-body">
+					<div class="card-top">
+						<div class="title-wrap">
+							<h2 class="song-name display">{map.songName}</h2>
+							<div class="song-artist">
+								{map.songAuthorName}
+								{#if map.songSubName}
+									<span class="subname">{map.songSubName}</span>
+								{/if}
+							</div>
+						</div>
+						<div class="key-pill tabular">!bsr {map.key}</div>
+					</div>
+
+					<div class="mapper-line">
+						<span>Mapped by <strong>{map.levelAuthorName}</strong></span>
+					</div>
+
+					<div class="telemetry-row tabular">
+						<span>{Math.round(map.bpm)} BPM</span>
+						<span class="dot">·</span>
+						<span>{map.nps.toFixed(2)} NPS</span>
+						<span class="dot">·</span>
+						<span>{formatDuration(map.duration)}</span>
+					</div>
+
+					<!-- Status Footer (Protect / Pick / Ban / Winner) -->
+					<div class="status-row">
+						{#if protector}
+							<div class="badge protect-badge">
+								<svg class="shield-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+									<path d="M8 1L2 3.5V8c0 3.7 2.6 6.5 6 7.5 3.4-1 6-3.8 6-7.5V3.5L8 1z" />
+								</svg>
+								<span>Protected · {protector.name}</span>
+							</div>
+						{/if}
+
+						{#if map.status === 'picked' && actor}
+							<div class="badge pick-badge {map.actionedBy}">
+								<img src={actor.avatarUrl} alt="" class="badge-pfp" />
+								<span>Picked · {actor.name}</span>
+							</div>
+						{:else if map.status === 'banned' && actor}
+							<div class="badge ban-badge {map.actionedBy}">
+								<img src={actor.avatarUrl} alt="" class="badge-pfp" />
+								<span>Banned · {actor.name}</span>
+							</div>
+						{:else if map.status === 'tiebreaker'}
+							<div class="badge tb-badge">
+								<span>Tiebreaker Decider</span>
+							</div>
+						{:else if !protector}
+							<div class="badge open-badge">
+								<span>Available</span>
+							</div>
+						{/if}
+
+						{#if winnerPlayer}
+							<div class="badge winner-badge {map.winner}">
+								<span>Won · {winnerPlayer.name}</span>
+							</div>
+						{/if}
+					</div>
+				</div>
+			</article>
+		{/each}
+	</div>
+
+	<!-- Bottom Match Flow Timeline -->
+	{#if flowSteps.length > 0}
+		<footer class="flow-bar">
+			<div class="flow-meta tabular">
+				<span class="flow-step-count display">
+					{#if isDraftComplete}
+						{flowSteps.length}/{flowSteps.length}
+					{:else}
+						{overlay.draftFlow.currentStepIndex + 1}/{flowSteps.length}
+					{/if}
+				</span>
+			</div>
+			<div class="flow-track">
+				{#each flowSteps as step, idx}
+					{@const isDone = idx < overlay.draftFlow.currentStepIndex}
+					{@const isActive = idx === overlay.draftFlow.currentStepIndex}
+					<div
+						class="flow-node {step.action} {step.actor ?? 'tb'}"
+						class:done={isDone}
+						class:active={isActive}
+					>
+						<span class="node-edge"></span>
+						<span class="node-label display">{stepShortLabel(step.action, step.actor)}</span>
+					</div>
+				{/each}
+			</div>
+		</footer>
+	{/if}
+</section>
+
+<style>
+	.picksbans-scene {
+		width: 1920px;
+		height: 1080px;
+		background: #000000;
+		color: #ffffff;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+		position: relative;
+	}
+
+	/* === DRAFT STRIP === */
+	.draft-strip {
+		height: 68px;
+		padding: 0 48px;
+		border-bottom: 1.5px solid rgba(255, 255, 255, 0.25);
+		display: grid;
+		grid-template-columns: 1fr auto 1fr;
+		align-items: center;
+		background: #000000;
+	}
+
+	.strip-spacer {
+		min-width: 1px;
+	}
+
+	.turn-center {
+		display: flex;
+		justify-content: center;
+	}
+
+	.turn-banner {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		background: #ffffff;
+		color: #000000;
+		padding: 0 24px 0 0;
+		height: 44px;
+		font-size: 16px;
+		font-weight: 700;
+		animation: turnPop 360ms var(--ease-snap) both;
+	}
+
+	.turn-edge {
+		width: 10px;
+		height: 100%;
+		background: #000000;
+	}
+
+	.turn-banner.p1 .turn-edge {
+		background: var(--accent-p1);
+	}
+
+	.turn-banner.p2 .turn-edge {
+		background: var(--accent-p2);
+	}
+
+	.turn-player {
+		font-size: 16px;
+		font-weight: 900;
+	}
+
+	.turn-verb {
+		font-size: 15px;
+		font-weight: 700;
+		padding: 4px 10px;
+		color: #ffffff;
+		background: #000000;
+	}
+
+	.turn-banner.protect .turn-verb {
+		background: var(--accent-protect);
+		color: #000000;
+	}
+
+	.turn-banner.pick .turn-verb {
+		background: var(--accent-pick);
+		color: #ffffff;
+	}
+
+	.turn-banner.ban .turn-verb {
+		background: var(--accent-ban);
+		color: #ffffff;
+	}
+
+	.turn-banner.tiebreaker .turn-verb {
+		background: #000000;
+		color: #ffffff;
+	}
+
+	.turn-complete {
+		font-size: 16px;
+		font-weight: 900;
+		color: #000000;
+		background: #ffffff;
+		padding: 10px 24px;
+		letter-spacing: 0.04em;
+	}
+
+	.turn-idle {
+		font-size: 16px;
+		font-weight: 700;
+		color: var(--ink-secondary);
+		letter-spacing: 0.04em;
+	}
+
+	.draft-counters {
+		display: flex;
+		justify-content: flex-end;
+		gap: 24px;
+		font-size: 15px;
+		font-weight: 600;
+		color: var(--ink-secondary);
+	}
+
+	.counter-item {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.swatch {
+		width: 12px;
+		height: 12px;
+		display: inline-block;
+	}
+
+	.swatch.protect {
+		background: var(--accent-protect);
+	}
+
+	.swatch.pick {
+		background: var(--accent-pick);
+	}
+
+	.swatch.ban {
+		background: var(--accent-ban);
+	}
+
+	/* === MAP POOL STAGE === */
+	.pool-stage {
+		flex: 1;
+		padding: 28px 48px 28px;
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		align-content: center;
+		gap: 24px;
+	}
+
+	/* === BOTTOM FLOW TIMELINE === */
+	.flow-bar {
+		height: 66px;
+		padding: 0 48px;
+		border-top: 2px solid #ffffff;
+		background: #000000;
+		display: flex;
+		align-items: center;
+		gap: 20px;
+	}
+
+	.flow-meta {
+		flex-shrink: 0;
+	}
+
+	.flow-step-count {
+		font-size: 16px;
+		font-weight: 900;
+		background: #ffffff;
+		color: #000000;
+		padding: 7px 14px;
+		display: inline-block;
+	}
+
+	.flow-track {
+		flex: 1;
+		display: flex;
+		align-items: stretch;
+		gap: 8px;
+		height: 38px;
+	}
+
+	.flow-node {
+		flex: 1;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		position: relative;
+		border: 1.5px solid rgba(255, 255, 255, 0.22);
+		background: #0a0a0a;
+		color: var(--ink-muted);
+		overflow: hidden;
+		transition:
+			background 220ms var(--ease-snap),
+			border-color 220ms var(--ease-snap),
+			color 220ms var(--ease-snap),
+			transform 220ms var(--ease-snap);
+	}
+
+	.node-edge {
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		height: 3px;
+		background: transparent;
+	}
+
+	.flow-node.p1 .node-edge {
+		background: var(--accent-p1);
+		opacity: 0.45;
+	}
+
+	.flow-node.p2 .node-edge {
+		background: var(--accent-p2);
+		opacity: 0.45;
+	}
+
+	.flow-node.tb .node-edge {
+		background: rgba(255, 255, 255, 0.5);
+	}
+
+	.node-label {
+		font-size: 12px;
+		font-weight: 700;
+		letter-spacing: 0.03em;
+		white-space: nowrap;
+	}
+
+	.flow-node.done {
+		background: #141414;
+		border-color: rgba(255, 255, 255, 0.32);
+		color: rgba(255, 255, 255, 0.48);
+		text-decoration: line-through;
+	}
+
+	.flow-node.active {
+		background: #ffffff;
+		color: #000000;
+		border: 2px solid #ffffff;
+		transform: translateY(-2px);
+	}
+
+	.flow-node.active .node-edge {
+		height: 5px;
+		opacity: 1;
+	}
+
+	.flow-node.active.protect {
+		border-color: var(--accent-protect);
+	}
+
+	.flow-node.active.ban {
+		border-color: var(--accent-ban);
+	}
+
+	.flow-node.active.pick {
+		border-color: var(--accent-pick);
+	}
+
+	.map-card {
+		width: 586px;
+		height: 226px;
+		background: #0b0b0b;
+		border: 2px solid rgba(255, 255, 255, 0.34);
+		display: grid;
+		grid-template-columns: 206px 1fr;
+		position: relative;
+		overflow: hidden;
+		animation: cardEnter 480ms var(--ease-snap) both;
+		animation-delay: var(--stagger, 0ms);
+		transition:
+			border-color 260ms var(--ease-snap),
+			transform 260ms var(--ease-snap),
+			opacity 260ms var(--ease-snap),
+			background 260ms var(--ease-snap);
+	}
+
+	.pool-stage.compact .map-card {
+		width: 580px;
+		height: 184px;
+		grid-template-columns: 168px 1fr;
+	}
+
+	/* States */
+	.map-card.protected {
+		border-color: var(--accent-protect);
+	}
+
+	.map-card.picked {
+		background: #111111;
+		border: 3px solid #ffffff;
+		box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
+	}
+
+	.map-card.picked.p1-actor {
+		box-shadow: inset 0 -6px 0 var(--accent-p1);
+	}
+
+	.map-card.picked.p2-actor {
+		box-shadow: inset 0 -6px 0 var(--accent-p2);
+	}
+
+	.map-card.tiebreaker {
+		border: 3px solid #ffffff;
+		background: #141414;
+	}
+
+	.map-card.banned {
+		background: #060606;
+		border-color: rgba(184, 50, 50, 0.55);
+		opacity: 0.54;
+	}
+
+	.map-card.banned .cover-box img {
+		filter: grayscale(100%) contrast(1.1) brightness(0.6);
+	}
+
+	.map-card.just-hit {
+		animation: cardStamp 420ms var(--ease-slam);
+	}
+
+	.protect-corner {
+		position: absolute;
+		width: 18px;
+		height: 18px;
+		z-index: 6;
+		pointer-events: none;
+	}
+
+	.protect-corner.tl {
+		top: 0;
+		left: 0;
+		border-top: 4px solid var(--accent-protect);
+		border-left: 4px solid var(--accent-protect);
+	}
+
+	.protect-corner.br {
+		bottom: 0;
+		right: 0;
+		border-bottom: 4px solid var(--accent-protect);
+		border-right: 4px solid var(--accent-protect);
+	}
+
+	/* Cover Art */
+	.cover-box {
+		position: relative;
+		width: 100%;
+		height: 100%;
+		background: #161616;
+		border-right: 2px solid rgba(255, 255, 255, 0.2);
+		overflow: hidden;
+	}
+
+	.cover-box img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
+	}
+
+	.ban-hatch {
+		position: absolute;
+		inset: 0;
+		background: repeating-linear-gradient(
+			-45deg,
+			rgba(0, 0, 0, 0.55),
+			rgba(0, 0, 0, 0.55) 8px,
+			rgba(184, 50, 50, 0.22) 8px,
+			rgba(184, 50, 50, 0.22) 16px
+		);
+	}
+
+	.order-stamp {
+		position: absolute;
+		top: 10px;
+		left: 10px;
+		background: #ffffff;
+		color: #000000;
+		font-size: 22px;
+		font-weight: 900;
+		padding: 4px 12px;
+		line-height: 1;
+		border: 2px solid #000000;
+	}
+
+	.tb-stamp {
+		background: #ffffff;
+		color: #000000;
+	}
+
+	.cover-bottom-tags {
+		position: absolute;
+		bottom: 10px;
+		left: 10px;
+		right: 10px;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		align-items: center;
+	}
+
+	.diff-tag {
+		background: rgba(0, 0, 0, 0.88);
+		color: #ffffff;
+		border: 1.5px solid rgba(255, 255, 255, 0.6);
+		padding: 3px 9px;
+		font-size: 13px;
+		font-weight: 700;
+	}
+
+	.mod-tag {
+		background: #ffffff;
+		color: #000000;
+		border: 1.5px solid #000000;
+		padding: 3px 8px;
+		font-size: 12px;
+		font-weight: 900;
+		letter-spacing: 0.03em;
+	}
+
+	/* Card Body */
+	.card-body {
+		padding: 18px 20px;
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		min-width: 0;
+	}
+
+	.card-top {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: 12px;
+	}
+
+	.title-wrap {
+		min-width: 0;
+		flex: 1;
+	}
+
+	.song-name {
+		font-size: 20px;
+		font-weight: 700;
+		color: #ffffff;
+		line-height: 1.2;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+
+	.song-artist {
+		margin-top: 4px;
+		font-size: 15px;
+		font-weight: 500;
+		color: var(--ink-secondary);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.subname {
+		color: var(--ink-muted);
+		margin-left: 4px;
+	}
+
+	.key-pill {
+		font-size: 13px;
+		font-weight: 700;
+		padding: 4px 8px;
+		border: 1.5px solid rgba(255, 255, 255, 0.35);
+		color: #ffffff;
+		white-space: nowrap;
+		flex-shrink: 0;
+	}
+
+	.mapper-line {
+		font-size: 14px;
+		color: var(--ink-muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.mapper-line strong {
+		color: var(--ink-secondary);
+		font-weight: 600;
+	}
+
+	.telemetry-row {
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--ink-secondary);
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.dot {
+		color: rgba(255, 255, 255, 0.25);
+	}
+
+	/* Status Badges */
+	.status-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		padding-top: 10px;
+		border-top: 1px solid rgba(255, 255, 255, 0.16);
+	}
+
+	.badge {
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
+		padding: 5px 10px;
+		font-size: 13px;
+		font-weight: 700;
+		line-height: 1;
+	}
+
+	.badge-pfp {
+		width: 18px;
+		height: 18px;
+		object-fit: cover;
+		border: 1px solid rgba(255, 255, 255, 0.6);
+	}
+
+	.shield-icon {
+		width: 14px;
+		height: 14px;
+	}
+
+	.open-badge {
+		border: 1px solid rgba(255, 255, 255, 0.24);
+		color: var(--ink-muted);
+	}
+
+	.protect-badge {
+		background: rgba(201, 151, 46, 0.18);
+		border: 1.5px solid var(--accent-protect);
+		color: #f2cf7e;
+	}
+
+	.pick-badge {
+		background: var(--accent-pick);
+		color: #ffffff;
+	}
+
+	.pick-badge.p1 {
+		box-shadow: inset 4px 0 0 var(--accent-p1);
+		padding-left: 12px;
+	}
+
+	.pick-badge.p2 {
+		box-shadow: inset 4px 0 0 var(--accent-p2);
+		padding-left: 12px;
+	}
+
+	.ban-badge {
+		background: var(--accent-ban);
+		color: #ffffff;
+	}
+
+	.tb-badge {
+		background: #ffffff;
+		color: #000000;
+	}
+
+	.winner-badge {
+		background: #ffffff;
+		color: #000000;
+		border: 1.5px solid #ffffff;
+	}
+
+	.winner-badge.p1 {
+		border-left: 5px solid var(--accent-p1);
+	}
+
+	.winner-badge.p2 {
+		border-left: 5px solid var(--accent-p2);
+	}
+
+	@keyframes cardEnter {
+		from {
+			opacity: 0;
+			transform: translateY(20px);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0);
+		}
+	}
+
+	@keyframes cardStamp {
+		0% {
+			transform: scale(1);
+		}
+		35% {
+			transform: scale(1.03);
+		}
+		100% {
+			transform: scale(1);
+		}
+	}
+
+	@keyframes turnPop {
+		from {
+			opacity: 0;
+			transform: translateY(-10px);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.map-card,
+		.turn-banner {
+			animation: none;
+			transition: none;
+		}
+	}
+</style>

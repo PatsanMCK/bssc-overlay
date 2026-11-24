@@ -1,0 +1,980 @@
+<script lang="ts">
+	import { onMount, untrack } from 'svelte';
+	import type { OverlayState, PreviewFileInfo } from '$lib/types';
+
+	let { state: overlay, monitorMode = false }: { state: OverlayState; monitorMode?: boolean } =
+		$props();
+
+	let availableFiles = $state<PreviewFileInfo[]>([]);
+	let videoEl = $state<HTMLVideoElement | null>(null);
+	let videoFailed = $state(false);
+	let filesLoaded = $state(false);
+	let elapsedPlaybackSec = $state(0);
+
+	const winsNeeded = $derived(Math.ceil(overlay.bestOf / 2));
+	const pips = $derived(Array.from({ length: winsNeeded }, (_, i) => i));
+
+	async function refreshFiles() {
+		try {
+			const res = await fetch('/api/previews');
+			if (res.ok) {
+				const data = await res.json();
+				const next: PreviewFileInfo[] = Array.isArray(data.files) ? data.files : [];
+				const prevSig = availableFiles.map((f) => `${f.filename}:${f.sizeBytes}`).join('|');
+				const nextSig = next.map((f) => `${f.filename}:${f.sizeBytes}`).join('|');
+				if (prevSig !== nextSig) {
+					availableFiles = next;
+				}
+			}
+		} catch {
+			if (availableFiles.length > 0) availableFiles = [];
+		} finally {
+			filesLoaded = true;
+		}
+	}
+
+	onMount(() => {
+		refreshFiles();
+		const pollFiles = setInterval(refreshFiles, 5000);
+		// Accumulate active preview playback time cleanly even across loops
+		const tick = setInterval(() => {
+			if (hasVideo && overlay.preview.playing && !videoFailed) {
+				elapsedPlaybackSec += 0.25;
+			}
+		}, 250);
+		return () => {
+			clearInterval(pollFiles);
+			clearInterval(tick);
+		};
+	});
+
+	const selectedMap = $derived(
+		overlay.maps.find((m) => m.id === overlay.preview.mapId) ??
+			overlay.maps.find((m) => m.id === overlay.activeMapId) ??
+			overlay.maps[0] ??
+			null
+	);
+
+	// Derive primitive URL string so unrelated state broadcasts never retrigger video effects
+	const resolvedUrl = $derived.by((): string | null => {
+		if (overlay.preview.forceBlack) return null;
+		if (availableFiles.length === 0) return null;
+
+		if (overlay.preview.manualFile) {
+			const exact = availableFiles.find((f) => f.filename === overlay.preview.manualFile);
+			if (exact) return exact.url;
+		}
+
+		if (selectedMap) {
+			if (selectedMap.previewFile) {
+				const assigned = availableFiles.find((f) => f.filename === selectedMap.previewFile);
+				if (assigned) return assigned.url;
+			}
+			const candidates = [
+				selectedMap.key.toLowerCase(),
+				selectedMap.hash.toLowerCase(),
+				selectedMap.songName.trim().toLowerCase()
+			];
+			const matched = availableFiles.find((f) => {
+				const stem = f.filename.replace(/\.[^.]+$/, '').toLowerCase();
+				return candidates.includes(stem);
+			});
+			if (matched) return matched.url;
+		}
+
+		return null;
+	});
+
+	const hasVideo = $derived(filesLoaded && resolvedUrl !== null && !videoFailed);
+
+	let lastUrl: string | null = null;
+	let lastRestartToken: number | null = null;
+
+	// Reset error & 20s blur timer ONLY when the actual video URL string changes
+	$effect(() => {
+		const url = resolvedUrl;
+		if (url !== lastUrl) {
+			lastUrl = url;
+			videoFailed = false;
+			elapsedPlaybackSec = 0;
+		}
+	});
+
+	// Restart playback ONLY when operator explicitly bumps restartToken
+	$effect(() => {
+		const token = overlay.preview.restartToken;
+		if (lastRestartToken === null) {
+			lastRestartToken = token;
+			return;
+		}
+		if (token !== lastRestartToken) {
+			lastRestartToken = token;
+			elapsedPlaybackSec = 0;
+			const el = untrack(() => videoEl);
+			const shouldPlay = untrack(() => overlay.preview.playing);
+			if (el) {
+				el.currentTime = 0;
+				if (shouldPlay) {
+					el.play().catch(() => {});
+				}
+			}
+		}
+	});
+
+	// Sync mute, volume, loop without restarting playback
+	$effect(() => {
+		const el = videoEl;
+		if (!el) return;
+		el.muted = monitorMode || overlay.preview.muted;
+		el.volume = Math.max(0, Math.min(1, overlay.preview.volume));
+		el.loop = overlay.preview.loop;
+	});
+
+	// Sync play/pause state only when videoEl, resolvedUrl, or playing flag changes
+	$effect(() => {
+		const el = videoEl;
+		const url = resolvedUrl;
+		const playing = overlay.preview.playing;
+		if (!el || !url) return;
+
+		if (playing) {
+			if (el.paused) {
+				el.play().catch(() => {
+					if (!el.muted) {
+						el.muted = true;
+						el.play().catch(() => {});
+					}
+				});
+			}
+		} else if (!el.paused) {
+			el.pause();
+		}
+	});
+
+	const blurDelay = $derived(
+		typeof overlay.preview.blurAfterSeconds === 'number' ? overlay.preview.blurAfterSeconds : 20
+	);
+
+	const isBlurredShowcase = $derived(
+		hasVideo &&
+			(overlay.preview.forceShowcase || (blurDelay > 0 && elapsedPlaybackSec >= blurDelay))
+	);
+
+	const pickedByName = $derived.by(() => {
+		if (!selectedMap) return null;
+		if (selectedMap.status === 'tiebreaker') return 'Tiebreaker';
+		if (selectedMap.status === 'picked' && selectedMap.actionedBy) {
+			const p = selectedMap.actionedBy === 'p1' ? overlay.p1 : overlay.p2;
+			return `Picked by ${p.name}`;
+		}
+		return null;
+	});
+
+	const protectedByName = $derived.by(() => {
+		if (!selectedMap || !selectedMap.protectedBy) return null;
+		const p = selectedMap.protectedBy === 'p1' ? overlay.p1 : overlay.p2;
+		return `Protected by ${p.name}`;
+	});
+
+	function formatDuration(sec: number) {
+		const m = Math.floor(sec / 60);
+		const s = sec % 60;
+		return `${m}:${String(s).padStart(2, '0')}`;
+	}
+</script>
+
+<section class="preview-scene">
+	{#if hasVideo && resolvedUrl}
+		<video
+			bind:this={videoEl}
+			class="preview-video"
+			class:blurred={isBlurredShowcase}
+			src={resolvedUrl}
+			playsinline
+			loop={overlay.preview.loop}
+			muted={overlay.preview.muted}
+			onerror={() => (videoFailed = true)}
+		></video>
+
+		<!-- Initial 0–20s Clean Preview Lower-Third & Bug -->
+		{#if overlay.preview.showHud && selectedMap && !isBlurredShowcase}
+			<div class="preview-bug">
+				<div class="bug-mark">
+					<img src="/saba-mark-black.png" alt="BSSC" />
+				</div>
+				<div class="bug-text">
+					<span class="bug-short display">{overlay.tournamentShort}</span>
+					<span class="bug-label">Map Preview</span>
+				</div>
+			</div>
+
+			<div class="lower-third">
+				<div class="lt-cover">
+					<img src={selectedMap.coverUrl} alt={selectedMap.songName} />
+				</div>
+				<div class="lt-body">
+					<div class="lt-top">
+						<span class="lt-diff">
+							{selectedMap.difficulty === 'ExpertPlus' ? 'Expert+' : selectedMap.difficulty}
+						</span>
+						{#if selectedMap.modifiers && selectedMap.modifiers.length > 0}
+							<span class="lt-mod tabular">{selectedMap.modifiers.join(' + ')}</span>
+						{/if}
+						<span class="lt-key tabular">!bsr {selectedMap.key}</span>
+						{#if pickedByName}
+							<span class="lt-picked">{pickedByName}</span>
+						{/if}
+					</div>
+					<h2 class="lt-title display">{selectedMap.songName}</h2>
+					<div class="lt-sub">
+						<span>{selectedMap.songAuthorName}</span>
+						<span class="lt-sep">/</span>
+						<span>Mapped by {selectedMap.levelAuthorName}</span>
+					</div>
+					<div class="lt-stats tabular">
+						<span>{Math.round(selectedMap.bpm)} BPM</span>
+						<span>{selectedMap.nps.toFixed(2)} NPS</span>
+					</div>
+				</div>
+			</div>
+		{/if}
+
+		<!-- Post-20s Blurred Showcase: Map on Left, Player vs Player on Right -->
+		{#if isBlurredShowcase}
+			<div class="showcase-layer">
+				<!-- LEFT: MAP CARD -->
+				{#if selectedMap}
+					<article class="showcase-map anim-left">
+						<div class="smap-header">
+							<span class="smap-kicker display">Up Next</span>
+							<div class="smap-badges">
+								<span class="diff-pill">
+									{selectedMap.difficulty === 'ExpertPlus' ? 'Expert+' : selectedMap.difficulty}
+								</span>
+								{#if selectedMap.modifiers && selectedMap.modifiers.length > 0}
+									<span class="mod-pill tabular">{selectedMap.modifiers.join(' + ')}</span>
+								{/if}
+								<span class="key-pill tabular">!bsr {selectedMap.key}</span>
+								{#if pickedByName}
+									<span class="pick-pill">{pickedByName}</span>
+								{/if}
+								{#if protectedByName}
+									<span class="prot-pill">{protectedByName}</span>
+								{/if}
+							</div>
+						</div>
+
+						<div class="smap-main">
+							<div class="smap-cover">
+								<img src={selectedMap.coverUrl} alt={selectedMap.songName} />
+							</div>
+							<div class="smap-titles">
+								<h1 class="smap-title display">{selectedMap.songName}</h1>
+								{#if selectedMap.songSubName}
+									<div class="smap-subname">{selectedMap.songSubName}</div>
+								{/if}
+								<div class="smap-artist">{selectedMap.songAuthorName}</div>
+								<div class="smap-mapper">Mapped by <strong>{selectedMap.levelAuthorName}</strong></div>
+							</div>
+						</div>
+
+						<div class="smap-metrics tabular">
+							<div class="smetric">
+								<span class="smetric-val display">{Math.round(selectedMap.bpm)}</span>
+								<span class="smetric-lbl">BPM</span>
+							</div>
+							<div class="smetric">
+								<span class="smetric-val display">{selectedMap.nps.toFixed(2)}</span>
+								<span class="smetric-lbl">NPS</span>
+							</div>
+							<div class="smetric">
+								<span class="smetric-val display">{formatDuration(selectedMap.duration)}</span>
+								<span class="smetric-lbl">Length</span>
+							</div>
+						</div>
+					</article>
+				{/if}
+
+				<!-- RIGHT: PLAYER VS PLAYER -->
+				<aside class="showcase-pvp anim-right">
+					<div class="pvp-header">
+						<div class="pvp-brand">
+							<img src="/saba-mark-black.png" alt="BSSC" />
+							<span class="display">{overlay.tournamentShort}</span>
+							<span class="pvp-round">{overlay.roundName}</span>
+						</div>
+						<div class="pvp-series display tabular">
+							<span>{overlay.p1.score}</span>
+							<span class="pvp-dash">—</span>
+							<span>{overlay.p2.score}</span>
+							<span class="pvp-bo">Bo{overlay.bestOf}</span>
+						</div>
+					</div>
+
+					<!-- Player 1 -->
+					<div class="pvp-player p1">
+						<div class="pvp-edge p1-edge"></div>
+						<div class="pvp-avatar">
+							<img src={overlay.p1.avatarUrl} alt={overlay.p1.name} />
+						</div>
+						<div class="pvp-info">
+							<div class="pvp-name-row">
+								<span class="pvp-name display">{overlay.p1.name}</span>
+								<span class="country-chip">{overlay.p1.country}</span>
+							</div>
+							<div class="pvp-stats tabular">
+								<span>#{overlay.p1.globalRank} Global</span>
+								<span class="sep">/</span>
+								<span>#{overlay.p1.countryRank} {overlay.p1.country}</span>
+								<span class="sep">/</span>
+								<span>
+									{Math.round(overlay.p1.pp).toLocaleString()}
+									{overlay.p1.source === 'beatleader' ? 'BL pp' : 'SS pp'}
+								</span>
+							</div>
+							<div class="pvp-pips">
+								{#each pips as idx}
+									<span class="pip p1-pip" class:filled={idx < overlay.p1.score}></span>
+								{/each}
+							</div>
+						</div>
+					</div>
+
+					<!-- VS Divider -->
+					<div class="pvp-vs-bar">
+						<span class="vs-line"></span>
+						<span class="vs-badge display">VS</span>
+						<span class="vs-line"></span>
+					</div>
+
+					<!-- Player 2 -->
+					<div class="pvp-player p2">
+						<div class="pvp-edge p2-edge"></div>
+						<div class="pvp-avatar">
+							<img src={overlay.p2.avatarUrl} alt={overlay.p2.name} />
+						</div>
+						<div class="pvp-info">
+							<div class="pvp-name-row">
+								<span class="pvp-name display">{overlay.p2.name}</span>
+								<span class="country-chip">{overlay.p2.country}</span>
+							</div>
+							<div class="pvp-stats tabular">
+								<span>#{overlay.p2.globalRank} Global</span>
+								<span class="sep">/</span>
+								<span>#{overlay.p2.countryRank} {overlay.p2.country}</span>
+								<span class="sep">/</span>
+								<span>
+									{Math.round(overlay.p2.pp).toLocaleString()}
+									{overlay.p2.source === 'beatleader' ? 'BL pp' : 'SS pp'}
+								</span>
+							</div>
+							<div class="pvp-pips">
+								{#each pips as idx}
+									<span class="pip p2-pip" class:filled={idx < overlay.p2.score}></span>
+								{/each}
+							</div>
+						</div>
+					</div>
+				</aside>
+			</div>
+		{/if}
+	{:else}
+		<!-- Strict pure black screen when no local .mp4 is present -->
+		<div class="black-fallback" aria-label="No map preview video available"></div>
+	{/if}
+</section>
+
+<style>
+	.preview-scene {
+		width: 1920px;
+		height: 1080px;
+		background: #000000;
+		position: relative;
+		overflow: hidden;
+	}
+
+	.black-fallback {
+		width: 100%;
+		height: 100%;
+		background: #000000;
+	}
+
+	.preview-video {
+		width: 1920px;
+		height: 1080px;
+		object-fit: cover;
+		display: block;
+		background: #000000;
+		transition:
+			filter 750ms var(--ease-snap),
+			transform 750ms var(--ease-snap);
+		will-change: filter, transform;
+	}
+
+	.preview-video.blurred {
+		filter: blur(22px) brightness(0.42) contrast(1.06);
+		transform: scale(1.06);
+	}
+
+	/* === INITIAL LOWER-THIRD === */
+	.preview-bug {
+		position: absolute;
+		top: 36px;
+		right: 44px;
+		display: flex;
+		align-items: stretch;
+		background: #000000;
+		border: 2px solid #ffffff;
+		animation: bugIn 480ms var(--ease-snap) both;
+	}
+
+	.bug-mark {
+		width: 56px;
+		background: #ffffff;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.bug-mark img {
+		width: 36px;
+		height: auto;
+	}
+
+	.bug-text {
+		padding: 8px 18px;
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		gap: 2px;
+	}
+
+	.bug-short {
+		font-size: 16px;
+		font-weight: 900;
+		color: #ffffff;
+		line-height: 1;
+	}
+
+	.bug-label {
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ink-secondary);
+	}
+
+	.lower-third {
+		position: absolute;
+		left: 48px;
+		bottom: 44px;
+		display: flex;
+		align-items: stretch;
+		background: #000000;
+		border: 2.5px solid #ffffff;
+		max-width: 960px;
+		animation: ltSlide 540ms var(--ease-snap) both;
+	}
+
+	.lt-cover {
+		width: 152px;
+		height: 152px;
+		flex-shrink: 0;
+		border-right: 2px solid #ffffff;
+		background: #141414;
+	}
+
+	.lt-cover img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
+	}
+
+	.lt-body {
+		padding: 16px 26px;
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		min-width: 440px;
+	}
+
+	.lt-top {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+
+	.lt-diff {
+		background: #ffffff;
+		color: #000000;
+		font-size: 13px;
+		font-weight: 700;
+		padding: 3px 9px;
+	}
+
+	.lt-mod,
+	.mod-pill {
+		background: #000000;
+		color: #ffffff;
+		border: 1.5px solid #ffffff;
+		font-size: 13px;
+		font-weight: 900;
+		padding: 2px 9px;
+		letter-spacing: 0.03em;
+	}
+
+	.lt-key {
+		border: 1.5px solid rgba(255, 255, 255, 0.45);
+		color: #ffffff;
+		font-size: 13px;
+		font-weight: 700;
+		padding: 2px 8px;
+	}
+
+	.lt-picked {
+		background: var(--accent-pick);
+		color: #ffffff;
+		font-size: 13px;
+		font-weight: 700;
+		padding: 3px 10px;
+	}
+
+	.lt-title {
+		font-size: 28px;
+		font-weight: 900;
+		color: #ffffff;
+		line-height: 1.15;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		max-width: 720px;
+	}
+
+	.lt-sub {
+		font-size: 16px;
+		color: var(--ink-secondary);
+		display: flex;
+		gap: 10px;
+	}
+
+	.lt-sep,
+	.sep {
+		color: rgba(255, 255, 255, 0.3);
+	}
+
+	.lt-stats {
+		display: flex;
+		gap: 20px;
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--ink-muted);
+	}
+
+	/* === POST-20S BLURRED SPLIT SHOWCASE === */
+	.showcase-layer {
+		position: absolute;
+		inset: 0;
+		padding: 84px 86px;
+		display: grid;
+		grid-template-columns: 1.05fr 0.95fr;
+		gap: 54px;
+		align-items: center;
+		z-index: 10;
+	}
+
+	/* LEFT: MAP SHOWCASE */
+	.showcase-map {
+		background: rgba(0, 0, 0, 0.9);
+		border: 3px solid #ffffff;
+		padding: 40px;
+		display: flex;
+		flex-direction: column;
+		gap: 32px;
+	}
+
+	.smap-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		padding-bottom: 20px;
+		border-bottom: 1.5px solid rgba(255, 255, 255, 0.24);
+	}
+
+	.smap-kicker {
+		background: #ffffff;
+		color: #000000;
+		font-size: 15px;
+		font-weight: 900;
+		padding: 6px 14px;
+		letter-spacing: 0.04em;
+	}
+
+	.smap-badges {
+		display: flex;
+		gap: 8px;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+
+	.diff-pill {
+		background: #ffffff;
+		color: #000000;
+		font-size: 13px;
+		font-weight: 700;
+		padding: 4px 10px;
+	}
+
+	.key-pill {
+		border: 1.5px solid rgba(255, 255, 255, 0.45);
+		color: #ffffff;
+		font-size: 13px;
+		font-weight: 700;
+		padding: 3px 9px;
+	}
+
+	.pick-pill {
+		background: var(--accent-pick);
+		color: #ffffff;
+		font-size: 13px;
+		font-weight: 700;
+		padding: 4px 10px;
+	}
+
+	.prot-pill {
+		border: 1.5px solid var(--accent-protect);
+		color: #f2cf7e;
+		font-size: 13px;
+		font-weight: 700;
+		padding: 3px 9px;
+	}
+
+	.smap-main {
+		display: grid;
+		grid-template-columns: 290px 1fr;
+		gap: 32px;
+		align-items: center;
+	}
+
+	.smap-cover {
+		width: 290px;
+		height: 290px;
+		border: 3px solid #ffffff;
+		overflow: hidden;
+		background: #141414;
+	}
+
+	.smap-cover img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
+	}
+
+	.smap-titles {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		min-width: 0;
+	}
+
+	.smap-title {
+		font-size: 38px;
+		font-weight: 900;
+		line-height: 1.1;
+		color: #ffffff;
+	}
+
+	.smap-subname {
+		font-size: 18px;
+		color: var(--ink-muted);
+	}
+
+	.smap-artist {
+		font-size: 24px;
+		font-weight: 600;
+		color: var(--ink-secondary);
+		margin-top: 4px;
+	}
+
+	.smap-mapper {
+		font-size: 17px;
+		color: var(--ink-muted);
+	}
+
+	.smap-mapper strong {
+		color: #ffffff;
+		font-weight: 600;
+	}
+
+	.smap-metrics {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: 16px;
+		padding-top: 24px;
+		border-top: 2px solid rgba(255, 255, 255, 0.22);
+	}
+
+	.smetric {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.smetric-val {
+		font-size: 30px;
+		font-weight: 900;
+		line-height: 1;
+	}
+
+	.smetric-lbl {
+		font-size: 13px;
+		color: var(--ink-muted);
+	}
+
+	/* RIGHT: PLAYER VS PLAYER */
+	.showcase-pvp {
+		background: rgba(0, 0, 0, 0.9);
+		border: 3px solid #ffffff;
+		display: flex;
+		flex-direction: column;
+	}
+
+	.pvp-header {
+		background: #ffffff;
+		color: #000000;
+		padding: 18px 28px;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+	}
+
+	.pvp-brand {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		font-size: 20px;
+		font-weight: 900;
+	}
+
+	.pvp-brand img {
+		height: 30px;
+		width: auto;
+	}
+
+	.pvp-round {
+		font-size: 14px;
+		font-weight: 700;
+		padding: 3px 10px;
+		border: 1.5px solid #000000;
+	}
+
+	.pvp-series {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		font-size: 34px;
+		font-weight: 900;
+		line-height: 1;
+	}
+
+	.pvp-dash {
+		font-size: 22px;
+		opacity: 0.4;
+	}
+
+	.pvp-bo {
+		font-size: 13px;
+		background: #000000;
+		color: #ffffff;
+		padding: 4px 9px;
+		margin-left: 6px;
+	}
+
+	.pvp-player {
+		display: flex;
+		align-items: center;
+		gap: 24px;
+		padding: 32px 32px 32px 0;
+	}
+
+	.pvp-edge {
+		width: 12px;
+		height: 146px;
+		flex-shrink: 0;
+	}
+
+	.p1-edge {
+		background: var(--accent-p1);
+	}
+
+	.p2-edge {
+		background: var(--accent-p2);
+	}
+
+	.pvp-avatar {
+		width: 136px;
+		height: 136px;
+		border: 3px solid #ffffff;
+		overflow: hidden;
+		flex-shrink: 0;
+		background: #141414;
+	}
+
+	.pvp-avatar img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
+	}
+
+	.pvp-info {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.pvp-name-row {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+
+	.pvp-name {
+		font-size: 36px;
+		font-weight: 900;
+		line-height: 1.05;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.country-chip {
+		border: 1.5px solid rgba(255, 255, 255, 0.5);
+		color: #ffffff;
+		font-size: 13px;
+		font-weight: 700;
+		padding: 3px 8px;
+		flex-shrink: 0;
+	}
+
+	.pvp-stats {
+		font-size: 16px;
+		color: var(--ink-secondary);
+		display: flex;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.pvp-pips {
+		display: flex;
+		gap: 8px;
+		margin-top: 4px;
+	}
+
+	.pip {
+		width: 28px;
+		height: 10px;
+		border: 1.5px solid rgba(255, 255, 255, 0.45);
+	}
+
+	.pip.p1-pip.filled {
+		background: #ffffff;
+		border-color: #ffffff;
+		box-shadow: inset 0 -3px 0 var(--accent-p1);
+	}
+
+	.pip.p2-pip.filled {
+		background: #ffffff;
+		border-color: #ffffff;
+		box-shadow: inset 0 -3px 0 var(--accent-p2);
+	}
+
+	.pvp-vs-bar {
+		display: flex;
+		align-items: center;
+		gap: 18px;
+		padding: 0 32px;
+	}
+
+	.vs-line {
+		flex: 1;
+		height: 2px;
+		background: rgba(255, 255, 255, 0.24);
+	}
+
+	.vs-badge {
+		background: #ffffff;
+		color: #000000;
+		font-size: 20px;
+		font-weight: 900;
+		padding: 6px 20px;
+		letter-spacing: 0.08em;
+	}
+
+	/* Animations */
+	.anim-left {
+		animation: slideInLeft 620ms var(--ease-snap) both;
+	}
+
+	.anim-right {
+		animation: slideInRight 620ms var(--ease-snap) 90ms both;
+	}
+
+	@keyframes ltSlide {
+		from {
+			opacity: 0;
+			transform: translateX(-36px);
+		}
+		to {
+			opacity: 1;
+			transform: translateX(0);
+		}
+	}
+
+	@keyframes bugIn {
+		from {
+			opacity: 0;
+			transform: translateY(-16px);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0);
+		}
+	}
+
+	@keyframes slideInLeft {
+		from {
+			opacity: 0;
+			transform: translateX(-44px);
+		}
+		to {
+			opacity: 1;
+			transform: translateX(0);
+		}
+	}
+
+	@keyframes slideInRight {
+		from {
+			opacity: 0;
+			transform: translateX(44px);
+		}
+		to {
+			opacity: 1;
+			transform: translateX(0);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.lower-third,
+		.preview-bug,
+		.anim-left,
+		.anim-right,
+		.preview-video {
+			animation: none;
+			transition: none;
+		}
+	}
+</style>

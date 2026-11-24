@@ -1,0 +1,12 @@
+node_modules/
+.svelte-kit/
+build/
+.env
+.env.*
+!.env.example
+beatkhana.config.json
+*.log
+.DS_Store
+static/previews/*.mp4
+static/previews/*.webm
+static/previews/*.mov
