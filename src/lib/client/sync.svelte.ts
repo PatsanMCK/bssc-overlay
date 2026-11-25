@@ -1,7 +1,18 @@
 import { browser } from '$app/environment';
-import { createEmptyCastersLive } from '$lib/casters';
+import {
+	CORNER_OVERLAY_SCENES,
+	createDefaultCornerLayouts,
+	createEmptyCastersLive,
+	VALID_CORNER_POSITIONS
+} from '$lib/casters';
 import { createDefaultState } from '$lib/defaultState';
-import type { DiscordCastersLive, OverlayState, SceneId, TransitionStyle } from '$lib/types';
+import type {
+	CornerSceneLayout,
+	DiscordCastersLive,
+	OverlayState,
+	SceneId,
+	TransitionStyle
+} from '$lib/types';
 
 const STORAGE_KEY = 'bssc_overlay_state_v1';
 const CHANNEL_NAME = 'bssc-overlay-sync-v1';
@@ -92,16 +103,40 @@ function normalizeState(parsed: Partial<OverlayState>): OverlayState {
 						history: Array.isArray(parsed.draftFlow.history) ? parsed.draftFlow.history : []
 					}
 				: base.draftFlow,
-		casters: {
-			...base.casters,
-			...(parsed.casters ?? {}),
-			cornerScenes: Array.isArray(parsed.casters?.cornerScenes)
-				? parsed.casters.cornerScenes
-				: base.casters.cornerScenes,
-			excludedUserIds: Array.isArray(parsed.casters?.excludedUserIds)
-				? parsed.casters.excludedUserIds
-				: base.casters.excludedUserIds
-		}
+		casters: (() => {
+			const rawCornerPos = parsed.casters?.cornerPosition;
+			const fallbackPos =
+				rawCornerPos && VALID_CORNER_POSITIONS.includes(rawCornerPos)
+					? rawCornerPos
+					: base.casters.cornerPosition;
+			const defaultLayouts = createDefaultCornerLayouts(fallbackPos);
+			const normalizedLayouts: Partial<Record<SceneId, CornerSceneLayout>> = {
+				...defaultLayouts
+			};
+			for (const sc of CORNER_OVERLAY_SCENES) {
+				const raw = parsed.casters?.cornerLayouts?.[sc];
+				const def = defaultLayouts[sc]!;
+				if (raw && VALID_CORNER_POSITIONS.includes(raw.position)) {
+					normalizedLayouts[sc] = {
+						position: raw.position,
+						offsetX: Number.isFinite(raw.offsetX) ? Math.round(raw.offsetX) : def.offsetX,
+						offsetY: Number.isFinite(raw.offsetY) ? Math.round(raw.offsetY) : def.offsetY
+					};
+				}
+			}
+			return {
+				...base.casters,
+				...(parsed.casters ?? {}),
+				cornerPosition: fallbackPos,
+				cornerLayouts: normalizedLayouts,
+				cornerScenes: Array.isArray(parsed.casters?.cornerScenes)
+					? parsed.casters.cornerScenes
+					: base.casters.cornerScenes,
+				excludedUserIds: Array.isArray(parsed.casters?.excludedUserIds)
+					? parsed.casters.excludedUserIds
+					: base.casters.excludedUserIds
+			};
+		})()
 	};
 }
 

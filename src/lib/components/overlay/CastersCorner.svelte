@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { getCornerCasters } from '$lib/casters';
+	import { getCornerCasters, resolveCornerLayout } from '$lib/casters';
 	import type { CastersOverlaySettings, DiscordCastersLive, SceneId } from '$lib/types';
 
 	let {
@@ -22,32 +22,38 @@
 			cornerCasters.length > 0
 	);
 
+	const layout = $derived(resolveCornerLayout(settings, scene));
+	const alignMode = $derived(
+		layout.position.endsWith('-center')
+			? 'center'
+			: layout.position.endsWith('-right')
+				? 'right'
+				: 'left'
+	);
+
 	const positionStyle = $derived.by(() => {
-		const pos = settings.cornerPosition ?? 'bottom-left';
-		const isTop = pos.startsWith('top-');
-		const isLeft = pos.endsWith('-left');
-
-		let vOffset = 24;
-		if (isTop) {
-			vOffset =
-				scene === 'picksbans' || scene === 'gameplay' || scene === 'mapend' || scene === 'matchend'
-					? 142
-					: 24;
+		const isTop = layout.position.startsWith('top-');
+		const vProp = isTop ? `top: ${layout.offsetY}px;` : `bottom: ${layout.offsetY}px;`;
+		let hProp = '';
+		if (alignMode === 'center') {
+			hProp = `left: 50%; transform: translateX(calc(-50% + ${layout.offsetX}px));`;
+		} else if (alignMode === 'right') {
+			hProp = `right: ${layout.offsetX}px;`;
 		} else {
-			if (scene === 'picksbans') vOffset = 80;
-			else if (scene === 'gameplay') vOffset = 58;
-			else if (scene === 'waiting') vOffset = 84;
-			else vOffset = 24;
+			hProp = `left: ${layout.offsetX}px;`;
 		}
-
-		const vProp = isTop ? `top: ${vOffset}px;` : `bottom: ${vOffset}px;`;
-		const hProp = isLeft ? 'left: 28px;' : 'right: 28px;';
 		return `${vProp} ${hProp}`;
 	});
 </script>
 
 {#if visible}
-	<aside class="casters-corner" style={positionStyle} aria-label="Casters">
+	<aside
+		class="casters-corner"
+		class:align-center={alignMode === 'center'}
+		class:align-right={alignMode === 'right'}
+		style={positionStyle}
+		aria-label="Casters"
+	>
 		<div class="corner-tag display">CASTERS</div>
 		<div class="corner-list">
 			{#each cornerCasters as member (member.id)}
@@ -80,6 +86,14 @@
 		letter-spacing: 0.08em;
 		padding: 2px 7px;
 		line-height: 1.3;
+	}
+
+	.casters-corner.align-center .corner-tag {
+		align-self: center;
+	}
+
+	.casters-corner.align-right .corner-tag {
+		align-self: flex-end;
 	}
 
 	.corner-list {

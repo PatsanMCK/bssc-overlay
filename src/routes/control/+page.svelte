@@ -2,6 +2,11 @@
 	import { onMount } from 'svelte';
 	import { browser } from '$app/environment';
 	import { env } from '$env/dynamic/public';
+	import {
+		createDefaultCornerLayouts,
+		getDefaultCornerLayout,
+		resolveCornerLayout
+	} from '$lib/casters';
 	import { createOverlaySync } from '$lib/client/sync.svelte';
 	import { QUALIFIERS_MAPS } from '$lib/defaultState';
 	import {
@@ -1629,10 +1634,56 @@
 
 	const CORNER_POSITIONS: { id: CornerPosition; label: string }[] = [
 		{ id: 'top-left', label: 'Top-Left' },
+		{ id: 'top-center', label: 'Top-Center' },
 		{ id: 'top-right', label: 'Top-Right' },
 		{ id: 'bottom-left', label: 'Bottom-Left' },
+		{ id: 'bottom-center', label: 'Bottom-Center' },
 		{ id: 'bottom-right', label: 'Bottom-Right' }
 	];
+
+	function setCornerScenePosition(sceneId: SceneId, position: CornerPosition) {
+		sync.update((d) => {
+			d.casters.cornerLayouts = {
+				...(d.casters.cornerLayouts ?? {}),
+				[sceneId]: getDefaultCornerLayout(sceneId, position)
+			};
+		});
+	}
+
+	function setCornerSceneOffset(sceneId: SceneId, axis: 'offsetX' | 'offsetY', rawValue: string) {
+		const parsed = Number.parseInt(rawValue, 10);
+		if (Number.isNaN(parsed)) return;
+		const clamped =
+			axis === 'offsetX'
+				? Math.max(-960, Math.min(1920, parsed))
+				: Math.max(-540, Math.min(1080, parsed));
+		sync.update((d) => {
+			const current = resolveCornerLayout(d.casters, sceneId);
+			d.casters.cornerLayouts = {
+				...(d.casters.cornerLayouts ?? {}),
+				[sceneId]: {
+					...current,
+					[axis]: clamped
+				}
+			};
+		});
+	}
+
+	function resetCornerSceneLayout(sceneId: SceneId) {
+		sync.update((d) => {
+			d.casters.cornerLayouts = {
+				...(d.casters.cornerLayouts ?? {}),
+				[sceneId]: getDefaultCornerLayout(sceneId, 'bottom-left')
+			};
+		});
+	}
+
+	function resetAllCornerLayouts() {
+		sync.update((d) => {
+			d.casters.cornerPosition = 'bottom-left';
+			d.casters.cornerLayouts = createDefaultCornerLayouts('bottom-left');
+		});
+	}
 
 	async function loadDiscordConfig(verify = false) {
 		try {
@@ -3540,33 +3591,97 @@
 									Corner Overlay: {sync.state.casters.cornerEnabled ? 'On' : 'Off'}
 								</button>
 
-								{#each CORNER_POSITIONS as pos}
-									<button
-										class="btn"
-										class:active-toggle={sync.state.casters.cornerPosition === pos.id}
-										onclick={() =>
-											sync.update((d) => {
-												d.casters.cornerPosition = pos.id;
-											})}
-									>
-										{pos.label}
-									</button>
-								{/each}
+								<button class="btn" onclick={resetAllCornerLayouts}>
+									Reset All Positions
+								</button>
 							</div>
 						</div>
 
-						<div class="flow-toggles" style="margin-top: 10px;">
-							<span class="field-label" style="align-self: center; margin-right: 4px;">Show Corner On:</span>
-							{#each SCENES.filter((s) => s.id !== 'casters') as sc}
-								<button
-									class="btn"
-									class:active-toggle={sync.state.casters.cornerScenes.includes(sc.id)}
-									onclick={() => toggleCornerScene(sc.id)}
-								>
-									{sc.label}
-								</button>
+						<div class="corner-scene-list">
+							{#each SCENES.filter((s) => s.id !== 'casters') as sc (sc.id)}
+								{@const isShown = sync.state.casters.cornerScenes.includes(sc.id)}
+								{@const isLive = sync.state.scene === sc.id}
+								{@const layout = resolveCornerLayout(sync.state.casters, sc.id)}
+								<div class="corner-scene-row" class:is-live={isLive} class:is-hidden={!isShown}>
+									<button
+										class="act-btn"
+										class:selected={isShown}
+										onclick={() => toggleCornerScene(sc.id)}
+									>
+										{isShown ? 'On' : 'Off'}
+									</button>
+
+									<div class="corner-scene-name">
+										<strong>{sc.label}</strong>
+										{#if isLive}
+											<span class="mini-tag pick">Live</span>
+										{/if}
+									</div>
+
+									<div class="corner-scene-controls">
+										<select
+											class="corner-select"
+											aria-label={`${sc.label} anchor`}
+											value={layout.position}
+											onchange={(e) =>
+												setCornerScenePosition(
+													sc.id,
+													(e.target as HTMLSelectElement).value as CornerPosition
+												)}
+										>
+											{#each CORNER_POSITIONS as pos}
+												<option value={pos.id}>{pos.label}</option>
+											{/each}
+										</select>
+
+										<label class="corner-offset">
+											<span>X</span>
+											<input
+												type="number"
+												step="4"
+												min="-960"
+												max="1920"
+												value={layout.offsetX}
+												oninput={(e) =>
+													setCornerSceneOffset(
+														sc.id,
+														'offsetX',
+														(e.target as HTMLInputElement).value
+													)}
+											/>
+										</label>
+
+										<label class="corner-offset">
+											<span>Y</span>
+											<input
+												type="number"
+												step="4"
+												min="-540"
+												max="1080"
+												value={layout.offsetY}
+												oninput={(e) =>
+													setCornerSceneOffset(
+														sc.id,
+														'offsetY',
+														(e.target as HTMLInputElement).value
+													)}
+											/>
+										</label>
+
+										<button
+											class="act-btn"
+											onclick={() => resetCornerSceneLayout(sc.id)}
+										>
+											Reset
+										</button>
+									</div>
+								</div>
 							{/each}
 						</div>
+
+						<p class="muted">
+							Each scene stores its own anchor and pixel offsets on the 1920×1080 stage (X/Y are edge margins, or horizontal nudge from center for Center anchors).
+						</p>
 					</div>
 
 					<!-- Live BeatKhana! Casters Roster -->
@@ -4830,6 +4945,80 @@
 	.caster-audio-bar {
 		padding-top: 10px;
 		border-top: 1px solid rgba(255, 255, 255, 0.14);
+	}
+
+	.corner-scene-list {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	.corner-scene-row {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		flex-wrap: wrap;
+		border: 1px solid rgba(255, 255, 255, 0.2);
+		background: #000000;
+		padding: 8px 10px;
+	}
+
+	.corner-scene-row.is-live {
+		border-color: #ffffff;
+	}
+
+	.corner-scene-row.is-hidden .corner-scene-controls {
+		opacity: 0.45;
+	}
+
+	.corner-scene-name {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 140px;
+		flex: 1;
+		font-size: 13px;
+		color: #ffffff;
+	}
+
+	.corner-scene-controls {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.corner-select {
+		background: #000000;
+		color: #ffffff;
+		border: 1px solid rgba(255, 255, 255, 0.3);
+		padding: 5px 8px;
+		font-size: 12px;
+		font-family: inherit;
+	}
+
+	.corner-offset {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		border: 1px solid rgba(255, 255, 255, 0.3);
+		background: #000000;
+		padding: 0 6px;
+		font-size: 11px;
+		color: rgba(255, 255, 255, 0.7);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.corner-offset input {
+		width: 58px;
+		background: transparent;
+		border: none;
+		color: #ffffff;
+		padding: 5px 2px;
+		font-size: 12px;
+		font-family: inherit;
+		font-variant-numeric: tabular-nums;
+		outline: none;
 	}
 
 	.caster-vol-field {

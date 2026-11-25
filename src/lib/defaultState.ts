@@ -1,3 +1,4 @@
+import { createDefaultCornerLayouts } from './casters';
 import { createDraftFlowFromPreset } from './draftFlows';
 import type { OverlayState, PoolMap } from './types';
 
@@ -286,6 +287,7 @@ export function createDefaultState(): OverlayState {
 			subtitle: 'Live Broadcast Casters',
 			cornerEnabled: true,
 			cornerPosition: 'bottom-left',
+			cornerLayouts: createDefaultCornerLayouts('bottom-left'),
 			cornerScenes: ['gameplay', 'picksbans'],
 			slot1UserId: null,
 			slot2UserId: null,

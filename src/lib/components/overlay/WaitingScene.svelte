@@ -290,6 +290,10 @@
 		z-index: 2;
 	}
 
+	.player-panel.p1 {
+		align-items: flex-start;
+	}
+
 	.player-panel.p2 {
 		align-items: flex-end;
 	}

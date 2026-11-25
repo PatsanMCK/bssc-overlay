@@ -1,6 +1,18 @@
 export type SceneId = 'waiting' | 'picksbans' | 'preview' | 'gameplay' | 'mapend' | 'matchend' | 'casters';
 
-export type CornerPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+export type CornerPosition =
+	| 'top-left'
+	| 'top-center'
+	| 'top-right'
+	| 'bottom-left'
+	| 'bottom-center'
+	| 'bottom-right';
+
+export interface CornerSceneLayout {
+	position: CornerPosition;
+	offsetX: number;
+	offsetY: number;
+}
 
 export type TransitionStyle = 'stinger' | 'shutter' | 'cut';
 
@@ -268,6 +280,7 @@ export interface CastersOverlaySettings {
 	subtitle: string;
 	cornerEnabled: boolean;
 	cornerPosition: CornerPosition;
+	cornerLayouts: Partial<Record<SceneId, CornerSceneLayout>>;
 	cornerScenes: SceneId[];
 	slot1UserId: string | null;
 	slot2UserId: string | null;

@@ -1,4 +1,82 @@
-import type { CastersOverlaySettings, DiscordCasterMember, DiscordCastersLive } from './types';
+import type {
+	CastersOverlaySettings,
+	CornerPosition,
+	CornerSceneLayout,
+	DiscordCasterMember,
+	DiscordCastersLive,
+	SceneId
+} from './types';
+
+export const CORNER_OVERLAY_SCENES: SceneId[] = [
+	'waiting',
+	'picksbans',
+	'preview',
+	'gameplay',
+	'mapend',
+	'matchend'
+];
+
+export const VALID_CORNER_POSITIONS: CornerPosition[] = [
+	'top-left',
+	'top-center',
+	'top-right',
+	'bottom-left',
+	'bottom-center',
+	'bottom-right'
+];
+
+export function getDefaultCornerLayout(
+	scene: SceneId,
+	position: CornerPosition = 'bottom-left'
+): CornerSceneLayout {
+	const isTop = position.startsWith('top-');
+	const isCenter = position.endsWith('-center');
+	const offsetX = isCenter ? 0 : 28;
+	let offsetY = 24;
+
+	if (isTop) {
+		offsetY =
+			scene === 'picksbans' || scene === 'gameplay' || scene === 'mapend' || scene === 'matchend'
+				? 142
+				: 24;
+	} else {
+		if (scene === 'picksbans') offsetY = 80;
+		else if (scene === 'gameplay') offsetY = 58;
+		else if (scene === 'waiting') offsetY = 84;
+		else offsetY = 24;
+	}
+
+	return { position, offsetX, offsetY };
+}
+
+export function createDefaultCornerLayouts(
+	position: CornerPosition = 'bottom-left'
+): Partial<Record<SceneId, CornerSceneLayout>> {
+	const layouts: Partial<Record<SceneId, CornerSceneLayout>> = {};
+	for (const sc of CORNER_OVERLAY_SCENES) {
+		layouts[sc] = getDefaultCornerLayout(sc, position);
+	}
+	return layouts;
+}
+
+export function resolveCornerLayout(
+	settings: CastersOverlaySettings,
+	scene: SceneId
+): CornerSceneLayout {
+	const fallbackPos = VALID_CORNER_POSITIONS.includes(settings.cornerPosition)
+		? settings.cornerPosition
+		: 'bottom-left';
+	const fallback = getDefaultCornerLayout(scene, fallbackPos);
+	const raw = settings.cornerLayouts?.[scene];
+	if (raw && VALID_CORNER_POSITIONS.includes(raw.position)) {
+		return {
+			position: raw.position,
+			offsetX: Number.isFinite(raw.offsetX) ? Math.round(raw.offsetX) : fallback.offsetX,
+			offsetY: Number.isFinite(raw.offsetY) ? Math.round(raw.offsetY) : fallback.offsetY
+		};
+	}
+	return fallback;
+}
 
 export function createEmptyCastersLive(): DiscordCastersLive {
 	return {
