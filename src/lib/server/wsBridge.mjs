@@ -1,4 +1,5 @@
 import { WebSocketServer } from 'ws';
+import { getDiscordCastersBridge } from './discordCasters.mjs';
 
 /**
  * Shared in-memory overlay state + WebSocket broadcast hub.
@@ -20,6 +21,20 @@ export function attachOverlayWebSocket(
 	let currentState = null;
 
 	const wss = new WebSocketServer({ noServer: true });
+	const discordBridge = getDiscordCastersBridge();
+
+	discordBridge.initFromDisk().catch((/** @type {unknown} */ err) => {
+		console.error('[BSSC Discord] Init failed:', err);
+	});
+
+	discordBridge.subscribe((/** @type {any} */ live) => {
+		const payload = JSON.stringify({ type: 'casters_live', live });
+		for (const client of wss.clients) {
+			if (client.readyState === 1) {
+				client.send(payload);
+			}
+		}
+	});
 
 	httpServer.on(
 		'upgrade',
@@ -56,6 +71,7 @@ export function attachOverlayWebSocket(
 			} else if (isControl) {
 				ws.send(JSON.stringify({ type: 'request_init' }));
 			}
+			ws.send(JSON.stringify({ type: 'casters_live', live: discordBridge.getLiveState() }));
 
 			ws.on('message', (raw) => {
 				try {

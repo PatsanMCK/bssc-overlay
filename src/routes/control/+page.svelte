@@ -35,6 +35,7 @@
 		resolveMatchSides
 	} from '$lib/services/beatkhanaProcessor';
 	import type {
+		CornerPosition,
 		DraftActionType,
 		LivePlayerTelemetry,
 		PlayedMapResult,
@@ -47,7 +48,7 @@
 
 	const sync = createOverlaySync('control');
 
-	let activeTab = $state<'draft' | 'match' | 'waiting' | 'preview' | 'mapend' | 'beatkhana'>('draft');
+	let activeTab = $state<'draft' | 'match' | 'waiting' | 'preview' | 'mapend' | 'beatkhana' | 'casters'>('draft');
 	let showLivePreview = $state(true);
 	let showFlowEditor = $state(false);
 	let showManualOverride = $state(false);
@@ -266,7 +267,8 @@
 		{ id: 'preview', label: 'Map Preview', key: '3' },
 		{ id: 'gameplay', label: 'Gameplay', key: '4' },
 		{ id: 'mapend', label: 'Map End', key: '5' },
-		{ id: 'matchend', label: 'Match End', key: '6' }
+		{ id: 'matchend', label: 'Match End', key: '6' },
+		{ id: 'casters', label: 'Casters', key: '7' }
 	];
 
 	const effectiveFlowSteps = $derived(getEffectiveSteps(sync.state.draftFlow));
@@ -1602,10 +1604,152 @@
 		}
 	}
 
+	// Discord Casters config state
+	let discordEnabled = $state(false);
+	let discordJoinVoice = $state(true);
+	let discordChannelId = $state('');
+	let discordBotTokenInput = $state('');
+	let discordHasToken = $state(false);
+	let discordTokenMasked = $state('');
+	let savingDiscordCreds = $state(false);
+
+	const CORNER_POSITIONS: { id: CornerPosition; label: string }[] = [
+		{ id: 'top-left', label: 'Top-Left' },
+		{ id: 'top-right', label: 'Top-Right' },
+		{ id: 'bottom-left', label: 'Bottom-Left' },
+		{ id: 'bottom-right', label: 'Bottom-Right' }
+	];
+
+	async function loadDiscordConfig() {
+		try {
+			const res = await fetch('/api/discord/config');
+			if (!res.ok) return;
+			const data = await res.json();
+			if (data?.config) {
+				discordEnabled = Boolean(data.config.enabled);
+				discordJoinVoice = data.config.joinVoice !== false;
+				discordChannelId = String(data.config.channelId ?? '');
+				discordHasToken = Boolean(data.config.hasToken);
+				discordTokenMasked = String(data.config.tokenMasked ?? '');
+			}
+		} catch {
+			// Best-effort
+		}
+	}
+
+	async function saveDiscordConfig(action: 'save' | 'reconnect' | 'disconnect' = 'save') {
+		savingDiscordCreds = true;
+		try {
+			const payload =
+				action === 'save'
+					? {
+							action: 'save',
+							enabled: discordEnabled,
+							joinVoice: discordJoinVoice,
+							channelId: discordChannelId.trim(),
+							botToken: discordBotTokenInput.trim()
+						}
+					: { action };
+			const res = await fetch('/api/discord/config', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(payload)
+			});
+			const data = await res.json();
+			if (!res.ok) {
+				notify(data?.error ?? 'Failed to update Discord bot');
+				return;
+			}
+			if (data?.config) {
+				discordEnabled = Boolean(data.config.enabled);
+				discordJoinVoice = data.config.joinVoice !== false;
+				discordChannelId = String(data.config.channelId ?? '');
+				discordHasToken = Boolean(data.config.hasToken);
+				discordTokenMasked = String(data.config.tokenMasked ?? '');
+			}
+			discordBotTokenInput = '';
+			notify(
+				action === 'disconnect'
+					? 'Discord caster bot disconnected'
+					: action === 'reconnect'
+						? 'Reconnecting Discord caster bot...'
+						: 'Saved discord.config.json'
+			);
+		} catch {
+			notify('Failed to reach /api/discord/config');
+		} finally {
+			savingDiscordCreds = false;
+		}
+	}
+
+	async function toggleDiscordVoice() {
+		const nextJoin = !(sync.castersLive.status === 'voice_connected' || sync.castersLive.joinVoice);
+		savingDiscordCreds = true;
+		try {
+			const res = await fetch('/api/discord/config', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'set_voice', joinVoice: nextJoin })
+			});
+			const data = await res.json();
+			if (!res.ok) {
+				notify(data?.error ?? 'Failed to toggle Discord voice');
+				return;
+			}
+			if (data?.config) {
+				discordEnabled = Boolean(data.config.enabled);
+				discordJoinVoice = data.config.joinVoice !== false;
+			}
+			notify(nextJoin ? 'Bot joining caster voice channel...' : 'Bot left caster voice channel');
+		} catch {
+			notify('Failed to reach /api/discord/config');
+		} finally {
+			savingDiscordCreds = false;
+		}
+	}
+
+	function toggleCornerScene(sceneId: SceneId) {
+		sync.update((d) => {
+			const cur = d.casters.cornerScenes ?? [];
+			if (cur.includes(sceneId)) {
+				d.casters.cornerScenes = cur.filter((s) => s !== sceneId);
+			} else {
+				d.casters.cornerScenes = [...cur, sceneId];
+			}
+		});
+	}
+
+	function toggleExcludeCaster(userId: string) {
+		sync.update((d) => {
+			const cur = d.casters.excludedUserIds ?? [];
+			if (cur.includes(userId)) {
+				d.casters.excludedUserIds = cur.filter((id) => id !== userId);
+			} else {
+				d.casters.excludedUserIds = [...cur, userId];
+				if (d.casters.slot1UserId === userId) d.casters.slot1UserId = null;
+				if (d.casters.slot2UserId === userId) d.casters.slot2UserId = null;
+			}
+		});
+	}
+
+	function assignCasterSlot(slot: 1 | 2, userId: string) {
+		sync.update((d) => {
+			d.casters.excludedUserIds = (d.casters.excludedUserIds ?? []).filter((id) => id !== userId);
+			if (slot === 1) {
+				if (d.casters.slot2UserId === userId) d.casters.slot2UserId = d.casters.slot1UserId;
+				d.casters.slot1UserId = d.casters.slot1UserId === userId ? null : userId;
+			} else {
+				if (d.casters.slot1UserId === userId) d.casters.slot1UserId = d.casters.slot2UserId;
+				d.casters.slot2UserId = d.casters.slot2UserId === userId ? null : userId;
+			}
+		});
+	}
+
 	onMount(() => {
 		sync.connect();
 		refreshPreviews();
 		hydrateBeatKhanaCredentialsAndOAuth();
+		loadDiscordConfig();
 
 		const onKey = (e: KeyboardEvent) => {
 			if (!e.altKey || e.ctrlKey || e.metaKey) return;
@@ -1659,8 +1803,10 @@
 				class="btn danger"
 				onclick={() => {
 					const savedBk = structuredClone($state.snapshot(sync.state.beatkhana));
+					const savedCasters = structuredClone($state.snapshot(sync.state.casters));
 					sync.resetAll((fresh) => {
 						fresh.beatkhana = savedBk;
+						fresh.casters = savedCasters;
 					});
 					endMapId = sync.state.activeMapId ?? sync.state.maps[0]?.id ?? '';
 					notify('Reset match state (kept saved BeatKhana! credentials)');
@@ -1743,6 +1889,12 @@
 					onclick={() => (activeTab = 'beatkhana')}
 				>
 					BeatKhana! {sync.state.beatkhana.enabled ? '(Live)' : ''}
+				</button>
+				<button
+					class:active={activeTab === 'casters'}
+					onclick={() => (activeTab = 'casters')}
+				>
+					Casters {sync.castersLive.members.length > 0 ? `(${sync.castersLive.members.length})` : ''}
 				</button>
 			</nav>
 
@@ -3327,6 +3479,272 @@
 					{/if}
 				</div>
 			{/if}
+
+			<!-- TAB 7: CASTERS & DISCORD VOICE -->
+			{#if activeTab === 'casters'}
+				{@const liveVc = sync.castersLive}
+				<div class="panel">
+					<div class="panel-head">
+						<div>
+							<h2 class="display">Casters &amp; Discord Voice</h2>
+							<p class="muted">
+								Tracks casters in your Discord voice channel with live speaking indicators (non-talking casters gray out).
+							</p>
+						</div>
+						<div class="head-actions">
+							<div class="conn-pill" class:online={liveVc.status === 'voice_connected'}>
+								<span class="conn-dot"></span>
+								<span>
+									{liveVc.status === 'voice_connected'
+										? `VC Live${liveVc.channelName ? ` (#${liveVc.channelName})` : ''}`
+										: liveVc.status === 'ready'
+											? 'Bot Ready'
+											: liveVc.status === 'connecting'
+												? 'Connecting...'
+												: liveVc.status === 'error'
+													? 'Error'
+													: 'Disconnected'}
+								</span>
+							</div>
+							<button
+								class="btn"
+								class:active-toggle={liveVc.status === 'voice_connected' || liveVc.joinVoice}
+								disabled={savingDiscordCreds || !discordHasToken || !discordChannelId.trim()}
+								onclick={toggleDiscordVoice}
+								title="Toggle whether the bot sits in the Discord VC for live speaking detection"
+							>
+								{liveVc.status === 'voice_connected' || liveVc.joinVoice ? 'Leave VC' : 'Join VC'}
+							</button>
+							<button class="btn primary" onclick={() => sync.setScene('casters')}>
+								Show Casters Scene
+							</button>
+						</div>
+					</div>
+
+					{#if liveVc.error}
+						<div class="notice-banner" style="border-color: var(--accent-ban); color: #ffffff;">
+							Discord error: {liveVc.error}
+						</div>
+					{/if}
+
+					<!-- Corner Overlay & Scene Controls -->
+					<div class="flow-box">
+						<div class="flow-toolbar">
+							<div class="flow-toggles">
+								<button
+									class="btn"
+									class:active-toggle={sync.state.casters.cornerEnabled}
+									onclick={() =>
+										sync.update((d) => {
+											d.casters.cornerEnabled = !d.casters.cornerEnabled;
+										})}
+								>
+									Corner Overlay: {sync.state.casters.cornerEnabled ? 'On' : 'Off'}
+								</button>
+
+								{#each CORNER_POSITIONS as pos}
+									<button
+										class="btn"
+										class:active-toggle={sync.state.casters.cornerPosition === pos.id}
+										onclick={() =>
+											sync.update((d) => {
+												d.casters.cornerPosition = pos.id;
+											})}
+									>
+										{pos.label}
+									</button>
+								{/each}
+							</div>
+						</div>
+
+						<div class="flow-toggles" style="margin-top: 10px;">
+							<span class="field-label" style="align-self: center; margin-right: 4px;">Show Corner On:</span>
+							{#each SCENES.filter((s) => s.id !== 'casters') as sc}
+								<button
+									class="btn"
+									class:active-toggle={sync.state.casters.cornerScenes.includes(sc.id)}
+									onclick={() => toggleCornerScene(sc.id)}
+								>
+									{sc.label}
+								</button>
+							{/each}
+						</div>
+					</div>
+
+					<!-- Live Voice Channel Roster -->
+					<div class="history-box">
+						<div class="panel-head" style="margin-bottom: 10px;">
+							<span class="field-label">
+								Voice Channel Roster ({liveVc.members.length} in VC)
+							</span>
+							<div class="head-actions">
+								<button
+									class="btn"
+									onclick={() =>
+										sync.update((d) => {
+											d.casters.slot1UserId = null;
+											d.casters.slot2UserId = null;
+										})}
+								>
+									Auto Slots
+								</button>
+								<button
+									class="btn"
+									onclick={() =>
+										sync.update((d) => {
+											const tmp = d.casters.slot1UserId;
+											d.casters.slot1UserId = d.casters.slot2UserId;
+											d.casters.slot2UserId = tmp;
+										})}
+								>
+									Swap Slot 1 / 2
+								</button>
+							</div>
+						</div>
+
+						{#if liveVc.members.length === 0}
+							<p class="muted">
+								No non-bot users currently detected in the target Discord voice channel.
+							</p>
+						{:else}
+							<div class="history-list">
+								{#each liveVc.members as m (m.id)}
+									{@const isExcluded = sync.state.casters.excludedUserIds.includes(m.id)}
+									{@const isSlot1 = sync.state.casters.slot1UserId === m.id}
+									{@const isSlot2 = sync.state.casters.slot2UserId === m.id}
+									<div class="history-row">
+										<img src={m.avatarUrl} alt={m.displayName} class="caster-roster-avatar" class:speaking={m.speaking} />
+										<strong class="history-map">
+											{m.displayName}
+											<span class="muted" style="font-weight: 400;">@{m.username}</span>
+										</strong>
+										{#if m.speaking}
+											<span class="mini-tag pick">Speaking</span>
+										{:else if m.selfMute || m.serverMute}
+											<span class="mini-tag ban">Muted</span>
+										{:else}
+											<span class="mini-tag">Silent</span>
+										{/if}
+										<button
+											class="act-btn"
+											class:selected={isSlot1}
+											onclick={() => assignCasterSlot(1, m.id)}
+										>
+											{isSlot1 ? 'Slot 1 ✓' : 'Slot 1'}
+										</button>
+										<button
+											class="act-btn"
+											class:selected={isSlot2}
+											onclick={() => assignCasterSlot(2, m.id)}
+										>
+											{isSlot2 ? 'Slot 2 ✓' : 'Slot 2'}
+										</button>
+										<button
+											class="act-btn"
+											class:ban={isExcluded}
+											onclick={() => toggleExcludeCaster(m.id)}
+										>
+											{isExcluded ? 'Hidden' : 'Hide'}
+										</button>
+									</div>
+								{/each}
+							</div>
+						{/if}
+					</div>
+
+					<!-- Casters Scene Copy -->
+					<div class="form-grid" style="margin-top: 14px;">
+						<label class="field">
+							<span>Casters Scene Headline</span>
+							<input
+								type="text"
+								value={sync.state.casters.headline}
+								oninput={(e) => {
+									const v = (e.target as HTMLInputElement).value;
+									sync.update((d) => {
+										d.casters.headline = v;
+									});
+								}}
+							/>
+						</label>
+
+						<label class="field">
+							<span>Casters Scene Subtitle</span>
+							<input
+								type="text"
+								value={sync.state.casters.subtitle}
+								oninput={(e) => {
+									const v = (e.target as HTMLInputElement).value;
+									sync.update((d) => {
+										d.casters.subtitle = v;
+									});
+								}}
+							/>
+						</label>
+					</div>
+
+					<!-- Discord Bot Config -->
+					<div class="form-grid" style="margin-top: 14px;">
+						<label class="field">
+							<span>Voice Channel ID</span>
+							<input
+								type="text"
+								placeholder="Discord Voice Channel ID"
+								bind:value={discordChannelId}
+							/>
+						</label>
+
+						<label class="field">
+							<span>
+								Bot Token {discordHasToken ? `(saved: ${discordTokenMasked})` : ''}
+							</span>
+							<input
+								type="password"
+								placeholder={discordHasToken ? 'Leave blank to keep saved token' : 'Paste Discord Bot Token'}
+								bind:value={discordBotTokenInput}
+							/>
+						</label>
+					</div>
+
+					<div class="head-actions" style="margin-top: 14px;">
+						<button
+							class="btn"
+							class:active-toggle={discordEnabled}
+							onclick={() => (discordEnabled = !discordEnabled)}
+						>
+							Bot Enabled: {discordEnabled ? 'On' : 'Off'}
+						</button>
+						<button
+							class="btn"
+							class:active-toggle={discordJoinVoice}
+							onclick={() => (discordJoinVoice = !discordJoinVoice)}
+						>
+							Join VC: {discordJoinVoice ? 'On' : 'Off'}
+						</button>
+						<button
+							class="btn primary"
+							disabled={savingDiscordCreds}
+							onclick={() => saveDiscordConfig('save')}
+						>
+							{savingDiscordCreds ? 'Saving...' : 'Save & Connect'}
+						</button>
+						<button
+							class="btn"
+							disabled={savingDiscordCreds}
+							onclick={() => saveDiscordConfig('reconnect')}
+						>
+							Reconnect VC
+						</button>
+						<button
+							class="btn danger"
+							disabled={savingDiscordCreds}
+							onclick={() => saveDiscordConfig('disconnect')}
+						>
+							Disconnect
+						</button>
+					</div>
+				</div>
+			{/if}
 		</div>
 
 		<!-- Live 16:9 Embedded Broadcast Monitor -->
@@ -4394,5 +4812,19 @@
 		border: 2px solid #000000;
 		box-shadow: 0 0 0 2px #ffffff;
 		z-index: 200;
+	}
+
+	.caster-roster-avatar {
+		width: 30px;
+		height: 30px;
+		object-fit: cover;
+		border: 1.5px solid rgba(255, 255, 255, 0.25);
+		filter: grayscale(100%) brightness(0.55);
+		flex-shrink: 0;
+	}
+
+	.caster-roster-avatar.speaking {
+		border-color: #ffffff;
+		filter: grayscale(0%) brightness(1);
 	}
 </style>

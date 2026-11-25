@@ -1,4 +1,6 @@
-export type SceneId = 'waiting' | 'picksbans' | 'preview' | 'gameplay' | 'mapend' | 'matchend';
+export type SceneId = 'waiting' | 'picksbans' | 'preview' | 'gameplay' | 'mapend' | 'matchend' | 'casters';
+
+export type CornerPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
 export type TransitionStyle = 'stinger' | 'shutter' | 'cut';
 
@@ -258,6 +260,45 @@ export interface OverlayState {
 	};
 	beatkhana: BeatKhanaRuntimeConfig;
 	gameplay: GameplayStreamState;
+	casters: CastersOverlaySettings;
+}
+
+export interface CastersOverlaySettings {
+	headline: string;
+	subtitle: string;
+	cornerEnabled: boolean;
+	cornerPosition: CornerPosition;
+	cornerScenes: SceneId[];
+	slot1UserId: string | null;
+	slot2UserId: string | null;
+	excludedUserIds: string[];
+}
+
+export interface DiscordCasterMember {
+	id: string;
+	username: string;
+	displayName: string;
+	avatarUrl: string;
+	selfMute: boolean;
+	selfDeaf: boolean;
+	serverMute: boolean;
+	serverDeaf: boolean;
+	speaking: boolean;
+}
+
+export interface DiscordCastersLive {
+	configured: boolean;
+	enabled: boolean;
+	joinVoice: boolean;
+	status: 'disabled' | 'connecting' | 'ready' | 'voice_connected' | 'error';
+	error: string | null;
+	botTag: string | null;
+	guildId: string | null;
+	guildName: string | null;
+	channelId: string | null;
+	channelName: string | null;
+	members: DiscordCasterMember[];
+	updatedAtMs: number;
 }
 
 export interface PreviewFileInfo {

@@ -10,6 +10,8 @@
 	import GameplayScene from '$lib/components/overlay/GameplayScene.svelte';
 	import MapEndScene from '$lib/components/overlay/MapEndScene.svelte';
 	import MatchEndScene from '$lib/components/overlay/MatchEndScene.svelte';
+	import CastersScene from '$lib/components/overlay/CastersScene.svelte';
+	import CastersCorner from '$lib/components/overlay/CastersCorner.svelte';
 
 	const sync = createOverlaySync('overlay');
 
@@ -19,7 +21,8 @@
 		'preview',
 		'gameplay',
 		'mapend',
-		'matchend'
+		'matchend',
+		'casters'
 	];
 	const queryScene = page.url.searchParams.get('scene') as SceneId | null;
 	const isMonitor = page.url.searchParams.get('monitor') === '1';
@@ -131,7 +134,11 @@
 			<MapEndScene state={sync.state} />
 		{:else if displayedScene === 'matchend'}
 			<MatchEndScene state={sync.state} />
+		{:else if displayedScene === 'casters'}
+			<CastersScene state={sync.state} live={sync.castersLive} />
 		{/if}
+
+		<CastersCorner settings={sync.state.casters} live={sync.castersLive} scene={displayedScene} />
 
 		<SceneTransition active={transitionActive} style={transitionStyle} keySeq={transitionKey} />
 	</div>

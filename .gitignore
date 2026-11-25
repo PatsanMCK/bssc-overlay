@@ -5,6 +5,7 @@ build/
 .env.*
 !.env.example
 beatkhana.config.json
+discord.config.json
 *.log
 .DS_Store
 static/previews/*.mp4

@@ -1,6 +1,7 @@
 import { browser } from '$app/environment';
+import { createEmptyCastersLive } from '$lib/casters';
 import { createDefaultState } from '$lib/defaultState';
-import type { OverlayState, SceneId, TransitionStyle } from '$lib/types';
+import type { DiscordCastersLive, OverlayState, SceneId, TransitionStyle } from '$lib/types';
 
 const STORAGE_KEY = 'bssc_overlay_state_v1';
 const CHANNEL_NAME = 'bssc-overlay-sync-v1';
@@ -90,7 +91,17 @@ function normalizeState(parsed: Partial<OverlayState>): OverlayState {
 						...parsed.draftFlow,
 						history: Array.isArray(parsed.draftFlow.history) ? parsed.draftFlow.history : []
 					}
-				: base.draftFlow
+				: base.draftFlow,
+		casters: {
+			...base.casters,
+			...(parsed.casters ?? {}),
+			cornerScenes: Array.isArray(parsed.casters?.cornerScenes)
+				? parsed.casters.cornerScenes
+				: base.casters.cornerScenes,
+			excludedUserIds: Array.isArray(parsed.casters?.excludedUserIds)
+				? parsed.casters.excludedUserIds
+				: base.casters.excludedUserIds
+		}
 	};
 }
 
@@ -138,6 +149,7 @@ function stripSecrets(next: OverlayState): OverlayState {
 
 export function createOverlaySync(role: 'overlay' | 'control') {
 	let state = $state<OverlayState>(loadPersistedState());
+	let castersLive = $state<DiscordCastersLive>(createEmptyCastersLive());
 	let connected = $state(false);
 	let synced = $state(false);
 	let socket: WebSocket | null = null;
@@ -213,6 +225,8 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 				if (msg.type === 'state' && msg.state) {
 					applyIncoming(msg.state);
 					synced = true;
+				} else if (msg.type === 'casters_live' && msg.live) {
+					castersLive = msg.live as DiscordCastersLive;
 				} else if (msg.type === 'request_init') {
 					// Only the operator control desk seeds authoritative server state so OBS /overlay never clobbers saved match data
 					if (role === 'control') {
@@ -286,6 +300,9 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	return {
 		get state() {
 			return state;
+		},
+		get castersLive() {
+			return castersLive;
 		},
 		get connected() {
 			return connected;

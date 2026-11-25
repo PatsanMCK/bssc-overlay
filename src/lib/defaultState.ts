@@ -280,6 +280,16 @@ export function createDefaultState(): OverlayState {
 				wallHits: 0,
 				bombHits: 0
 			}
+		},
+		casters: {
+			headline: 'Commentary Desk',
+			subtitle: 'Live Broadcast Casters',
+			cornerEnabled: true,
+			cornerPosition: 'bottom-left',
+			cornerScenes: ['gameplay', 'picksbans'],
+			slot1UserId: null,
+			slot2UserId: null,
+			excludedUserIds: []
 		}
 	};
 }
