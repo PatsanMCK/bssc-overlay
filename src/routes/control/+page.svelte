@@ -610,6 +610,7 @@
 
 			const syncedNext = computeSyncedFlowStepIndex(d.draftFlow, d.maps);
 			d.draftFlow.currentStepIndex = Math.max(idx + 1, syncedNext);
+			d.draftFlow.awaitingMapPlay = cur.action === 'pick';
 
 			// Auto-assign Tiebreaker if enabled and next step is TB with exactly 1 available map left
 			const nextStep = steps[d.draftFlow.currentStepIndex];
@@ -662,8 +663,17 @@
 			if (firstPopped?.autoAssigned && d.draftFlow.history.length > 0) {
 				popOne();
 			}
+			d.draftFlow.awaitingMapPlay = false;
 		});
 		notify('Undid last draft step');
+	}
+
+	function markMapPlayed() {
+		if (!sync.state.draftFlow.awaitingMapPlay) return;
+		sync.update((d) => {
+			d.draftFlow.awaitingMapPlay = false;
+		});
+		notify('Map marked played — next draft step revealed');
 	}
 
 	function addCustomStep() {
@@ -793,6 +803,7 @@
 			d.activeMapId = map.id;
 			d.preview.mapId = map.id;
 			d.draftFlow.currentStepIndex = computeSyncedFlowStepIndex(d.draftFlow, d.maps);
+			d.draftFlow.awaitingMapPlay = true;
 			d.lastDraftEvent = {
 				seq: (d.lastDraftEvent?.seq ?? 0) + 1,
 				mapId,
@@ -813,6 +824,7 @@
 			map.protectedBy = null;
 			reindexPickedMaps(d.maps);
 			d.draftFlow.currentStepIndex = computeSyncedFlowStepIndex(d.draftFlow, d.maps);
+			d.draftFlow.awaitingMapPlay = false;
 			d.lastDraftEvent = {
 				seq: (d.lastDraftEvent?.seq ?? 0) + 1,
 				mapId,
@@ -843,6 +855,7 @@
 			d.activeMapId = map.id;
 			d.preview.mapId = map.id;
 			d.draftFlow.currentStepIndex = computeSyncedFlowStepIndex(d.draftFlow, d.maps);
+			d.draftFlow.awaitingMapPlay = false;
 			d.lastDraftEvent = {
 				seq: (d.lastDraftEvent?.seq ?? 0) + 1,
 				mapId,
@@ -863,6 +876,7 @@
 			map.protectedBy = null;
 			map.winner = null;
 			d.draftFlow.manualProtectsDone = false;
+			d.draftFlow.awaitingMapPlay = false;
 			reindexPickedMaps(d.maps);
 			d.draftFlow.currentStepIndex = computeSyncedFlowStepIndex(d.draftFlow, d.maps);
 			d.lastDraftEvent = {
@@ -886,6 +900,7 @@
 			d.draftFlow.currentStepIndex = 0;
 			d.draftFlow.bkMapActionCount = 0;
 			d.draftFlow.manualProtectsDone = false;
+			d.draftFlow.awaitingMapPlay = false;
 			d.draftFlow.history = [];
 			d.lastDraftEvent = null;
 		});
@@ -902,6 +917,7 @@
 			d.draftFlow.currentStepIndex = 0;
 			d.draftFlow.bkMapActionCount = 0;
 			d.draftFlow.manualProtectsDone = false;
+			d.draftFlow.awaitingMapPlay = false;
 			d.draftFlow.history = [];
 			d.lastDraftEvent = null;
 			d.gameplay.p1Telemetry = emptyTelemetry();
@@ -1004,6 +1020,7 @@
 				d.draftFlow.currentStepIndex = 0;
 				d.draftFlow.bkMapActionCount = 0;
 				d.draftFlow.manualProtectsDone = false;
+				d.draftFlow.awaitingMapPlay = false;
 				d.draftFlow.history = [];
 				d.lastDraftEvent = null;
 				d.gameplay.p1Telemetry = emptyTelemetry();
@@ -1686,6 +1703,15 @@
 					<option value="cut">Instant Cut</option>
 				</select>
 			</label>
+			{#if sync.state.draftFlow.awaitingMapPlay}
+				<button
+					class="btn primary"
+					onclick={markMapPlayed}
+					title="Reveal the next draft step on the overlay after the picked map has been played"
+				>
+					Map Played
+				</button>
+			{/if}
 			<button class="btn primary" onclick={() => sync.setScene(sync.state.scene)}>
 				Replay Transition
 			</button>
@@ -1734,6 +1760,15 @@
 								<input type="file" accept=".bplist,.json" onchange={handleBplistUpload} hidden />
 							</label>
 							<button class="btn" onclick={reloadQualifiersPool}>Qualifiers Pool</button>
+							<button
+								class="btn"
+								class:primary={Boolean(sync.state.draftFlow.awaitingMapPlay)}
+								disabled={!sync.state.draftFlow.awaitingMapPlay}
+								onclick={markMapPlayed}
+								title="Reveal the next draft step on the overlay after the picked map has been played"
+							>
+								Map Played
+							</button>
 							<button
 								class="btn"
 								disabled={sync.state.draftFlow.history.length === 0}
@@ -1871,7 +1906,9 @@
 									{#if chosenMap}
 										<div class="step-chosen">{chosenMap}</div>
 									{:else if isActive}
-										<div class="step-now">Active step</div>
+										<div class="step-now">
+											{sync.state.draftFlow.awaitingMapPlay ? 'Hidden · awaiting Map Played' : 'Active step'}
+										</div>
 									{/if}
 								</div>
 							{/each}

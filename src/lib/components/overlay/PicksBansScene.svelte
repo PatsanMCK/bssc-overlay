@@ -87,6 +87,7 @@
 	const isDraftComplete = $derived(
 		flowSteps.length > 0 && overlay.draftFlow.currentStepIndex >= flowSteps.length
 	);
+	const isAwaitingMapPlay = $derived(Boolean(overlay.draftFlow.awaitingMapPlay));
 
 	const turnInfo = $derived.by(() => {
 		if (!currentStep) return null;
@@ -136,23 +137,25 @@
 		<div class="strip-spacer" aria-hidden="true"></div>
 
 		<div class="turn-center">
-			{#if turnInfo}
-				{#key overlay.draftFlow.currentStepIndex}
-					<div class="turn-banner {turnInfo.slot ?? 'tb'} {turnInfo.action}">
-						<span class="turn-edge"></span>
-						{#if turnInfo.action === 'tiebreaker'}
-							<span class="turn-player display">Select Tiebreaker</span>
-							<span class="turn-verb">TB</span>
-						{:else}
-							<span class="turn-player display">{turnInfo.playerName}</span>
-							<span class="turn-verb">{turnInfo.actionLabel}</span>
-						{/if}
-					</div>
-				{/key}
-			{:else if isDraftComplete}
-				<div class="turn-complete display">Draft Complete</div>
-			{:else}
-				<div class="turn-idle display">Draft Overview</div>
+			{#if !isAwaitingMapPlay}
+				{#if turnInfo}
+					{#key overlay.draftFlow.currentStepIndex}
+						<div class="turn-banner {turnInfo.slot ?? 'tb'} {turnInfo.action}">
+							<span class="turn-edge"></span>
+							{#if turnInfo.action === 'tiebreaker'}
+								<span class="turn-player display">Select Tiebreaker</span>
+								<span class="turn-verb">TB</span>
+							{:else}
+								<span class="turn-player display">{turnInfo.playerName}</span>
+								<span class="turn-verb">{turnInfo.actionLabel}</span>
+							{/if}
+						</div>
+					{/key}
+				{:else if isDraftComplete}
+					<div class="turn-complete display">Draft Complete</div>
+				{:else}
+					<div class="turn-idle display">Draft Overview</div>
+				{/if}
 			{/if}
 		</div>
 
@@ -298,6 +301,8 @@
 				<span class="flow-step-count display">
 					{#if isDraftComplete}
 						{flowSteps.length}/{flowSteps.length}
+					{:else if isAwaitingMapPlay}
+						{Math.min(overlay.draftFlow.currentStepIndex, flowSteps.length)}/{flowSteps.length}
 					{:else}
 						{overlay.draftFlow.currentStepIndex + 1}/{flowSteps.length}
 					{/if}
@@ -306,7 +311,7 @@
 			<div class="flow-track">
 				{#each flowSteps as step, idx}
 					{@const isDone = idx < overlay.draftFlow.currentStepIndex}
-					{@const isActive = idx === overlay.draftFlow.currentStepIndex}
+					{@const isActive = !isAwaitingMapPlay && idx === overlay.draftFlow.currentStepIndex}
 					<div
 						class="flow-node {step.action} {step.actor ?? 'tb'}"
 						class:done={isDone}

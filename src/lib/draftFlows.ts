@@ -132,7 +132,8 @@ export function createDraftFlowFromPreset(
 		currentStepIndex: 0,
 		flipped,
 		autoTiebreaker,
-		history: []
+		history: [],
+		awaitingMapPlay: false
 	};
 }
 

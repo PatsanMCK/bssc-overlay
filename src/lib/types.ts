@@ -50,6 +50,8 @@ export interface DraftFlowState {
 	bkMapActionCount?: number;
 	/** Operator skipped remaining manual protects so the flow can jump to BeatKhana's current step */
 	manualProtectsDone?: boolean;
+	/** True after a map is picked; hides the next-step indicator on the overlay until "Map Played" is pressed */
+	awaitingMapPlay?: boolean;
 }
 
 export interface PlayerInfo {

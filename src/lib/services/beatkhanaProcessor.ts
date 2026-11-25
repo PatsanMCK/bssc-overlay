@@ -676,6 +676,7 @@ export function applyBeatKhanaOverlayToState(
 		draft.draftFlow.bkFlowSignature = null;
 		draft.draftFlow.bkMapActionCount = 0;
 		draft.draftFlow.manualProtectsDone = false;
+		draft.draftFlow.awaitingMapPlay = false;
 		draft.draftFlow.history = [];
 		draft.lastDraftEvent = null;
 		draft.gameplay.p1Telemetry = emptyTelemetry();
@@ -957,6 +958,11 @@ export function applyBeatKhanaOverlayToState(
 					kind: newestTransition.kind,
 					by: newestTransition.by
 				};
+				if (newestTransition.kind === 'pick') {
+					draft.draftFlow.awaitingMapPlay = true;
+				} else {
+					draft.draftFlow.awaitingMapPlay = false;
+				}
 			}
 		}
 
