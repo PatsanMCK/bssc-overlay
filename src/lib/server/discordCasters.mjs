@@ -3,13 +3,20 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Client, Events, GatewayIntentBits } from 'discord.js';
 import {
+	EndBehaviorType,
 	VoiceConnectionStatus,
 	entersState,
 	joinVoiceChannel
 } from '@discordjs/voice';
+import OpusScript from 'opusscript';
 
 const CONFIG_PATH = path.resolve(process.cwd(), 'discord.config.json');
 const SPEAK_RELEASE_MS = 220;
+const AUDIO_SAMPLE_RATE = 48000;
+const AUDIO_CHANNELS = 2;
+const AUDIO_FRAME_MS = 20;
+const AUDIO_FRAME_SAMPLES = (AUDIO_SAMPLE_RATE / 1000) * AUDIO_FRAME_MS * AUDIO_CHANNELS; // 1920 Int16 samples = 3840 bytes
+const MAX_SPEAKER_BUFFER_SAMPLES = AUDIO_FRAME_SAMPLES * 15; // 300ms cap per speaker
 
 function emptyLive(cfg = null) {
 	return {
@@ -46,6 +53,18 @@ class DiscordCastersBridge {
 		this.configFound = false;
 		this.live = emptyLive(this.config);
 		this.listeners = new Set();
+		this.audioListeners = new Set();
+		this.audioConsumerCount = 0;
+		this.audioMix = {
+			audioEnabled: true,
+			audioMasterVolume: 1,
+			audioPerCaster: {},
+			excludedUserIds: []
+		};
+		this.activeAudioStreams = new Map();
+		this.mixTimer = null;
+		this.nextMixAtMs = 0;
+		this.silentTicks = 0;
 		this.client = null;
 		this.connection = null;
 		this.targetChannel = null;
@@ -61,6 +80,58 @@ class DiscordCastersBridge {
 		return () => {
 			this.listeners.delete(fn);
 		};
+	}
+
+	subscribeAudio(fn) {
+		this.audioListeners.add(fn);
+		return () => {
+			this.audioListeners.delete(fn);
+		};
+	}
+
+	setAudioConsumerCount(count) {
+		const prev = this.audioConsumerCount;
+		this.audioConsumerCount = Math.max(0, Number(count) || 0);
+		if (this.audioConsumerCount === 0) {
+			this.stopAllAudioStreams();
+		} else if (prev === 0 && this.audioMix.audioEnabled && this.connection) {
+			for (const uid of this.speakingIds) {
+				this.ensureUserAudioSubscription(uid);
+			}
+		}
+	}
+
+	updateAudioMix(castersSettings) {
+		if (!castersSettings || typeof castersSettings !== 'object') return;
+		const nextEnabled =
+			castersSettings.audioEnabled !== undefined ? Boolean(castersSettings.audioEnabled) : true;
+		const nextMaster =
+			typeof castersSettings.audioMasterVolume === 'number'
+				? Math.max(0, Math.min(2, castersSettings.audioMasterVolume))
+				: 1;
+		const nextPer =
+			castersSettings.audioPerCaster && typeof castersSettings.audioPerCaster === 'object'
+				? castersSettings.audioPerCaster
+				: {};
+		const nextExcluded = Array.isArray(castersSettings.excludedUserIds)
+			? castersSettings.excludedUserIds.map((id) => String(id))
+			: [];
+
+		const wasEnabled = this.audioMix.audioEnabled;
+		this.audioMix = {
+			audioEnabled: nextEnabled,
+			audioMasterVolume: nextMaster,
+			audioPerCaster: nextPer,
+			excludedUserIds: nextExcluded
+		};
+
+		if (!nextEnabled) {
+			this.stopAllAudioStreams();
+		} else if (!wasEnabled && this.audioConsumerCount > 0 && this.connection) {
+			for (const uid of this.speakingIds) {
+				this.ensureUserAudioSubscription(uid);
+			}
+		}
 	}
 
 	emit() {
@@ -178,6 +249,7 @@ class DiscordCastersBridge {
 	}
 
 	leaveVoice() {
+		this.stopAllAudioStreams();
 		this.clearTimers();
 		if (this.connection) {
 			try {
@@ -222,6 +294,7 @@ class DiscordCastersBridge {
 	}
 
 	async teardownClient() {
+		this.stopAllAudioStreams();
 		this.clearTimers();
 		if (this.connection) {
 			try {
@@ -388,6 +461,7 @@ class DiscordCastersBridge {
 			}
 			const alreadySpeaking = this.speakingIds.has(userId);
 			this.speakingIds.add(userId);
+			this.ensureUserAudioSubscription(userId);
 			if (!alreadySpeaking && this.targetChannel) {
 				this.refreshMembersFromChannel(this.targetChannel);
 			}
@@ -406,6 +480,207 @@ class DiscordCastersBridge {
 			}, SPEAK_RELEASE_MS);
 			this.releaseTimers.set(userId, timer);
 		});
+	}
+
+	stopAllAudioStreams() {
+		if (this.mixTimer) {
+			clearTimeout(this.mixTimer);
+			this.mixTimer = null;
+		}
+		this.nextMixAtMs = 0;
+		this.silentTicks = 0;
+		for (const [, entry] of this.activeAudioStreams) {
+			entry.closed = true;
+			try {
+				entry.stream.destroy();
+			} catch {
+				// Ignore
+			}
+			if (!entry.decoderDeleted) {
+				entry.decoderDeleted = true;
+				try {
+					entry.decoder.delete();
+				} catch {
+					// Ignore
+				}
+			}
+		}
+		this.activeAudioStreams.clear();
+	}
+
+	ensureUserAudioSubscription(userId) {
+		if (
+			!this.connection ||
+			!this.audioMix.audioEnabled ||
+			this.audioConsumerCount <= 0 ||
+			this.audioListeners.size === 0
+		) {
+			return;
+		}
+		if (!userId || userId === this.client?.user?.id) return;
+		if (this.audioMix.excludedUserIds.includes(userId)) return;
+		if (this.activeAudioStreams.has(userId)) return;
+
+		let stream;
+		let decoder;
+		try {
+			stream = this.connection.receiver.subscribe(userId, {
+				end: {
+					behavior: EndBehaviorType.AfterSilence,
+					duration: 500
+				}
+			});
+			decoder = new OpusScript(AUDIO_SAMPLE_RATE, AUDIO_CHANNELS, OpusScript.Application.AUDIO);
+		} catch {
+			return;
+		}
+
+		const entry = {
+			stream,
+			decoder,
+			decoderDeleted: false,
+			closed: false,
+			queue: [],
+			bufferedSamples: 0
+		};
+		this.activeAudioStreams.set(userId, entry);
+
+		const cleanup = () => {
+			if (entry.closed) return;
+			entry.closed = true;
+			if (this.activeAudioStreams.get(userId) === entry) {
+				this.activeAudioStreams.delete(userId);
+			}
+			if (!entry.decoderDeleted) {
+				entry.decoderDeleted = true;
+				try {
+					entry.decoder.delete();
+				} catch {
+					// Ignore
+				}
+			}
+		};
+
+		stream.on('data', (opusPacket) => {
+			if (entry.closed || !this.audioMix.audioEnabled || this.audioConsumerCount <= 0) return;
+			try {
+				const decoded = entry.decoder.decode(opusPacket);
+				if (!decoded || decoded.byteLength < 4) return;
+				const sampleCount = decoded.byteLength >> 1;
+				const aligned = new Int16Array(sampleCount);
+				new Uint8Array(aligned.buffer).set(decoded.subarray(0, sampleCount * 2));
+				entry.queue.push(aligned);
+				entry.bufferedSamples += sampleCount;
+				while (entry.bufferedSamples > MAX_SPEAKER_BUFFER_SAMPLES && entry.queue.length > 1) {
+					const dropped = entry.queue.shift();
+					if (dropped) entry.bufferedSamples -= dropped.length;
+				}
+				this.startMixLoop();
+			} catch {
+				// Ignore transient DAVE / corrupted Opus frames
+			}
+		});
+
+		stream.once('end', cleanup);
+		stream.once('close', cleanup);
+		stream.on('error', cleanup);
+	}
+
+	startMixLoop() {
+		if (this.mixTimer) return;
+		this.silentTicks = 0;
+		this.nextMixAtMs = performance.now() + AUDIO_FRAME_MS;
+		const tick = () => {
+			this.mixTimer = null;
+			if (!this.audioMix.audioEnabled || this.audioConsumerCount <= 0) {
+				return;
+			}
+			const hasAudio = this.mixAndEmitFrame();
+			if (hasAudio || this.activeAudioStreams.size > 0) {
+				this.silentTicks = hasAudio ? 0 : this.silentTicks + 1;
+				if (this.activeAudioStreams.size === 0 && this.silentTicks >= 10) {
+					return;
+				}
+				const now = performance.now();
+				this.nextMixAtMs += AUDIO_FRAME_MS;
+				if (this.nextMixAtMs < now - AUDIO_FRAME_MS * 3) {
+					this.nextMixAtMs = now + AUDIO_FRAME_MS;
+				}
+				const delay = Math.max(1, Math.round(this.nextMixAtMs - now));
+				this.mixTimer = setTimeout(tick, delay);
+			}
+		};
+		this.mixTimer = setTimeout(tick, AUDIO_FRAME_MS);
+	}
+
+	mixAndEmitFrame() {
+		if (this.audioListeners.size === 0) return false;
+		const mix = new Float32Array(AUDIO_FRAME_SAMPLES);
+		let anyConsumed = false;
+		const masterVol = this.audioMix.audioMasterVolume;
+		const perMap = this.audioMix.audioPerCaster;
+		const excluded = this.audioMix.excludedUserIds;
+
+		for (const [userId, entry] of this.activeAudioStreams) {
+			if (entry.queue.length === 0) continue;
+			const mixItem = perMap[userId];
+			const isMuted = Boolean(mixItem?.muted) || excluded.includes(userId);
+			const userGain = isMuted
+				? 0
+				: (typeof mixItem?.volume === 'number' ? Math.max(0, Math.min(2, mixItem.volume)) : 1) *
+					masterVol;
+
+			let offset = 0;
+			while (offset < AUDIO_FRAME_SAMPLES && entry.queue.length > 0) {
+				const head = entry.queue[0];
+				const needed = AUDIO_FRAME_SAMPLES - offset;
+				if (head.length <= needed) {
+					if (userGain > 0) {
+						for (let i = 0; i < head.length; i++) {
+							mix[offset + i] += (head[i] / 32768) * userGain;
+						}
+					}
+					entry.queue.shift();
+					entry.bufferedSamples -= head.length;
+					offset += head.length;
+				} else {
+					if (userGain > 0) {
+						for (let i = 0; i < needed; i++) {
+							mix[offset + i] += (head[i] / 32768) * userGain;
+						}
+					}
+					entry.queue[0] = head.subarray(needed);
+					entry.bufferedSamples -= needed;
+					offset += needed;
+				}
+			}
+			if (userGain > 0 && offset > 0) {
+				anyConsumed = true;
+			}
+		}
+
+		if (!anyConsumed) return false;
+
+		const out = new Int16Array(AUDIO_FRAME_SAMPLES);
+		for (let i = 0; i < AUDIO_FRAME_SAMPLES; i++) {
+			let x = mix[i];
+			if (x > 0.85 || x < -0.85) {
+				const sign = x < 0 ? -1 : 1;
+				x = sign * (0.85 + 0.15 * Math.tanh((Math.abs(x) - 0.85) / 0.15));
+			}
+			const clamped = Math.max(-1, Math.min(1, x));
+			out[i] = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
+		}
+
+		const buf = Buffer.from(out.buffer);
+		for (const fn of this.audioListeners) {
+			try {
+				fn(buf);
+			} catch {
+				// Ignore listener errors
+			}
+		}
+		return true;
 	}
 
 	async connect() {

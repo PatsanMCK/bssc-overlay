@@ -1745,6 +1745,27 @@
 		});
 	}
 
+	function toggleCasterMute(userId: string) {
+		sync.update((d) => {
+			const prev = d.casters.audioPerCaster?.[userId] ?? { muted: false, volume: 1 };
+			d.casters.audioPerCaster = {
+				...(d.casters.audioPerCaster ?? {}),
+				[userId]: { ...prev, muted: !prev.muted }
+			};
+		});
+	}
+
+	function setCasterVolume(userId: string, volume: number) {
+		const clamped = Math.max(0, Math.min(2, volume));
+		sync.update((d) => {
+			const prev = d.casters.audioPerCaster?.[userId] ?? { muted: false, volume: 1 };
+			d.casters.audioPerCaster = {
+				...(d.casters.audioPerCaster ?? {}),
+				[userId]: { ...prev, volume: clamped }
+			};
+		});
+	}
+
 	onMount(() => {
 		sync.connect();
 		refreshPreviews();
@@ -3569,6 +3590,48 @@
 								</button>
 							{/each}
 						</div>
+
+						<div class="flow-toggles caster-audio-bar" style="margin-top: 12px;">
+							<button
+								class="btn"
+								class:active-toggle={sync.state.casters.audioEnabled}
+								onclick={() =>
+									sync.update((d) => {
+										d.casters.audioEnabled = !d.casters.audioEnabled;
+									})}
+								title="Forward stereo Discord caster audio to /overlay"
+							>
+								Caster Audio: {sync.state.casters.audioEnabled ? 'On' : 'Off'}
+							</button>
+
+							<label class="inline-field caster-vol-field">
+								<span class="tabular">Master ({Math.round((sync.state.casters.audioMasterVolume ?? 1) * 100)}%)</span>
+								<input
+									type="range"
+									min="0"
+									max="2"
+									step="0.05"
+									value={sync.state.casters.audioMasterVolume ?? 1}
+									oninput={(e) => {
+										const v = Number((e.target as HTMLInputElement).value);
+										sync.update((d) => {
+											d.casters.audioMasterVolume = Math.max(0, Math.min(2, v));
+										});
+									}}
+								/>
+							</label>
+
+							<button
+								class="btn"
+								onclick={() =>
+									sync.update((d) => {
+										d.casters.audioMasterVolume = 1;
+										d.casters.audioPerCaster = {};
+									})}
+							>
+								Reset Mix
+							</button>
+						</div>
 					</div>
 
 					<!-- Live Voice Channel Roster -->
@@ -3612,6 +3675,7 @@
 									{@const isExcluded = sync.state.casters.excludedUserIds.includes(m.id)}
 									{@const isSlot1 = sync.state.casters.slot1UserId === m.id}
 									{@const isSlot2 = sync.state.casters.slot2UserId === m.id}
+									{@const audioMix = sync.state.casters.audioPerCaster?.[m.id] ?? { muted: false, volume: 1 }}
 									<div class="history-row">
 										<img src={m.avatarUrl} alt={m.displayName} class="caster-roster-avatar" class:speaking={m.speaking} />
 										<strong class="history-map">
@@ -3625,6 +3689,28 @@
 										{:else}
 											<span class="mini-tag">Silent</span>
 										{/if}
+										<div class="caster-mix-inline">
+											<button
+												class="act-btn"
+												class:ban={audioMix.muted}
+												onclick={() => toggleCasterMute(m.id)}
+												title="Mute or unmute this caster on /overlay"
+											>
+												{audioMix.muted ? 'Audio Muted' : 'Audio On'}
+											</button>
+											<input
+												type="range"
+												min="0"
+												max="2"
+												step="0.05"
+												disabled={audioMix.muted}
+												value={audioMix.volume}
+												oninput={(e) => setCasterVolume(m.id, Number((e.target as HTMLInputElement).value))}
+												class="caster-slider"
+												aria-label="Volume for {m.displayName}"
+											/>
+											<span class="caster-vol-pct tabular">{Math.round(audioMix.volume * 100)}%</span>
+										</div>
 										<button
 											class="act-btn"
 											class:selected={isSlot1}
@@ -4826,5 +4912,33 @@
 	.caster-roster-avatar.speaking {
 		border-color: #ffffff;
 		filter: grayscale(0%) brightness(1);
+	}
+
+	.caster-audio-bar {
+		padding-top: 10px;
+		border-top: 1px solid rgba(255, 255, 255, 0.14);
+	}
+
+	.caster-vol-field {
+		min-width: 210px;
+	}
+
+	.caster-mix-inline {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.caster-slider {
+		width: 84px;
+		accent-color: #ffffff;
+		cursor: pointer;
+	}
+
+	.caster-vol-pct {
+		font-size: 12px;
+		color: var(--ink-secondary);
+		min-width: 38px;
+		text-align: right;
 	}
 </style>

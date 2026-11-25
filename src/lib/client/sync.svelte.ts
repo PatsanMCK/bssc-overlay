@@ -100,7 +100,19 @@ function normalizeState(parsed: Partial<OverlayState>): OverlayState {
 				: base.casters.cornerScenes,
 			excludedUserIds: Array.isArray(parsed.casters?.excludedUserIds)
 				? parsed.casters.excludedUserIds
-				: base.casters.excludedUserIds
+				: base.casters.excludedUserIds,
+			audioEnabled:
+				parsed.casters?.audioEnabled !== undefined
+					? Boolean(parsed.casters.audioEnabled)
+					: base.casters.audioEnabled,
+			audioMasterVolume:
+				typeof parsed.casters?.audioMasterVolume === 'number'
+					? Math.max(0, Math.min(2, parsed.casters.audioMasterVolume))
+					: base.casters.audioMasterVolume,
+			audioPerCaster:
+				parsed.casters?.audioPerCaster && typeof parsed.casters.audioPerCaster === 'object'
+					? parsed.casters.audioPerCaster
+					: base.casters.audioPerCaster
 		}
 	};
 }

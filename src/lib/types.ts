@@ -263,6 +263,11 @@ export interface OverlayState {
 	casters: CastersOverlaySettings;
 }
 
+export interface CasterAudioMixItem {
+	muted: boolean;
+	volume: number;
+}
+
 export interface CastersOverlaySettings {
 	headline: string;
 	subtitle: string;
@@ -272,6 +277,9 @@ export interface CastersOverlaySettings {
 	slot1UserId: string | null;
 	slot2UserId: string | null;
 	excludedUserIds: string[];
+	audioEnabled: boolean;
+	audioMasterVolume: number;
+	audioPerCaster: Record<string, CasterAudioMixItem>;
 }
 
 export interface DiscordCasterMember {

@@ -22,6 +22,8 @@ export function attachOverlayWebSocket(
 
 	const wss = new WebSocketServer({ noServer: true });
 	const discordBridge = getDiscordCastersBridge();
+	/** @type {Set<import('ws').WebSocket>} */
+	const audioClients = new Set();
 
 	discordBridge.initFromDisk().catch((/** @type {unknown} */ err) => {
 		console.error('[BSSC Discord] Init failed:', err);
@@ -30,8 +32,16 @@ export function attachOverlayWebSocket(
 	discordBridge.subscribe((/** @type {any} */ live) => {
 		const payload = JSON.stringify({ type: 'casters_live', live });
 		for (const client of wss.clients) {
-			if (client.readyState === 1) {
+			if (client.readyState === 1 && !audioClients.has(client)) {
 				client.send(payload);
+			}
+		}
+	});
+
+	discordBridge.subscribeAudio((/** @type {Buffer} */ pcmBuffer) => {
+		for (const client of audioClients) {
+			if (client.readyState === 1 && client.bufferedAmount < 65536) {
+				client.send(pcmBuffer, { binary: true });
 			}
 		}
 	});
@@ -48,9 +58,10 @@ export function attachOverlayWebSocket(
 				const isControl = url.pathname === controlPath;
 				const isOverlay = url.pathname === overlayPath;
 				if (!isControl && !isOverlay) return;
+				const isAudio = isOverlay && url.searchParams.get('audio') === '1';
 
 				wss.handleUpgrade(request, socket, head, (ws) => {
-					wss.emit('connection', ws, request, isControl);
+					wss.emit('connection', ws, request, isControl, isAudio);
 				});
 			} catch {
 				socket.destroy();
@@ -63,8 +74,22 @@ export function attachOverlayWebSocket(
 		(
 			/** @type {import('ws').WebSocket} */ ws,
 			/** @type {import('node:http').IncomingMessage} */ _request,
-			/** @type {boolean} */ isControl = false
+			/** @type {boolean} */ isControl = false,
+			/** @type {boolean} */ isAudio = false
 		) => {
+			if (isAudio) {
+				audioClients.add(ws);
+				discordBridge.setAudioConsumerCount(audioClients.size);
+				const dropAudio = () => {
+					if (audioClients.delete(ws)) {
+						discordBridge.setAudioConsumerCount(audioClients.size);
+					}
+				};
+				ws.on('close', dropAudio);
+				ws.on('error', dropAudio);
+				return;
+			}
+
 			// Immediately send current authoritative state if already initialized
 			if (currentState) {
 				ws.send(JSON.stringify({ type: 'state', state: currentState }));
@@ -86,17 +111,23 @@ export function attachOverlayWebSocket(
 
 					if (msg.type === 'set_state' && msg.state) {
 						currentState = msg.state;
+						if (msg.state.casters) {
+							discordBridge.updateAudioMix(msg.state.casters);
+						}
 						const payload = JSON.stringify({ type: 'state', state: currentState });
 						for (const client of wss.clients) {
-							if (client.readyState === 1) {
+							if (client.readyState === 1 && !audioClients.has(client)) {
 								client.send(payload);
 							}
 						}
 					} else if (msg.type === 'init_state' && msg.state && !currentState) {
 						currentState = msg.state;
+						if (msg.state.casters) {
+							discordBridge.updateAudioMix(msg.state.casters);
+						}
 						const payload = JSON.stringify({ type: 'state', state: currentState });
 						for (const client of wss.clients) {
-							if (client.readyState === 1) {
+							if (client.readyState === 1 && !audioClients.has(client)) {
 								client.send(payload);
 							}
 						}
