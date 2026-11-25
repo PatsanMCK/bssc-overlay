@@ -72,7 +72,7 @@
 	}
 
 	function fromReplayScore(score: ReplayScore): LivePlayerTelemetry {
-		return {
+		const out: LivePlayerTelemetry = {
 			accuracy: normalizeAccuracy(score.accuracy),
 			score: Math.round(score.scoreWithModifiers ?? score.score ?? 0),
 			combo: Math.round(score.combo ?? 0),
@@ -81,6 +81,10 @@
 			wallHits: Math.round(score.wallHits ?? 0),
 			bombHits: Math.round(score.bombHits ?? 0)
 		};
+		if (typeof score.songPosition === 'number' && Number.isFinite(score.songPosition)) {
+			out.songPosition = score.songPosition;
+		}
+		return out;
 	}
 
 	const p1Ids = $derived(resolveNumericIds(overlay.p1.scoresaberId, overlay.p1.platformIds));
@@ -247,17 +251,74 @@
 		p2Tel.notesMissed + p2Tel.badCuts + p2Tel.wallHits + p2Tel.bombHits
 	);
 
-	// Tug-of-war percentage (50% = tied; +/- 2.5% acc diff fills the bar)
-	const towP1Percent = $derived.by(() => {
-		if (!isLiveMode || (p1Tel.accuracy === 0 && p2Tel.accuracy === 0)) return 50;
-		const diff = p1Tel.accuracy - p2Tel.accuracy;
-		const clamped = Math.max(-2.5, Math.min(2.5, diff));
-		return 50 + (clamped / 2.5) * 44;
+	// Center-anchored expanding Tug-of-War (+/- 2.5% acc diff reaches full edge)
+	const TOW_MAX_DIFF = 2.5;
+	const towExtent = $derived.by(() => {
+		if (!isLiveMode || (p1Tel.accuracy === 0 && p2Tel.accuracy === 0)) return 0;
+		const diff = Math.abs(p1Tel.accuracy - p2Tel.accuracy);
+		if (diff <= 0) return 0;
+		const normalized = Math.min(1, diff / TOW_MAX_DIFF);
+		return Math.sqrt(normalized) * 50;
 	});
 
 	const accDiff = $derived(Math.abs(p1Tel.accuracy - p2Tel.accuracy));
 	const p1Leading = $derived(p1Tel.accuracy > p2Tel.accuracy);
 	const p2Leading = $derived(p2Tel.accuracy > p1Tel.accuracy);
+	const towP1Width = $derived(p1Leading ? towExtent : 0);
+	const towP2Width = $derived(p2Leading ? towExtent : 0);
+
+	function formatSongTime(sec: number): string {
+		const total = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
+		const m = Math.floor(total / 60);
+		const s = total % 60;
+		return `${m}:${String(s).padStart(2, '0')}`;
+	}
+
+	const songDuration = $derived.by(() => {
+		if (
+			compositorState &&
+			Number.isFinite(compositorState.duration) &&
+			compositorState.duration > 0
+		) {
+			return compositorState.duration;
+		}
+		if (activeMap && Number.isFinite(activeMap.duration) && activeMap.duration > 0) {
+			return activeMap.duration;
+		}
+		return 0;
+	});
+
+	const songElapsed = $derived.by(() => {
+		if (overlay.gameplay.simulateLive) {
+			return songDuration > 0 ? Math.round(songDuration * 0.52) : 84;
+		}
+		let raw = 0;
+		if (compositorState && Number.isFinite(compositorState.time) && compositorState.time > 0) {
+			raw = compositorState.time;
+		} else {
+			const candidates = [
+				p1CompositorEntry?.time,
+				p2CompositorEntry?.time,
+				p1Tel.songPosition,
+				p2Tel.songPosition,
+				overlay.gameplay.p1Telemetry.songPosition,
+				overlay.gameplay.p2Telemetry.songPosition
+			];
+			for (const c of candidates) {
+				if (typeof c === 'number' && Number.isFinite(c) && c > raw) {
+					raw = c;
+				}
+			}
+		}
+		if (songDuration > 0) {
+			return Math.max(0, Math.min(songDuration, raw));
+		}
+		return Math.max(0, raw);
+	});
+
+	const songProgressPercent = $derived(
+		songDuration > 0 ? Math.max(0, Math.min(100, (songElapsed / songDuration) * 100)) : 0
+	);
 </script>
 
 <section class="gameplay-scene">
@@ -440,10 +501,11 @@
 		</div>
 	</main>
 
-	<!-- Precision Tug-of-War Accuracy Bar -->
+	<!-- Center-Anchored Expanding Tug-of-War Accuracy Bar -->
 	<div class="tow-strip">
 		<div class="tow-bar">
-			<div class="tow-p1" style="width: {towP1Percent}%;"></div>
+			<div class="tow-fill p1" style="width: {towP1Width}%;"></div>
+			<div class="tow-fill p2" style="width: {towP2Width}%;"></div>
 			<div class="tow-center-tick"></div>
 		</div>
 	</div>
@@ -516,6 +578,19 @@
 			</div>
 		</div>
 	</footer>
+
+	<!-- Bottom Song Progress Bar -->
+	<div class="progress-footer tabular">
+		<span class="progress-time" class:live={isLiveMode && songElapsed > 0}>
+			{formatSongTime(songElapsed)}
+		</span>
+		<div class="progress-track">
+			<div class="progress-fill" style="width: {songProgressPercent}%;"></div>
+		</div>
+		<span class="progress-time total">
+			{songDuration > 0 ? formatSongTime(songDuration) : '--:--'}
+		</span>
+	</div>
 </section>
 
 <style>
@@ -525,7 +600,7 @@
 		background: #000000;
 		color: #ffffff;
 		display: grid;
-		grid-template-rows: 128px 1fr 12px 156px;
+		grid-template-rows: 128px 1fr 16px 146px 26px;
 		overflow: hidden;
 	}
 
@@ -770,7 +845,7 @@
 		color: var(--ink-muted);
 	}
 
-	/* Tug of War */
+	/* Center-Anchored Expanding Tug of War */
 	.tow-strip {
 		padding: 0 40px;
 		display: flex;
@@ -782,16 +857,27 @@
 
 	.tow-bar {
 		width: 100%;
-		height: 8px;
-		background: var(--accent-p2);
+		height: 10px;
+		background: rgba(255, 255, 255, 0.14);
 		position: relative;
 		overflow: hidden;
 	}
 
-	.tow-p1 {
-		height: 100%;
-		background: var(--accent-p1);
+	.tow-fill {
+		position: absolute;
+		top: 0;
+		bottom: 0;
 		transition: width 180ms linear;
+	}
+
+	.tow-fill.p1 {
+		right: 50%;
+		background: var(--accent-p1);
+	}
+
+	.tow-fill.p2 {
+		left: 50%;
+		background: var(--accent-p2);
 	}
 
 	.tow-center-tick {
@@ -802,6 +888,7 @@
 		width: 3px;
 		transform: translateX(-50%);
 		background: #ffffff;
+		z-index: 3;
 	}
 
 	/* Bottom HUD */
@@ -942,8 +1029,48 @@
 		flex-shrink: 0;
 	}
 
+	/* Bottom Song Progress Bar */
+	.progress-footer {
+		padding: 0 40px 6px;
+		display: grid;
+		grid-template-columns: auto 1fr auto;
+		align-items: center;
+		gap: 14px;
+		background: #000000;
+		position: relative;
+		z-index: 10;
+	}
+
+	.progress-track {
+		height: 6px;
+		background: rgba(255, 255, 255, 0.16);
+		overflow: hidden;
+	}
+
+	.progress-fill {
+		height: 100%;
+		background: #ffffff;
+		transition: width 180ms linear;
+	}
+
+	.progress-time {
+		font-size: 13px;
+		font-weight: 700;
+		color: var(--ink-muted);
+		min-width: 40px;
+	}
+
+	.progress-time.live {
+		color: #ffffff;
+	}
+
+	.progress-time.total {
+		text-align: right;
+	}
+
 	@media (prefers-reduced-motion: reduce) {
-		.tow-p1,
+		.tow-fill,
+		.progress-fill,
 		.pov-frame {
 			transition: none;
 		}
