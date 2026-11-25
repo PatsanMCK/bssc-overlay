@@ -1371,11 +1371,11 @@
 				: undefined;
 			const res = await fetch(
 				`/api/beatkhana/upcoming?slug=${encodeURIComponent(slug)}&apiUrl=${encodeURIComponent(sync.state.beatkhana.apiUrl)}`,
-				{ headers: authHeader ? { Authorization: authHeader } : undefined }
+				{ headers: authHeader ? { 'X-BeatKhana-Auth': authHeader } : undefined }
 			);
-			const data = await res.json();
+			const data = await res.json().catch(() => ({}));
 			if (!res.ok) {
-				notify(data.error ?? 'Failed to fetch BeatKhana! tournament');
+				notify(data.error ?? `Failed to fetch BeatKhana! tournament (HTTP ${res.status})`);
 				return;
 			}
 			upcomingBkMatches = Array.isArray(data.upcoming) ? data.upcoming : [];

@@ -4,16 +4,22 @@ import type { RequestHandler } from './$types';
 export const GET: RequestHandler = async ({ url, request, fetch }) => {
 	const slug = (url.searchParams.get('slug') ?? '').trim();
 	const apiUrl = (url.searchParams.get('apiUrl') || 'https://api.beatkhana.com/api').replace(/\/$/, '');
-	const authHeader = request.headers.get('authorization');
+	const bkAuth = (request.headers.get('x-beatkhana-auth') ?? '').trim();
 
 	if (!slug) {
 		return json({ error: 'Missing tournament slug' }, { status: 400 });
 	}
 
 	try {
-		const res = await fetch(`${apiUrl}/tournament/${encodeURIComponent(slug)}?matches=true`, {
-			headers: authHeader ? { Authorization: authHeader } : undefined
+		const headers = bkAuth ? { Authorization: bkAuth } : undefined;
+		let res = await fetch(`${apiUrl}/tournament/${encodeURIComponent(slug)}?matches=true`, {
+			headers
 		});
+		if (res.status === 404) {
+			res = await fetch(`${apiUrl}/tournaments/${encodeURIComponent(slug)}?matches=true`, {
+				headers
+			});
+		}
 		if (!res.ok) {
 			return json({ error: `BeatKhana! API returned ${res.status}` }, { status: res.status });
 		}
