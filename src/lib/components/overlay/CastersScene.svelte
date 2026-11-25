@@ -12,7 +12,6 @@
 
 	const casters = $derived(getVisibleCasters(live, overlay.casters));
 	const isCompact = $derived(casters.length > 3);
-	const speakingCount = $derived(casters.filter((c) => c.speaking).length);
 	const voiceActive = $derived(live.status === 'voice_connected');
 </script>
 
@@ -77,12 +76,7 @@
 					<div class="avatar-box">
 						<img src={member.avatarUrl} alt={member.displayName} />
 
-						{#if member.speaking}
-							<div class="state-badge on-air display">
-								<span class="live-square"></span>
-								<span>LIVE</span>
-							</div>
-						{:else if isMuted}
+						{#if isMuted}
 							<div class="state-badge muted-badge display">MUTED</div>
 						{/if}
 					</div>
@@ -105,12 +99,6 @@
 			<span class="vc-label">
 				{live.channelName ? `BeatKhana! Casters (${live.channelName})` : 'BeatKhana! Casters'}
 			</span>
-		</div>
-
-		<div class="roster-count tabular">
-			<span>{casters.length} {casters.length === 1 ? 'Caster' : 'Casters'}</span>
-			<span class="sep">/</span>
-			<span>{speakingCount} Speaking</span>
 		</div>
 	</footer>
 </section>
@@ -336,19 +324,6 @@
 		gap: 7px;
 	}
 
-	.state-badge.on-air {
-		background: #ffffff;
-		color: #000000;
-		border: 2px solid #000000;
-	}
-
-	.live-square {
-		width: 8px;
-		height: 8px;
-		background: var(--accent-pick);
-		display: inline-block;
-	}
-
 	.state-badge.muted-badge {
 		background: rgba(0, 0, 0, 0.88);
 		color: rgba(255, 255, 255, 0.72);
@@ -454,19 +429,6 @@
 
 	.vc-dot.online {
 		background: var(--accent-pick);
-	}
-
-	.roster-count {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		font-size: 15px;
-		font-weight: 700;
-		color: var(--ink-secondary);
-	}
-
-	.sep {
-		color: rgba(255, 255, 255, 0.3);
 	}
 
 	@keyframes cardIn {
