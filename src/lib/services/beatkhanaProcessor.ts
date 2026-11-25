@@ -905,6 +905,61 @@ export function applyBeatKhanaOverlayToState(
 		});
 
 		draft.maps = mapped;
+
+		// Emit lastDraftEvent when a same-match BeatKhana update records a new pick, ban, or tiebreaker
+		if (isSameMatch) {
+			let newestTransition: {
+				mapId: string;
+				kind: 'pick' | 'ban' | 'tb';
+				by: PlayerSlot | null;
+				order: number;
+			} | null = null;
+
+			for (const nextMap of mapped) {
+				const prev =
+					prevById.get(nextMap.id) ??
+					(nextMap.hash ? prevByHash.get(nextMap.hash.toUpperCase()) : undefined);
+				if (!prev || prev.status === nextMap.status) continue;
+				if (
+					nextMap.status !== 'picked' &&
+					nextMap.status !== 'banned' &&
+					nextMap.status !== 'tiebreaker'
+				) {
+					continue;
+				}
+				const kind =
+					nextMap.status === 'tiebreaker'
+						? 'tb'
+						: nextMap.status === 'picked'
+							? 'pick'
+							: 'ban';
+				const matchingAction = bkMapActions.find(
+					(pb) =>
+						String(pb?.mapGuid ?? pb?.map?.guid ?? '') === nextMap.id ||
+						(nextMap.hash &&
+							String(pb?.map?.hash ?? '').toUpperCase() === nextMap.hash.toUpperCase())
+				);
+				const order = Number(matchingAction?.flowOrder ?? 0);
+				if (!newestTransition || order >= newestTransition.order) {
+					newestTransition = {
+						mapId: nextMap.id,
+						kind,
+						by: nextMap.actionedBy,
+						order
+					};
+				}
+			}
+
+			if (newestTransition) {
+				draft.lastDraftEvent = {
+					seq: (draft.lastDraftEvent?.seq ?? 0) + 1,
+					mapId: newestTransition.mapId,
+					kind: newestTransition.kind,
+					by: newestTransition.by
+				};
+			}
+		}
+
 		// Keep active/preview map pointed at a real map in the new pool
 		if (!mapped.some((m) => m.id === draft.activeMapId)) {
 			const firstPicked = picked[0] ?? mapped[0];

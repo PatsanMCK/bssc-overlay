@@ -1,9 +1,69 @@
 <script lang="ts">
+	import { onMount, untrack } from 'svelte';
 	import { formatActionVerb, getCurrentStep, getEffectiveSteps } from '$lib/draftFlows';
 	import type { DraftActionType, OverlayState, PlayerSlot, PoolMap } from '$lib/types';
 	import MatchHeader from './MatchHeader.svelte';
 
 	let { state: overlay }: { state: OverlayState } = $props();
+
+	interface DraftAnnouncement {
+		seq: number;
+		kind: 'pick' | 'ban' | 'protect' | 'tb';
+		by: PlayerSlot | null;
+		map: PoolMap;
+		pickOrder: number | null;
+		actorName: string;
+		actorAvatar: string | null;
+	}
+
+	let announcement = $state<DraftAnnouncement | null>(null);
+	let lastSeenEventSeq = untrack(() => overlay.lastDraftEvent?.seq ?? 0);
+	let hideTimer: ReturnType<typeof setTimeout> | null = null;
+
+	onMount(() => {
+		return () => {
+			if (hideTimer) clearTimeout(hideTimer);
+		};
+	});
+
+	$effect(() => {
+		const ev = overlay.lastDraftEvent;
+		if (!ev || ev.seq === lastSeenEventSeq) return;
+		lastSeenEventSeq = ev.seq;
+
+		if (ev.kind === 'clear') {
+			if (hideTimer) {
+				clearTimeout(hideTimer);
+				hideTimer = null;
+			}
+			announcement = null;
+			return;
+		}
+
+		const kind = ev.kind;
+		const nextAnnouncement = untrack((): DraftAnnouncement | null => {
+			const map = overlay.maps.find((m) => m.id === ev.mapId);
+			if (!map) return null;
+			const actor = playerFor(ev.by);
+			return {
+				seq: ev.seq,
+				kind,
+				by: ev.by,
+				map: { ...map, modifiers: [...(map.modifiers ?? [])] },
+				pickOrder: map.pickOrder,
+				actorName: actor ? actor.name : 'Tiebreaker',
+				actorAvatar: actor?.avatarUrl ?? null
+			};
+		});
+
+		if (!nextAnnouncement) return;
+		announcement = nextAnnouncement;
+		if (hideTimer) clearTimeout(hideTimer);
+		hideTimer = setTimeout(() => {
+			announcement = null;
+			hideTimer = null;
+		}, 2800);
+	});
 
 	function playerFor(slot: PlayerSlot | null) {
 		if (slot === 'p1') return overlay.p1;
@@ -258,6 +318,75 @@
 				{/each}
 			</div>
 		</footer>
+	{/if}
+
+	<!-- Turn Result Announcement Overlay -->
+	{#if announcement}
+		{#key announcement.seq}
+			<div class="turn-announce-backdrop" aria-hidden="true">
+				<div class="turn-announce-card {announcement.kind} {announcement.by ?? 'tb'}">
+					<!-- Top Action Banner -->
+					<div class="ta-banner">
+						<div class="ta-actor">
+							{#if announcement.kind !== 'tb' && announcement.actorAvatar}
+								<img src={announcement.actorAvatar} alt="" class="ta-avatar" />
+							{/if}
+							<span class="ta-actor-name display">
+								{announcement.kind === 'tb' ? 'TIEBREAKER DECIDER' : announcement.actorName}
+							</span>
+						</div>
+						<div class="ta-action-pill display">
+							{#if announcement.kind === 'protect'}
+								<svg class="ta-shield" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+									<path d="M8 1L2 3.5V8c0 3.7 2.6 6.5 6 7.5 3.4-1 6-3.8 6-7.5V3.5L8 1z" />
+								</svg>
+								<span>PROTECTED</span>
+							{:else if announcement.kind === 'ban'}
+								<span>BANNED</span>
+							{:else if announcement.kind === 'pick'}
+								<span>{announcement.pickOrder ? `PICK #${announcement.pickOrder}` : 'PICKED'}</span>
+							{:else}
+								<span>DECIDER MAP</span>
+							{/if}
+						</div>
+					</div>
+
+					<!-- Main Content -->
+					<div class="ta-body">
+						<div class="ta-side-edge {announcement.by ?? 'tb'}"></div>
+						<div class="ta-cover">
+							<img src={announcement.map.coverUrl} alt={announcement.map.songName} />
+							{#if announcement.kind === 'protect'}
+								<div class="ta-protect-corner tl"></div>
+								<div class="ta-protect-corner br"></div>
+							{:else if announcement.kind === 'ban'}
+								<div class="ta-ban-slash"></div>
+							{/if}
+						</div>
+						<div class="ta-info">
+							<h2 class="ta-title display">{announcement.map.songName}</h2>
+							<div class="ta-sub">
+								<span>{announcement.map.songAuthorName}</span>
+								<span class="ta-sep">/</span>
+								<span>Mapped by <strong>{announcement.map.levelAuthorName}</strong></span>
+							</div>
+							<div class="ta-pills tabular">
+								<span class="ta-pill diff">{formatDifficulty(announcement.map.difficulty)}</span>
+								{#if announcement.map.modifiers && announcement.map.modifiers.length > 0}
+									<span class="ta-pill mod">{announcement.map.modifiers.join(' + ')}</span>
+								{/if}
+								<span class="ta-pill key">!bsr {announcement.map.key}</span>
+							</div>
+						</div>
+					</div>
+
+					<!-- Bottom Hold Timer Bar -->
+					<div class="ta-timer">
+						<div class="ta-timer-fill"></div>
+					</div>
+				</div>
+			</div>
+		{/key}
 	{/if}
 </section>
 
@@ -884,9 +1013,340 @@
 		}
 	}
 
+	/* === TURN RESULT ANNOUNCEMENT === */
+	.turn-announce-backdrop {
+		position: absolute;
+		inset: 0;
+		z-index: 60;
+		background: rgba(0, 0, 0, 0.82);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		pointer-events: none;
+		animation: taBackdrop 2800ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+	}
+
+	.turn-announce-card {
+		width: 980px;
+		background: #000000;
+		border: 3px solid #ffffff;
+		position: relative;
+		overflow: hidden;
+		box-shadow: 0 28px 90px rgba(0, 0, 0, 0.92);
+		animation: taCard 2800ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+	}
+
+	.ta-banner {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 16px 28px;
+		color: #ffffff;
+	}
+
+	.turn-announce-card.protect .ta-banner {
+		background: var(--accent-protect);
+		color: #000000;
+	}
+
+	.turn-announce-card.ban .ta-banner {
+		background: var(--accent-ban);
+	}
+
+	.turn-announce-card.pick .ta-banner {
+		background: var(--accent-pick);
+	}
+
+	.turn-announce-card.tb .ta-banner {
+		background: #ffffff;
+		color: #000000;
+	}
+
+	.ta-actor {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		min-width: 0;
+	}
+
+	.ta-avatar {
+		width: 38px;
+		height: 38px;
+		object-fit: cover;
+		border: 2px solid currentColor;
+		flex-shrink: 0;
+	}
+
+	.ta-actor-name {
+		font-size: 26px;
+		font-weight: 900;
+		letter-spacing: 0.02em;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.ta-action-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 16px;
+		font-weight: 900;
+		letter-spacing: 0.08em;
+		padding: 6px 14px;
+		background: rgba(0, 0, 0, 0.25);
+		border: 2px solid currentColor;
+		flex-shrink: 0;
+	}
+
+	.turn-announce-card.tb .ta-action-pill,
+	.turn-announce-card.protect .ta-action-pill {
+		background: rgba(255, 255, 255, 0.22);
+	}
+
+	.ta-shield {
+		width: 16px;
+		height: 16px;
+	}
+
+	.ta-body {
+		display: flex;
+		align-items: center;
+		gap: 28px;
+		padding: 26px 32px 26px 0;
+		background: #080808;
+		position: relative;
+	}
+
+	.ta-side-edge {
+		width: 10px;
+		align-self: stretch;
+		flex-shrink: 0;
+	}
+
+	.ta-side-edge.p1 {
+		background: var(--accent-p1);
+	}
+
+	.ta-side-edge.p2 {
+		background: var(--accent-p2);
+	}
+
+	.ta-side-edge.tb {
+		background: #ffffff;
+	}
+
+	.ta-cover {
+		width: 190px;
+		height: 190px;
+		position: relative;
+		flex-shrink: 0;
+		border: 2px solid #ffffff;
+		overflow: hidden;
+		background: #141414;
+	}
+
+	.ta-cover img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
+	}
+
+	.turn-announce-card.ban .ta-cover img {
+		filter: grayscale(100%) brightness(0.45);
+	}
+
+	.ta-ban-slash {
+		position: absolute;
+		inset: 0;
+		background: linear-gradient(
+			to bottom right,
+			transparent 46%,
+			var(--accent-ban) 46%,
+			var(--accent-ban) 54%,
+			transparent 54%
+		);
+		animation: taSlash 360ms 120ms cubic-bezier(0.16, 1, 0.3, 1) both;
+	}
+
+	.ta-protect-corner {
+		position: absolute;
+		width: 30px;
+		height: 30px;
+		animation: taCornerSnap 340ms 120ms cubic-bezier(0.16, 1, 0.3, 1) both;
+	}
+
+	.ta-protect-corner.tl {
+		top: 8px;
+		left: 8px;
+		border-top: 4px solid var(--accent-protect);
+		border-left: 4px solid var(--accent-protect);
+	}
+
+	.ta-protect-corner.br {
+		bottom: 8px;
+		right: 8px;
+		border-bottom: 4px solid var(--accent-protect);
+		border-right: 4px solid var(--accent-protect);
+	}
+
+	.ta-info {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+
+	.ta-title {
+		font-size: 36px;
+		font-weight: 900;
+		line-height: 1.08;
+		color: #ffffff;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+
+	.ta-sub {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		font-size: 18px;
+		color: var(--ink-secondary);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.ta-sub strong {
+		color: #ffffff;
+		font-weight: 600;
+	}
+
+	.ta-sep {
+		color: var(--ink-muted);
+	}
+
+	.ta-pills {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		flex-wrap: wrap;
+		margin-top: 4px;
+	}
+
+	.ta-pill {
+		font-size: 14px;
+		font-weight: 700;
+		padding: 6px 12px;
+	}
+
+	.ta-pill.diff {
+		background: #ffffff;
+		color: #000000;
+	}
+
+	.ta-pill.mod {
+		border: 1.5px solid #ffffff;
+		color: #ffffff;
+	}
+
+	.ta-pill.key {
+		border: 1.5px solid rgba(255, 255, 255, 0.35);
+		color: var(--ink-secondary);
+	}
+
+	.ta-timer {
+		height: 4px;
+		width: 100%;
+		background: rgba(255, 255, 255, 0.16);
+	}
+
+	.ta-timer-fill {
+		height: 100%;
+		width: 100%;
+		background: #ffffff;
+		transform-origin: left center;
+		animation: taTimer 2400ms 180ms linear forwards;
+	}
+
+	@keyframes taBackdrop {
+		0% {
+			opacity: 0;
+		}
+		10% {
+			opacity: 1;
+		}
+		86% {
+			opacity: 1;
+		}
+		100% {
+			opacity: 0;
+		}
+	}
+
+	@keyframes taCard {
+		0% {
+			opacity: 0;
+			transform: scale(0.92) translateY(24px);
+		}
+		12% {
+			opacity: 1;
+			transform: scale(1) translateY(0);
+		}
+		86% {
+			opacity: 1;
+			transform: scale(1) translateY(0);
+		}
+		100% {
+			opacity: 0;
+			transform: scale(0.97) translateY(-16px);
+		}
+	}
+
+	@keyframes taSlash {
+		from {
+			opacity: 0;
+			transform: scale(1.25);
+		}
+		to {
+			opacity: 1;
+			transform: scale(1);
+		}
+	}
+
+	@keyframes taCornerSnap {
+		from {
+			opacity: 0;
+			transform: scale(1.4);
+		}
+		to {
+			opacity: 1;
+			transform: scale(1);
+		}
+	}
+
+	@keyframes taTimer {
+		from {
+			transform: scaleX(1);
+		}
+		to {
+			transform: scaleX(0);
+		}
+	}
+
 	@media (prefers-reduced-motion: reduce) {
 		.map-card,
-		.turn-banner {
+		.turn-banner,
+		.turn-announce-backdrop,
+		.turn-announce-card,
+		.ta-ban-slash,
+		.ta-protect-corner,
+		.ta-timer-fill {
 			animation: none;
 			transition: none;
 		}
