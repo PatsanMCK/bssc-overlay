@@ -12,7 +12,6 @@
 	import MatchEndScene from '$lib/components/overlay/MatchEndScene.svelte';
 	import CastersScene from '$lib/components/overlay/CastersScene.svelte';
 	import CastersCorner from '$lib/components/overlay/CastersCorner.svelte';
-	import CastersAudioPlayer from '$lib/components/overlay/CastersAudioPlayer.svelte';
 
 	const sync = createOverlaySync('overlay');
 
@@ -140,8 +139,6 @@
 		{/if}
 
 		<CastersCorner settings={sync.state.casters} live={sync.castersLive} scene={displayedScene} />
-
-		<CastersAudioPlayer enabled={sync.state.casters.audioEnabled} monitorMode={isMonitor} />
 
 		<SceneTransition active={transitionActive} style={transitionStyle} keySeq={transitionKey} />
 	</div>

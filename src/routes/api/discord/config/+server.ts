@@ -1,65 +1,54 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { getDiscordCastersBridge } from '$lib/server/discordCasters.mjs';
+import {
+	getSanitizedDiscordConfig,
+	updateDiscordConfig,
+	verifyDiscordChannel
+} from '$lib/server/discordAnnouncer.mjs';
 
-export const GET: RequestHandler = async () => {
-	const bridge = getDiscordCastersBridge();
-	await bridge.initFromDisk();
+export const GET: RequestHandler = async ({ url }) => {
+	const { found, config } = await getSanitizedDiscordConfig();
+	const shouldVerify = url.searchParams.get('verify') === '1';
+	const channelCheck =
+		shouldVerify && config.hasToken && config.announceChannelId
+			? await verifyDiscordChannel()
+			: null;
+
 	return json({
-		found: bridge.configFound,
-		config: bridge.getSanitizedConfig(),
-		live: bridge.getLiveState(),
-		audioStats: bridge.getAudioStats()
+		found,
+		config,
+		channelCheck
 	});
 };
 
 export const POST: RequestHandler = async ({ request }) => {
-	const bridge = getDiscordCastersBridge();
-	await bridge.initFromDisk();
-
 	try {
 		const body = await request.json();
 		const action = typeof body?.action === 'string' ? body.action : 'save';
 
-		if (action === 'reconnect') {
-			await bridge.reconnect();
-			return json({
-				saved: true,
-				config: bridge.getSanitizedConfig(),
-				live: bridge.getLiveState()
-			});
+		if (action === 'verify') {
+			const { found, config } = await getSanitizedDiscordConfig();
+			const channelCheck = await verifyDiscordChannel();
+			return json({ saved: false, found, config, channelCheck });
 		}
 
-		if (action === 'disconnect') {
-			await bridge.updateConfig({ enabled: false });
-			return json({
-				saved: true,
-				config: bridge.getSanitizedConfig(),
-				live: bridge.getLiveState()
-			});
-		}
-
-		if (action === 'set_voice') {
-			await bridge.setJoinVoice(Boolean(body?.joinVoice));
-			return json({
-				saved: true,
-				config: bridge.getSanitizedConfig(),
-				live: bridge.getLiveState()
-			});
-		}
-
-		await bridge.updateConfig({
+		const config = await updateDiscordConfig({
 			enabled: Boolean(body?.enabled),
-			joinVoice: body?.joinVoice !== undefined ? Boolean(body.joinVoice) : undefined,
 			botToken: typeof body?.botToken === 'string' ? body.botToken : '',
-			channelId: typeof body?.channelId === 'string' ? body.channelId : '',
+			announceChannelId:
+				typeof body?.announceChannelId === 'string' ? body.announceChannelId : '',
 			clearToken: Boolean(body?.clearToken)
 		});
 
+		const channelCheck =
+			config.enabled && config.hasToken && config.announceChannelId
+				? await verifyDiscordChannel()
+				: null;
+
 		return json({
 			saved: true,
-			config: bridge.getSanitizedConfig(),
-			live: bridge.getLiveState()
+			config,
+			channelCheck
 		});
 	} catch (err) {
 		return json(

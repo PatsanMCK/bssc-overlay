@@ -289,10 +289,7 @@ export function createDefaultState(): OverlayState {
 			cornerScenes: ['gameplay', 'picksbans'],
 			slot1UserId: null,
 			slot2UserId: null,
-			excludedUserIds: [],
-			audioEnabled: true,
-			audioMasterVolume: 1,
-			audioPerCaster: {}
+			excludedUserIds: []
 		}
 	};
 }

@@ -89,7 +89,9 @@
 
 					<div class="card-footer">
 						<div class="caster-name display">{member.displayName}</div>
-						<div class="caster-handle">@{member.username}</div>
+						{#if member.username && member.username !== member.displayName}
+							<div class="caster-handle">@{member.username}</div>
+						{/if}
 					</div>
 				</article>
 			{/each}
@@ -101,7 +103,7 @@
 		<div class="vc-pill">
 			<span class="vc-dot" class:online={live.status === 'voice_connected'}></span>
 			<span class="vc-label">
-				{live.channelName ? `Discord VC #${live.channelName}` : 'Discord Voice'}
+				{live.channelName ? `BeatKhana! Casters (${live.channelName})` : 'BeatKhana! Casters'}
 			</span>
 		</div>
 

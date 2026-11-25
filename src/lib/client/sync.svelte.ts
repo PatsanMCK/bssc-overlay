@@ -100,19 +100,7 @@ function normalizeState(parsed: Partial<OverlayState>): OverlayState {
 				: base.casters.cornerScenes,
 			excludedUserIds: Array.isArray(parsed.casters?.excludedUserIds)
 				? parsed.casters.excludedUserIds
-				: base.casters.excludedUserIds,
-			audioEnabled:
-				parsed.casters?.audioEnabled !== undefined
-					? Boolean(parsed.casters.audioEnabled)
-					: base.casters.audioEnabled,
-			audioMasterVolume:
-				typeof parsed.casters?.audioMasterVolume === 'number'
-					? Math.max(0, Math.min(2, parsed.casters.audioMasterVolume))
-					: base.casters.audioMasterVolume,
-			audioPerCaster:
-				parsed.casters?.audioPerCaster && typeof parsed.casters.audioPerCaster === 'object'
-					? parsed.casters.audioPerCaster
-					: base.casters.audioPerCaster
+				: base.casters.excludedUserIds
 		}
 	};
 }
@@ -211,6 +199,8 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 			channel.onmessage = (ev) => {
 				if (ev.data?.type === 'state' && ev.data.state) {
 					applyIncoming(ev.data.state);
+				} else if (ev.data?.type === 'casters_live' && ev.data.live) {
+					castersLive = ev.data.live as DiscordCastersLive;
 				}
 			};
 		}
@@ -302,6 +292,20 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		broadcastState(fresh);
 	}
 
+	function publishCastersLive(live: DiscordCastersLive) {
+		castersLive = live;
+		if (socket && socket.readyState === WebSocket.OPEN) {
+			socket.send(JSON.stringify({ type: 'set_casters_live', live }));
+		}
+		if (channel) {
+			try {
+				channel.postMessage({ type: 'casters_live', live });
+			} catch {
+				// Ignore channel errors
+			}
+		}
+	}
+
 	function destroy() {
 		disposed = true;
 		if (reconnectTimer) clearTimeout(reconnectTimer);
@@ -326,6 +330,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		update,
 		setScene,
 		resetAll,
+		publishCastersLive,
 		destroy
 	};
 }

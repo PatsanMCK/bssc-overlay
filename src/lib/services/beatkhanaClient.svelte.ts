@@ -1,8 +1,9 @@
 import { browser } from '$app/environment';
 import { io, type Socket } from 'socket.io-client';
 import { encode, decode } from '@msgpack/msgpack';
+import { createEmptyCastersLive } from '$lib/casters';
 import { resolveMatchSides, type ResolveSidesContext } from './beatkhanaProcessor';
-import type { BeatKhanaRuntimeConfig, LivePlayerTelemetry } from '$lib/types';
+import type { BeatKhanaRuntimeConfig, DiscordCastersLive, LivePlayerTelemetry } from '$lib/types';
 
 export interface BeatKhanaCallbacks {
 	onOverlayData: (bkPayload: any) => void;
@@ -14,6 +15,7 @@ export interface BeatKhanaCallbacks {
 	}) => void;
 	onTaMapHash?: (hash: string) => void;
 	onResetTelemetry?: () => void;
+	onCastersUpdate?: (live: DiscordCastersLive) => void;
 }
 
 function optionalFinite(raw: unknown): number | undefined {
@@ -85,6 +87,65 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 	let p1PlatformIds: string[] = [];
 	let p2PlatformIds: string[] = [];
 	let subscribedMatchGuid: string | null = null;
+	let subscribedCastersMatchGuid: string | null = null;
+
+	function mapBkCastersState(bkState: any): DiscordCastersLive {
+		const channelId = bkState?.channelId ? String(bkState.channelId) : null;
+		const connected = Boolean(bkState?.connected);
+		const rawCasters: any[] = Array.isArray(bkState?.casters) ? bkState.casters : [];
+		return {
+			configured: Boolean(channelId || rawCasters.length > 0),
+			enabled: true,
+			joinVoice: connected,
+			status: connected ? 'voice_connected' : channelId ? 'ready' : 'disabled',
+			error: null,
+			botTag: 'BeatKhana! Bot',
+			guildId: null,
+			guildName: null,
+			channelId,
+			channelName: bkState?.source === 'assigned' ? 'Assigned Casters' : 'Casters Channel',
+			members: rawCasters.map((c) => {
+				const name = String(c?.name ?? 'Caster');
+				const muted = Boolean(c?.muted);
+				return {
+					id: String(c?.discordId || c?.key || c?.userGuid || name),
+					username: '',
+					displayName: name,
+					avatarUrl: String(c?.avatarUrl || ''),
+					selfMute: muted,
+					selfDeaf: false,
+					serverMute: false,
+					serverDeaf: false,
+					speaking: Boolean(c?.speaking),
+					inChannel: c?.inChannel !== false
+				};
+			}),
+			updatedAtMs: Date.now()
+		};
+	}
+
+	async function subscribeCasters(matchGuid: string | null | undefined) {
+		const target = matchGuid ? String(matchGuid) : null;
+		if (!socket || !target) return;
+		if (subscribedCastersMatchGuid && subscribedCastersMatchGuid !== target) {
+			try {
+				socket.emit('casters:unsubscribe', encode({ matchGuid: subscribedCastersMatchGuid }));
+			} catch {
+				// Ignore
+			}
+			subscribedCastersMatchGuid = null;
+		}
+		if (subscribedCastersMatchGuid === target) return;
+		subscribedCastersMatchGuid = target;
+		try {
+			const ack = await sendAck('casters:subscribe', { matchGuid: target });
+			if (ack?.type === 'success' && ack.state) {
+				callbacks.onCastersUpdate?.(mapBkCastersState(ack.state));
+			}
+		} catch {
+			// Match may not have a BeatKhana casters channel configured
+		}
+	}
 
 	function decodeEvent(bytes: any): any {
 		if (!bytes) return null;
@@ -247,7 +308,15 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 				// Ignore
 			}
 		}
+		if (socket && subscribedCastersMatchGuid) {
+			try {
+				socket.emit('casters:unsubscribe', encode({ matchGuid: subscribedCastersMatchGuid }));
+			} catch {
+				// Ignore
+			}
+		}
 		subscribedMatchGuid = null;
+		subscribedCastersMatchGuid = null;
 	}
 
 	function disconnect() {
@@ -258,6 +327,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 			socket = null;
 		}
 		subscribedMatchGuid = null;
+		subscribedCastersMatchGuid = null;
 		lastRevision = -1;
 		lastTaMapHash = null;
 		p1Guids = [];
@@ -268,6 +338,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		wsMessage = 'Disconnected';
 		taStatus = 'idle';
 		taMessage = 'Waiting for BeatKhana! TA bridge';
+		callbacks.onCastersUpdate?.(createEmptyCastersLive());
 	}
 
 	async function sendAck(event: string, payload: Record<string, unknown> = {}): Promise<any> {
@@ -353,6 +424,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 						if (mAck?.type === 'success' && mAck.detail) {
 							applyDetail(mAck.detail);
 						}
+						await subscribeCasters(subscribedMatchGuid);
 					}
 				} else if (hasMatchTarget) {
 					wsMessage = `Subscribing to match${authedUser}...`;
@@ -372,6 +444,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 					if (mAck?.detail) {
 						applyDetail(mAck.detail);
 					}
+					await subscribeCasters(cfg.matchGuid);
 				}
 			} catch (err) {
 				wsStatus = 'error';
@@ -425,7 +498,23 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 				} catch {
 					// Server already moved overlay socket to new match room
 				}
+				await subscribeCasters(nextMatchGuid);
 			}
+		});
+
+		// Live BeatKhana! Discord casters & speaking updates
+		socket.on('casters:update', (raw: any) => {
+			const data = decodeEvent(raw);
+			const st = data?.state ?? data;
+			if (!st) return;
+			if (
+				subscribedCastersMatchGuid &&
+				st.matchGuid &&
+				String(st.matchGuid) !== subscribedCastersMatchGuid
+			) {
+				return;
+			}
+			callbacks.onCastersUpdate?.(mapBkCastersState(st));
 		});
 
 		// Modern 2026 match live updates (players, scores, picks/bans, results, TA state)
