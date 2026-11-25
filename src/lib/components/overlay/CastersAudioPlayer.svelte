@@ -10,111 +10,67 @@
 		monitorMode?: boolean;
 	} = $props();
 
-	const WORKLET_CODE = `
-class StereoPcmRingProcessor extends AudioWorkletProcessor {
-	constructor() {
-		super();
-		this.capacity = 48000;
-		this.left = new Float32Array(this.capacity);
-		this.right = new Float32Array(this.capacity);
-		this.readIdx = 0;
-		this.writeIdx = 0;
-		this.buffered = 0;
-		this.primed = false;
-		this.prebufferFrames = 3840;
-		this.maxFrames = 14400;
-		this.gain = 0;
-
-		this.port.onmessage = (event) => {
-			const buf = event.data;
-			if (!(buf instanceof ArrayBuffer)) return;
-			const pcm = new Int16Array(buf);
-			const frames = pcm.length >> 1;
-			for (let i = 0; i < frames; i++) {
-				this.left[this.writeIdx] = pcm[i * 2] / 32768;
-				this.right[this.writeIdx] = pcm[i * 2 + 1] / 32768;
-				this.writeIdx = (this.writeIdx + 1) % this.capacity;
-				if (this.buffered < this.capacity) {
-					this.buffered++;
-				} else {
-					this.readIdx = (this.readIdx + 1) % this.capacity;
-				}
-			}
-			if (this.buffered > this.maxFrames) {
-				const drop = this.buffered - this.prebufferFrames;
-				this.readIdx = (this.readIdx + drop) % this.capacity;
-				this.buffered = this.prebufferFrames;
-			}
-		};
-	}
-
-	process(_inputs, outputs) {
-		const output = outputs[0];
-		if (!output || output.length < 2) return true;
-		const outL = output[0];
-		const outR = output[1];
-		const n = outL.length;
-
-		if (!this.primed) {
-			if (this.buffered >= this.prebufferFrames) {
-				this.primed = true;
-			} else {
-				outL.fill(0);
-				outR.fill(0);
-				return true;
-			}
-		}
-
-		for (let i = 0; i < n; i++) {
-			if (this.buffered > 0) {
-				if (this.gain < 1) this.gain = Math.min(1, this.gain + 0.004);
-				outL[i] = this.left[this.readIdx] * this.gain;
-				outR[i] = this.right[this.readIdx] * this.gain;
-				this.readIdx = (this.readIdx + 1) % this.capacity;
-				this.buffered--;
-			} else {
-				this.gain = 0;
-				this.primed = false;
-				outL[i] = 0;
-				outR[i] = 0;
-			}
-		}
-		return true;
-	}
-}
-registerProcessor('bssc-stereo-pcm-ring', StereoPcmRingProcessor);
-`;
+	const PCM_SAMPLE_RATE = 48000;
+	const JITTER_LEAD_SEC = 0.12;
+	const MAX_LEAD_SEC = 0.45;
+	const FADE_IN_FRAMES = 144;
 
 	let socket: WebSocket | null = null;
 	let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 	let audioCtx: AudioContext | null = null;
-	let workletNode: AudioWorkletNode | null = null;
-	let workletBlobUrl: string | null = null;
-	let setupPromise: Promise<void> | null = null;
+	let nextPlayTime = 0;
 	let active = false;
 
-	async function ensureAudioGraph() {
-		if (workletNode && audioCtx) return;
-		if (setupPromise) return setupPromise;
-		setupPromise = (async () => {
-			const ctx = new AudioContext({ sampleRate: 48000 });
-			audioCtx = ctx;
-			const blob = new Blob([WORKLET_CODE], { type: 'application/javascript' });
-			workletBlobUrl = URL.createObjectURL(blob);
-			await ctx.audioWorklet.addModule(workletBlobUrl);
-			if (!active) return;
-			const node = new AudioWorkletNode(ctx, 'bssc-stereo-pcm-ring', {
-				numberOfInputs: 0,
-				numberOfOutputs: 1,
-				outputChannelCount: [2]
-			});
-			node.connect(ctx.destination);
-			workletNode = node;
-			if (ctx.state === 'suspended') {
-				ctx.resume().catch(() => {});
+	function ensureAudioContext() {
+		if (!browser) return null;
+		if (!audioCtx) {
+			try {
+				audioCtx = new AudioContext({ sampleRate: PCM_SAMPLE_RATE });
+			} catch {
+				audioCtx = new AudioContext();
 			}
-		})();
-		return setupPromise;
+			nextPlayTime = 0;
+		}
+		if (audioCtx.state === 'suspended') {
+			audioCtx.resume().catch(() => {});
+		}
+		return audioCtx;
+	}
+
+	function schedulePcmFrame(buffer: ArrayBuffer) {
+		const ctx = ensureAudioContext();
+		if (!ctx || ctx.state !== 'running') return;
+
+		const pcm = new Int16Array(buffer);
+		const frames = pcm.length >> 1;
+		if (frames <= 0) return;
+
+		const audioBuf = ctx.createBuffer(2, frames, PCM_SAMPLE_RATE);
+		const left = audioBuf.getChannelData(0);
+		const right = audioBuf.getChannelData(1);
+
+		for (let i = 0; i < frames; i++) {
+			left[i] = pcm[i * 2] / 32768;
+			right[i] = pcm[i * 2 + 1] / 32768;
+		}
+
+		const now = ctx.currentTime;
+		const needsReanchor = nextPlayTime < now + 0.015 || nextPlayTime > now + MAX_LEAD_SEC;
+		if (needsReanchor) {
+			nextPlayTime = now + JITTER_LEAD_SEC;
+			const fadeLen = Math.min(FADE_IN_FRAMES, frames);
+			for (let i = 0; i < fadeLen; i++) {
+				const k = i / fadeLen;
+				left[i] *= k;
+				right[i] *= k;
+			}
+		}
+
+		const src = ctx.createBufferSource();
+		src.buffer = audioBuf;
+		src.connect(ctx.destination);
+		src.start(nextPlayTime);
+		nextPlayTime += audioBuf.duration;
 	}
 
 	function connectSocket() {
@@ -128,13 +84,7 @@ registerProcessor('bssc-stereo-pcm-ring', StereoPcmRingProcessor);
 
 			ws.onmessage = (event) => {
 				if (!active || !(event.data instanceof ArrayBuffer)) return;
-				if (audioCtx && audioCtx.state === 'suspended') {
-					audioCtx.resume().catch(() => {});
-				}
-				if (workletNode) {
-					const buf = event.data;
-					workletNode.port.postMessage(buf, [buf]);
-				}
+				schedulePcmFrame(event.data);
 			};
 
 			ws.onclose = () => {
@@ -157,6 +107,7 @@ registerProcessor('bssc-stereo-pcm-ring', StereoPcmRingProcessor);
 
 	function stopAll() {
 		active = false;
+		nextPlayTime = 0;
 		if (reconnectTimer) {
 			clearTimeout(reconnectTimer);
 			reconnectTimer = null;
@@ -169,30 +120,17 @@ registerProcessor('bssc-stereo-pcm-ring', StereoPcmRingProcessor);
 			}
 			socket = null;
 		}
-		if (workletNode) {
-			try {
-				workletNode.disconnect();
-			} catch {
-				// Ignore
-			}
-			workletNode = null;
-		}
 		if (audioCtx) {
 			audioCtx.close().catch(() => {});
 			audioCtx = null;
 		}
-		if (workletBlobUrl) {
-			URL.revokeObjectURL(workletBlobUrl);
-			workletBlobUrl = null;
-		}
-		setupPromise = null;
 	}
 
 	$effect(() => {
 		const shouldRun = browser && !monitorMode && enabled;
 		if (shouldRun && !active) {
 			active = true;
-			ensureAudioGraph().catch(() => {});
+			ensureAudioContext();
 			connectSocket();
 		} else if (!shouldRun && active) {
 			stopAll();

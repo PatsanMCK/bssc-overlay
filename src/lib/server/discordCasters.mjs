@@ -16,7 +16,8 @@ const AUDIO_SAMPLE_RATE = 48000;
 const AUDIO_CHANNELS = 2;
 const AUDIO_FRAME_MS = 20;
 const AUDIO_FRAME_SAMPLES = (AUDIO_SAMPLE_RATE / 1000) * AUDIO_FRAME_MS * AUDIO_CHANNELS; // 1920 Int16 samples = 3840 bytes
-const MAX_SPEAKER_BUFFER_SAMPLES = AUDIO_FRAME_SAMPLES * 15; // 300ms cap per speaker
+const PREBUFFER_SAMPLES = AUDIO_FRAME_SAMPLES * 3; // 60ms per-speaker jitter pre-buffer
+const MAX_SPEAKER_BUFFER_SAMPLES = AUDIO_FRAME_SAMPLES * 20; // 400ms cap per speaker
 
 function emptyLive(cfg = null) {
 	return {
@@ -62,6 +63,14 @@ class DiscordCastersBridge {
 			excludedUserIds: []
 		};
 		this.activeAudioStreams = new Map();
+		this.resubscribeTimers = new Map();
+		this.audioStats = {
+			packetsDecoded: 0,
+			decodeErrors: 0,
+			streamErrors: 0,
+			framesEmitted: 0,
+			lastError: null
+		};
 		this.mixTimer = null;
 		this.nextMixAtMs = 0;
 		this.silentTicks = 0;
@@ -95,10 +104,16 @@ class DiscordCastersBridge {
 		if (this.audioConsumerCount === 0) {
 			this.stopAllAudioStreams();
 		} else if (prev === 0 && this.audioMix.audioEnabled && this.connection) {
-			for (const uid of this.speakingIds) {
-				this.ensureUserAudioSubscription(uid);
-			}
+			this.syncAllMemberAudioSubscriptions();
 		}
+	}
+
+	getAudioStats() {
+		return {
+			consumers: this.audioConsumerCount,
+			activeStreams: this.activeAudioStreams.size,
+			...this.audioStats
+		};
 	}
 
 	updateAudioMix(castersSettings) {
@@ -127,10 +142,10 @@ class DiscordCastersBridge {
 
 		if (!nextEnabled) {
 			this.stopAllAudioStreams();
-		} else if (!wasEnabled && this.audioConsumerCount > 0 && this.connection) {
-			for (const uid of this.speakingIds) {
-				this.ensureUserAudioSubscription(uid);
-			}
+		} else if (this.audioConsumerCount > 0 && this.connection) {
+			this.syncAllMemberAudioSubscriptions();
+		} else if (wasEnabled) {
+			this.syncAllMemberAudioSubscriptions();
 		}
 	}
 
@@ -365,6 +380,7 @@ class DiscordCastersBridge {
 			...this.live,
 			members: nextMembers
 		};
+		this.syncAllMemberAudioSubscriptions();
 		this.emit();
 	}
 
@@ -449,6 +465,7 @@ class DiscordCastersBridge {
 			status: 'voice_connected',
 			error: null
 		};
+		this.syncAllMemberAudioSubscriptions();
 		this.emit();
 
 		connection.receiver.speaking.on('start', (userId) => {
@@ -487,6 +504,10 @@ class DiscordCastersBridge {
 			clearTimeout(this.mixTimer);
 			this.mixTimer = null;
 		}
+		for (const t of this.resubscribeTimers.values()) {
+			clearTimeout(t);
+		}
+		this.resubscribeTimers.clear();
 		this.nextMixAtMs = 0;
 		this.silentTicks = 0;
 		for (const [, entry] of this.activeAudioStreams) {
@@ -508,6 +529,46 @@ class DiscordCastersBridge {
 		this.activeAudioStreams.clear();
 	}
 
+	syncAllMemberAudioSubscriptions() {
+		if (
+			!this.connection ||
+			!this.audioMix.audioEnabled ||
+			this.audioConsumerCount <= 0 ||
+			this.audioListeners.size === 0
+		) {
+			return;
+		}
+
+		const excluded = new Set(this.audioMix.excludedUserIds);
+		const validIds = new Set();
+		for (const m of this.live.members ?? []) {
+			if (!excluded.has(m.id)) {
+				validIds.add(m.id);
+				this.ensureUserAudioSubscription(m.id);
+			}
+		}
+
+		for (const [userId, entry] of this.activeAudioStreams) {
+			if (!validIds.has(userId)) {
+				entry.closed = true;
+				this.activeAudioStreams.delete(userId);
+				try {
+					entry.stream.destroy();
+				} catch {
+					// Ignore
+				}
+				if (!entry.decoderDeleted) {
+					entry.decoderDeleted = true;
+					try {
+						entry.decoder.delete();
+					} catch {
+						// Ignore
+					}
+				}
+			}
+		}
+	}
+
 	ensureUserAudioSubscription(userId) {
 		if (
 			!this.connection ||
@@ -521,13 +582,18 @@ class DiscordCastersBridge {
 		if (this.audioMix.excludedUserIds.includes(userId)) return;
 		if (this.activeAudioStreams.has(userId)) return;
 
+		const pendingResub = this.resubscribeTimers.get(userId);
+		if (pendingResub) {
+			clearTimeout(pendingResub);
+			this.resubscribeTimers.delete(userId);
+		}
+
 		let stream;
 		let decoder;
 		try {
 			stream = this.connection.receiver.subscribe(userId, {
 				end: {
-					behavior: EndBehaviorType.AfterSilence,
-					duration: 500
+					behavior: EndBehaviorType.Manual
 				}
 			});
 			decoder = new OpusScript(AUDIO_SAMPLE_RATE, AUDIO_CHANNELS, OpusScript.Application.AUDIO);
@@ -541,11 +607,16 @@ class DiscordCastersBridge {
 			decoderDeleted: false,
 			closed: false,
 			queue: [],
-			bufferedSamples: 0
+			bufferedSamples: 0,
+			primed: false,
+			lastPacketAtMs: 0,
+			emptyTicks: 0,
+			lastL: 0,
+			lastR: 0
 		};
 		this.activeAudioStreams.set(userId, entry);
 
-		const cleanup = () => {
+		const cleanup = (err) => {
 			if (entry.closed) return;
 			entry.closed = true;
 			if (this.activeAudioStreams.get(userId) === entry) {
@@ -557,6 +628,27 @@ class DiscordCastersBridge {
 					entry.decoder.delete();
 				} catch {
 					// Ignore
+				}
+			}
+			if (err) {
+				this.audioStats.streamErrors += 1;
+				this.audioStats.lastError = err instanceof Error ? err.message : String(err);
+				if (this.audioStats.streamErrors <= 5) {
+					console.warn(`[BSSC Discord Audio] stream error for ${userId}:`, this.audioStats.lastError);
+				}
+				const stillInVc = (this.live.members ?? []).some((m) => m.id === userId);
+				if (
+					stillInVc &&
+					this.connection &&
+					this.audioMix.audioEnabled &&
+					this.audioConsumerCount > 0 &&
+					!this.audioMix.excludedUserIds.includes(userId)
+				) {
+					const t = setTimeout(() => {
+						this.resubscribeTimers.delete(userId);
+						this.ensureUserAudioSubscription(userId);
+					}, 150);
+					this.resubscribeTimers.set(userId, t);
 				}
 			}
 		};
@@ -571,19 +663,26 @@ class DiscordCastersBridge {
 				new Uint8Array(aligned.buffer).set(decoded.subarray(0, sampleCount * 2));
 				entry.queue.push(aligned);
 				entry.bufferedSamples += sampleCount;
+				entry.lastPacketAtMs = performance.now();
+				entry.emptyTicks = 0;
+				this.audioStats.packetsDecoded += 1;
 				while (entry.bufferedSamples > MAX_SPEAKER_BUFFER_SAMPLES && entry.queue.length > 1) {
 					const dropped = entry.queue.shift();
 					if (dropped) entry.bufferedSamples -= dropped.length;
 				}
 				this.startMixLoop();
-			} catch {
-				// Ignore transient DAVE / corrupted Opus frames
+			} catch (err) {
+				this.audioStats.decodeErrors += 1;
+				this.audioStats.lastError = err instanceof Error ? err.message : String(err);
+				if (this.audioStats.decodeErrors <= 5) {
+					console.warn(`[BSSC Discord Audio] decode error for ${userId}:`, this.audioStats.lastError);
+				}
 			}
 		});
 
-		stream.once('end', cleanup);
-		stream.once('close', cleanup);
-		stream.on('error', cleanup);
+		stream.once('end', () => cleanup(null));
+		stream.once('close', () => cleanup(null));
+		stream.on('error', (err) => cleanup(err));
 	}
 
 	startMixLoop() {
@@ -596,9 +695,10 @@ class DiscordCastersBridge {
 				return;
 			}
 			const hasAudio = this.mixAndEmitFrame();
-			if (hasAudio || this.activeAudioStreams.size > 0) {
+			const hasBuffered = [...this.activeAudioStreams.values()].some((e) => e.bufferedSamples > 0);
+			if (hasAudio || hasBuffered) {
 				this.silentTicks = hasAudio ? 0 : this.silentTicks + 1;
-				if (this.activeAudioStreams.size === 0 && this.silentTicks >= 10) {
+				if (!hasBuffered && this.silentTicks >= 10) {
 					return;
 				}
 				const now = performance.now();
@@ -617,12 +717,12 @@ class DiscordCastersBridge {
 		if (this.audioListeners.size === 0) return false;
 		const mix = new Float32Array(AUDIO_FRAME_SAMPLES);
 		let anyConsumed = false;
+		const now = performance.now();
 		const masterVol = this.audioMix.audioMasterVolume;
 		const perMap = this.audioMix.audioPerCaster;
 		const excluded = this.audioMix.excludedUserIds;
 
 		for (const [userId, entry] of this.activeAudioStreams) {
-			if (entry.queue.length === 0) continue;
 			const mixItem = perMap[userId];
 			const isMuted = Boolean(mixItem?.muted) || excluded.includes(userId);
 			const userGain = isMuted
@@ -630,6 +730,35 @@ class DiscordCastersBridge {
 				: (typeof mixItem?.volume === 'number' ? Math.max(0, Math.min(2, mixItem.volume)) : 1) *
 					masterVol;
 
+			if (!entry.primed) {
+				const tailReady = entry.bufferedSamples > 0 && now - entry.lastPacketAtMs >= 60;
+				if (entry.bufferedSamples >= PREBUFFER_SAMPLES || tailReady) {
+					entry.primed = true;
+				} else {
+					continue;
+				}
+			}
+
+			if (entry.bufferedSamples === 0) {
+				entry.emptyTicks += 1;
+				if (entry.emptyTicks === 1 && userGain > 0 && (entry.lastL !== 0 || entry.lastR !== 0)) {
+					const fadeFrames = 64;
+					for (let f = 0; f < fadeFrames; f++) {
+						const k = 1 - (f + 1) / fadeFrames;
+						mix[f * 2] += entry.lastL * k;
+						mix[f * 2 + 1] += entry.lastR * k;
+					}
+					anyConsumed = true;
+				}
+				entry.lastL = 0;
+				entry.lastR = 0;
+				if (entry.emptyTicks >= 2) {
+					entry.primed = false;
+				}
+				continue;
+			}
+
+			entry.emptyTicks = 0;
 			let offset = 0;
 			while (offset < AUDIO_FRAME_SAMPLES && entry.queue.length > 0) {
 				const head = entry.queue[0];
@@ -654,8 +783,13 @@ class DiscordCastersBridge {
 					offset += needed;
 				}
 			}
-			if (userGain > 0 && offset > 0) {
+			if (userGain > 0 && offset >= 2) {
+				entry.lastL = mix[offset - 2];
+				entry.lastR = mix[offset - 1];
 				anyConsumed = true;
+			} else {
+				entry.lastL = 0;
+				entry.lastR = 0;
 			}
 		}
 
@@ -672,6 +806,7 @@ class DiscordCastersBridge {
 			out[i] = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
 		}
 
+		this.audioStats.framesEmitted += 1;
 		const buf = Buffer.from(out.buffer);
 		for (const fn of this.audioListeners) {
 			try {

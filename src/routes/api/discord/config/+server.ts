@@ -8,7 +8,8 @@ export const GET: RequestHandler = async () => {
 	return json({
 		found: bridge.configFound,
 		config: bridge.getSanitizedConfig(),
-		live: bridge.getLiveState()
+		live: bridge.getLiveState(),
+		audioStats: bridge.getAudioStats()
 	});
 };
 
