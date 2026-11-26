@@ -142,7 +142,7 @@
 						<img src={overlay.p1.avatarUrl} alt={overlay.p1.name} class="res-avatar" />
 						<div>
 							<div class="res-name display">{overlay.p1.name}</div>
-							<div class="res-sub tabular">#{overlay.p1.globalRank} Global · {overlay.p1.country}</div>
+							<div class="res-sub tabular">Seed #{overlay.p1.seed} · {overlay.p1.country}</div>
 						</div>
 					</div>
 					{#if isP1Winner}
@@ -207,7 +207,7 @@
 					<div class="player-id right">
 						<div class="right-text">
 							<div class="res-name display">{overlay.p2.name}</div>
-							<div class="res-sub tabular">{overlay.p2.country} · #{overlay.p2.globalRank} Global</div>
+							<div class="res-sub tabular">{overlay.p2.country} · Seed #{overlay.p2.seed}</div>
 						</div>
 						<img src={overlay.p2.avatarUrl} alt={overlay.p2.name} class="res-avatar" />
 					</div>

@@ -332,14 +332,7 @@
 								<span class="country-chip">{overlay.p1.country}</span>
 							</div>
 							<div class="pvp-stats tabular">
-								<span>#{overlay.p1.globalRank} Global</span>
-								<span class="sep">/</span>
-								<span>#{overlay.p1.countryRank} {overlay.p1.country}</span>
-								<span class="sep">/</span>
-								<span>
-									{Math.round(overlay.p1.pp).toLocaleString()}
-									{overlay.p1.source === 'beatleader' ? 'BL pp' : 'SS pp'}
-								</span>
+								<span>Seed #{overlay.p1.seed}</span>
 							</div>
 							<div class="pvp-pips">
 								{#each pips as idx}
@@ -368,14 +361,7 @@
 								<span class="country-chip">{overlay.p2.country}</span>
 							</div>
 							<div class="pvp-stats tabular">
-								<span>#{overlay.p2.globalRank} Global</span>
-								<span class="sep">/</span>
-								<span>#{overlay.p2.countryRank} {overlay.p2.country}</span>
-								<span class="sep">/</span>
-								<span>
-									{Math.round(overlay.p2.pp).toLocaleString()}
-									{overlay.p2.source === 'beatleader' ? 'BL pp' : 'SS pp'}
-								</span>
+								<span>Seed #{overlay.p2.seed}</span>
 							</div>
 							<div class="pvp-pips">
 								{#each pips as idx}
@@ -565,8 +551,7 @@
 		gap: 10px;
 	}
 
-	.lt-sep,
-	.sep {
+	.lt-sep {
 		color: rgba(255, 255, 255, 0.3);
 	}
 

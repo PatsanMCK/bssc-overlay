@@ -70,16 +70,12 @@
 						<span class="champion-badge display">Match Winner</span>
 					{:else if seriesWinner === 'p2'}
 						<span class="runner-badge">Finalist</span>
-					{:else}
-						<span class="runner-badge">Seed #{overlay.p1.seed}</span>
 					{/if}
 					<span class="country-chip">{overlay.p1.country}</span>
 				</div>
 				<h1 class="hero-name display">{overlay.p1.name}</h1>
 				<div class="hero-meta tabular">
-					<span>#{overlay.p1.globalRank} Global</span>
-					<span class="sep">/</span>
-					<span>{Math.round(overlay.p1.pp).toLocaleString()} pp</span>
+					<span>Seed #{overlay.p1.seed}</span>
 				</div>
 			</div>
 			<div class="hero-pips">
@@ -123,15 +119,11 @@
 						<span class="champion-badge display">Match Winner</span>
 					{:else if seriesWinner === 'p1'}
 						<span class="runner-badge">Finalist</span>
-					{:else}
-						<span class="runner-badge">Seed #{overlay.p2.seed}</span>
 					{/if}
 				</div>
 				<h1 class="hero-name display right">{overlay.p2.name}</h1>
 				<div class="hero-meta tabular right">
-					<span>{Math.round(overlay.p2.pp).toLocaleString()} pp</span>
-					<span class="sep">/</span>
-					<span>#{overlay.p2.globalRank} Global</span>
+					<span>Seed #{overlay.p2.seed}</span>
 				</div>
 			</div>
 			<div class="hero-avatar">

@@ -34,11 +34,7 @@
 				<span class="country-tag">{p1.country}</span>
 			</div>
 			<div class="stat-line tabular">
-				<span>#{p1.globalRank} Global</span>
-				<span class="sep">/</span>
-				<span>#{p1.countryRank} {p1.country}</span>
-				<span class="sep">/</span>
-				<span>{Math.round(p1.pp).toLocaleString()} pp</span>
+				<span>Seed #{p1.seed}</span>
 			</div>
 		</div>
 		<div class="score-block">
@@ -82,11 +78,7 @@
 				<span class="player-name display">{p2.name}</span>
 			</div>
 			<div class="stat-line tabular right">
-				<span>{Math.round(p2.pp).toLocaleString()} pp</span>
-				<span class="sep">/</span>
-				<span>#{p2.countryRank} {p2.country}</span>
-				<span class="sep">/</span>
-				<span>#{p2.globalRank} Global</span>
+				<span>Seed #{p2.seed}</span>
 			</div>
 		</div>
 		<div class="avatar-frame">
@@ -207,10 +199,6 @@
 
 	.stat-line.right {
 		justify-content: flex-end;
-	}
-
-	.sep {
-		color: rgba(255, 255, 255, 0.25);
 	}
 
 	.score-block {
