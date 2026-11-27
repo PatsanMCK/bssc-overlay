@@ -1986,7 +1986,7 @@
 			</div>
 			<div>
 				<div class="brand-title display">BSSC Control Desk</div>
-				<div class="brand-sub">Beat Saber Saba Cup · Live Broadcast Operator</div>
+				<div class="brand-sub">Live Broadcast Operator</div>
 			</div>
 		</div>
 
@@ -2266,7 +2266,7 @@
 										<div class="step-chosen">{chosenMap}</div>
 									{:else if isActive}
 										<div class="step-now">
-											{sync.state.draftFlow.awaitingMapPlay ? 'Hidden · awaiting Map Played' : 'Active step'}
+											{sync.state.draftFlow.awaitingMapPlay ? 'Hidden (awaiting Map Played)' : 'Active step'}
 										</div>
 									{/if}
 								</div>
@@ -2357,7 +2357,7 @@
 										{/if}
 									</div>
 									<div class="row-sub">
-										{map.songAuthorName} · Mapped by {map.levelAuthorName} · {Math.round(map.bpm)} BPM · {map.nps} NPS
+										{map.songAuthorName} — Mapped by {map.levelAuthorName} ({Math.round(map.bpm)} BPM / {map.nps} NPS)
 									</div>
 								</div>
 
@@ -3587,7 +3587,7 @@
 
 						<p class="muted">
 							{#if bkCredsSavedAt}
-								Saved to <code>beatkhana.config.json</code> at {bkCredsSavedAt}. ·
+								Saved to <code>beatkhana.config.json</code> at {bkCredsSavedAt}.
 							{/if}
 							BeatKhana! OAuth Redirect URI: <code>{bkRedirectUri}</code> · Required scopes:
 							<code>{sync.state.beatkhana.oauthScopes}</code>
@@ -3904,7 +3904,7 @@
 					</div>
 
 					<!-- Casters Scene Copy -->
-					<div class="form-grid" style="margin-top: 14px;">
+					<div class="grid-2">
 						<label class="field">
 							<span>Casters Scene Headline</span>
 							<input
@@ -3952,7 +3952,7 @@
 							{/if}
 						</div>
 
-						<div class="form-grid">
+						<div class="grid-2">
 							<label class="field">
 								<span>Protect Text Channel ID</span>
 								<input
@@ -4013,7 +4013,7 @@
 					<iframe src="/overlay?monitor=1" title="Live BSSC Overlay Preview"></iframe>
 				</div>
 				<div class="monitor-foot">
-					<span>1920 × 1080 · Live WebSocket mirror</span>
+					<span>1920 × 1080 / Live WebSocket mirror</span>
 					<a href="/overlay" target="_blank" rel="noreferrer">Pop out</a>
 				</div>
 			</aside>
@@ -4131,9 +4131,24 @@
 			color 140ms ease;
 	}
 
-	.btn:hover {
+	.btn:hover:not(:disabled) {
 		background: #1c1c1c;
-		border-color: #ffffff;
+		border-color: var(--line-strong);
+	}
+
+	.btn:focus-visible,
+	.scene-btn:focus-visible {
+		outline: 2px solid var(--line-strong);
+		outline-offset: 2px;
+	}
+
+	.btn:active:not(:disabled) {
+		transform: translateY(1px);
+	}
+
+	.btn:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
 	}
 
 	.btn.primary {
@@ -4330,9 +4345,8 @@
 
 	/* Match Flow Box */
 	.flow-box {
-		border: 1.5px solid rgba(255, 255, 255, 0.24);
-		background: #000000;
-		padding: 16px;
+		border-top: 1px solid var(--line-subtle);
+		padding-top: 16px;
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
@@ -4782,16 +4796,16 @@
 		font-size: 14px;
 	}
 
-	input:focus,
-	select:focus {
-		outline: none;
-		border-color: #ffffff;
+	input:focus-visible,
+	select:focus-visible {
+		outline: 2px solid var(--line-strong);
+		outline-offset: 1px;
+		border-color: var(--line-strong);
 	}
 
 	.player-editor {
-		border: 1.5px solid rgba(255, 255, 255, 0.24);
-		padding: 16px;
-		background: #000000;
+		border-top: 1px solid var(--line-subtle);
+		padding-top: 16px;
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
@@ -4959,18 +4973,17 @@
 	}
 
 	.bk-auth-box {
-		border: 1.5px solid rgba(255, 255, 255, 0.2);
-		background: #000000;
-		padding: 16px;
+		border-top: 1px solid var(--line-subtle);
+		padding-top: 16px;
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
 	}
 
 	input[type='password'] {
-		background: #000000;
-		color: #ffffff;
-		border: 1.5px solid rgba(255, 255, 255, 0.3);
+		background: var(--bg-ground);
+		color: var(--ink-primary);
+		border: 1.5px solid var(--line-mid);
 		padding: 8px 10px;
 		font-family: var(--font-body);
 		font-size: 14px;
@@ -5150,11 +5163,17 @@
 		font-variant-numeric: tabular-nums;
 	}
 
+	.corner-offset:focus-within {
+		border-color: var(--line-strong);
+		outline: 2px solid var(--line-strong);
+		outline-offset: 2px;
+	}
+
 	.corner-offset input {
 		width: 58px;
 		background: transparent;
 		border: none;
-		color: #ffffff;
+		color: var(--ink-primary);
 		padding: 5px 2px;
 		font-size: 12px;
 		font-family: inherit;

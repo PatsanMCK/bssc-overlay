@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getVisibleCasters } from '$lib/casters';
+	import BroadcastTopBar from './BroadcastTopBar.svelte';
 	import type { DiscordCastersLive, OverlayState } from '$lib/types';
 
 	let {
@@ -21,21 +22,11 @@
 	</div>
 
 	<!-- Top Broadcast Band -->
-	<header class="top-bar">
-		<div class="brand-lockup">
-			<div class="logo-box">
-				<img src="/saba-mark-black.png" alt="BSSC Logo" />
-			</div>
-			<div class="brand-text">
-				<span class="brand-full display">{overlay.tournamentName}</span>
-			</div>
-		</div>
-
-		<div class="round-pill">
-			<span class="round-label display">{overlay.roundName}</span>
-			<span class="round-bo display tabular">Bo{overlay.bestOf}</span>
-		</div>
-	</header>
+	<BroadcastTopBar
+		tournamentName={overlay.tournamentName}
+		roundName={overlay.roundName}
+		bestOf={overlay.bestOf}
+	/>
 
 	<!-- Title Band -->
 	<div class="title-band">
@@ -131,67 +122,6 @@
 		background: rgba(255, 255, 255, 0.08);
 	}
 
-	/* Top Bar */
-	.top-bar {
-		position: relative;
-		z-index: 2;
-		height: 108px;
-		padding: 0 56px;
-		border-bottom: 2px solid #ffffff;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		background: #000000;
-	}
-
-	.brand-lockup {
-		display: flex;
-		align-items: center;
-		gap: 20px;
-	}
-
-	.logo-box {
-		width: 58px;
-		height: 58px;
-		background: #ffffff;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-	}
-
-	.logo-box img {
-		width: 44px;
-		height: auto;
-	}
-
-	.brand-full {
-		font-size: 22px;
-		font-weight: 900;
-		letter-spacing: -0.02em;
-	}
-
-	.round-pill {
-		display: flex;
-		align-items: center;
-		gap: 16px;
-		border: 2px solid #ffffff;
-		padding: 10px 20px;
-		background: #000000;
-	}
-
-	.round-label {
-		font-size: 16px;
-		font-weight: 700;
-	}
-
-	.round-bo {
-		font-size: 15px;
-		font-weight: 900;
-		background: #ffffff;
-		color: #000000;
-		padding: 4px 10px;
-	}
-
 	/* Title Band */
 	.title-band {
 		position: relative;
@@ -245,7 +175,7 @@
 			background 180ms var(--ease-snap),
 			transform 180ms var(--ease-snap),
 			box-shadow 180ms var(--ease-snap);
-		animation: cardIn 420ms var(--ease-out) both;
+		animation: cardIn 420ms var(--ease-snap) both;
 		animation-delay: var(--stagger);
 	}
 
@@ -341,7 +271,7 @@
 		font-size: 24px;
 		font-weight: 900;
 		line-height: 1.15;
-		color: rgba(255, 255, 255, 0.44);
+		color: var(--ink-secondary);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -359,7 +289,7 @@
 	.caster-handle {
 		font-size: 14px;
 		font-weight: 500;
-		color: rgba(255, 255, 255, 0.28);
+		color: var(--ink-muted);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;

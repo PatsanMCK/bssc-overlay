@@ -55,7 +55,11 @@
 		if (swapTimer) clearTimeout(swapTimer);
 		if (endTimer) clearTimeout(endTimer);
 
-		if (style === 'cut') {
+		const prefersReducedMotion =
+			typeof window !== 'undefined' &&
+			window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+		if (style === 'cut' || prefersReducedMotion) {
 			transitionActive = false;
 			displayedScene = targetScene;
 			return;

@@ -12,7 +12,7 @@
 			</div>
 			<div>
 				<h1 class="display">Beat Saber Saba Cup</h1>
-				<p class="sub">BSSC Broadcast Overlay System · 1920×1080</p>
+				<p class="sub">BSSC Broadcast Overlay System (1920×1080)</p>
 			</div>
 		</div>
 
@@ -31,7 +31,7 @@
 		<div class="hub-notes">
 			<div class="note-row">
 				<span class="note-k">Scenes</span>
-				<span class="note-v">Waiting · Map Pool (Picks / Bans / Protects) · Map Preview · Gameplay · Map End · Match End</span>
+				<span class="note-v">Waiting / Map Pool (Picks, Bans, Protects) / Map Preview / Gameplay / Map End / Match End</span>
 			</div>
 			<div class="note-row">
 				<span class="note-k">Local Previews</span>
@@ -56,7 +56,7 @@
 		width: 100%;
 		max-width: 780px;
 		border: 2px solid #ffffff;
-		background: #080808;
+		background: var(--bg-ground);
 		padding: 40px;
 		display: flex;
 		flex-direction: column;
@@ -68,7 +68,7 @@
 		align-items: center;
 		gap: 24px;
 		padding-bottom: 28px;
-		border-bottom: 1.5px solid rgba(255, 255, 255, 0.24);
+		border-bottom: 1.5px solid var(--line-mid);
 	}
 
 	.mark-box {
@@ -107,7 +107,7 @@
 	.hub-btn {
 		text-decoration: none;
 		color: #ffffff;
-		border: 2px solid rgba(255, 255, 255, 0.45);
+		border: 2px solid var(--line-bold);
 		padding: 24px;
 		display: flex;
 		flex-direction: column;
@@ -121,7 +121,7 @@
 
 	.hub-btn:hover {
 		border-color: #ffffff;
-		background: #141414;
+		background: var(--bg-elevated);
 	}
 
 	.hub-btn:focus-visible {
@@ -151,7 +151,7 @@
 	}
 
 	.hub-notes {
-		border-top: 1px solid rgba(255, 255, 255, 0.2);
+		border-top: 1px solid var(--line-subtle);
 		padding-top: 22px;
 		display: flex;
 		flex-direction: column;

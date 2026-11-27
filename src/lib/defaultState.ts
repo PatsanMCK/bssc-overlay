@@ -179,7 +179,7 @@ export function createDefaultState(): OverlayState {
 		activeMapId: sampleMap.id,
 		waiting: {
 			headline: 'Next Match',
-			ticker: 'Beat Saber Saba Cup — Stand by for live match broadcast',
+			ticker: 'Beat Saber Saba Cup: Stand by for live match broadcast',
 			countdown: {
 				remainingSeconds: 300,
 				running: false,

@@ -53,7 +53,7 @@
 
 <section class="matchend-scene">
 	<!-- Top Match Result Hero Banner -->
-	<header class="match-hero anim-down">
+	<header class="match-hero">
 		<!-- Left: Player 1 -->
 		<div
 			class="hero-player p1"
@@ -146,7 +146,7 @@
 				{@const p1Won = item.winner === 'p1'}
 				{@const p2Won = item.winner === 'p2'}
 				<article
-					class="overview-row anim-row"
+					class="overview-row"
 					class:p1-won={p1Won}
 					class:p2-won={p2Won}
 					style="--stagger: {idx * 75}ms"
@@ -223,7 +223,7 @@
 	</main>
 
 	<!-- Bottom Series Aggregate Bar -->
-	<footer class="summary-bar anim-up tabular">
+	<footer class="summary-bar tabular">
 		<div class="agg-group left">
 			<div class="agg-item">
 				<span class="agg-val display">{aggregates.p1AvgAcc.toFixed(2)}%</span>
@@ -802,58 +802,4 @@
 		width: auto;
 	}
 
-	/* Animations */
-	.anim-down {
-		animation: slideDown 460ms var(--ease-snap) both;
-	}
-
-	.anim-row {
-		animation: rowEnter 460ms var(--ease-snap) both;
-		animation-delay: var(--stagger, 0ms);
-	}
-
-	.anim-up {
-		animation: slideUp 480ms var(--ease-snap) 160ms both;
-	}
-
-	@keyframes slideDown {
-		from {
-			opacity: 0;
-			transform: translateY(-20px);
-		}
-		to {
-			opacity: 1;
-			transform: translateY(0);
-		}
-	}
-
-	@keyframes rowEnter {
-		from {
-			opacity: 0;
-			transform: translateY(16px);
-		}
-		to {
-			opacity: 1;
-			transform: translateY(0);
-		}
-	}
-
-	@keyframes slideUp {
-		from {
-			opacity: 0;
-			transform: translateY(20px);
-		}
-		to {
-			opacity: 1;
-			transform: translateY(0);
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.anim-down,
-		.anim-row,
-		.anim-up {
-			animation: none;
-		}
-	}
 </style>

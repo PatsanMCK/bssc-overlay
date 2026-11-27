@@ -246,9 +246,9 @@
 
 					<div class="telemetry-row tabular">
 						<span>{Math.round(map.bpm)} BPM</span>
-						<span class="dot">·</span>
+						<span class="telemetry-sep" aria-hidden="true">/</span>
 						<span>{map.nps.toFixed(2)} NPS</span>
-						<span class="dot">·</span>
+						<span class="telemetry-sep" aria-hidden="true">/</span>
 						<span>{formatDuration(map.duration)}</span>
 					</div>
 
@@ -259,19 +259,19 @@
 								<svg class="shield-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
 									<path d="M8 1L2 3.5V8c0 3.7 2.6 6.5 6 7.5 3.4-1 6-3.8 6-7.5V3.5L8 1z" />
 								</svg>
-								<span>Protected · {protector.name}</span>
+								<span>Protected: {protector.name}</span>
 							</div>
 						{/if}
 
 						{#if map.status === 'picked' && actor}
 							<div class="badge pick-badge {map.actionedBy}">
 								<img src={actor.avatarUrl} alt="" class="badge-pfp" />
-								<span>Picked · {actor.name}</span>
+								<span>Picked: {actor.name}</span>
 							</div>
 						{:else if map.status === 'banned' && actor}
 							<div class="badge ban-badge {map.actionedBy}">
 								<img src={actor.avatarUrl} alt="" class="badge-pfp" />
-								<span>Banned · {actor.name}</span>
+								<span>Banned: {actor.name}</span>
 							</div>
 						{:else if map.status === 'tiebreaker'}
 							<div class="badge tb-badge">
@@ -285,7 +285,7 @@
 
 						{#if winnerPlayer}
 							<div class="badge winner-badge {map.winner}">
-								<span>Won · {winnerPlayer.name}</span>
+								<span>Won: {winnerPlayer.name}</span>
 							</div>
 						{/if}
 					</div>
@@ -942,7 +942,7 @@
 	.protect-badge {
 		background: rgba(201, 151, 46, 0.18);
 		border: 1.5px solid var(--accent-protect);
-		color: #f2cf7e;
+		color: var(--ink-protect);
 	}
 
 	.pick-badge {

@@ -1,5 +1,5 @@
 :root {
-	/* BSSC monochrome core (from New Project.png & BSSC_QUALIFIERS.bplist) */
+	/* BSSC monochrome core */
 	--bg-ground: #000000;
 	--bg-plate: #0d0d0d;
 	--bg-elevated: #141414;
@@ -7,17 +7,20 @@
 
 	--ink-primary: #ffffff;
 	--ink-secondary: #b8b8b8;
-	--ink-muted: #787878;
+	--ink-muted: #8c8c8c;
 	--ink-on-invert: #000000;
+	--ink-protect: #f2cf7e;
+	--ink-danger: #f08e8e;
 
 	--line-strong: #ffffff;
+	--line-bold: rgba(255, 255, 255, 0.45);
 	--line-mid: rgba(255, 255, 255, 0.28);
 	--line-subtle: rgba(255, 255, 255, 0.14);
 
 	/* Minimal semantic accents (badges & player edges only) */
 	--accent-p1: #c82838;
 	--accent-p2: #2864c8;
-	--accent-pick: #1f8a65;
+	--accent-pick: #157a54;
 	--accent-ban: #b83232;
 	--accent-protect: #c9972e;
 
@@ -57,7 +60,7 @@ body {
 	font-family: var(--font-display);
 }
 
-/* Broadcast outlined lettering echoing BSSC_QUALIFIERS.bplist */
+/* Broadcast outlined lettering */
 .stroke-text-white {
 	color: transparent;
 	-webkit-text-stroke: 2px #ffffff;

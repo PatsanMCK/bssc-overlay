@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import BroadcastTopBar from './BroadcastTopBar.svelte';
 	import type { OverlayState } from '$lib/types';
 
 	let { state: overlay }: { state: OverlayState } = $props();
@@ -39,21 +40,11 @@
 	</div>
 
 	<!-- Top Broadcast Band -->
-	<header class="top-bar anim-in" style="--d: 0ms">
-		<div class="brand-lockup">
-			<div class="logo-box">
-				<img src="/saba-mark-black.png" alt="BSSC Logo" />
-			</div>
-			<div class="brand-text">
-				<span class="brand-full display">{overlay.tournamentName}</span>
-			</div>
-		</div>
-
-		<div class="round-pill">
-			<span class="round-label display">{overlay.roundName}</span>
-			<span class="round-bo display tabular">Bo{overlay.bestOf}</span>
-		</div>
-	</header>
+	<BroadcastTopBar
+		tournamentName={overlay.tournamentName}
+		roundName={overlay.roundName}
+		bestOf={overlay.bestOf}
+	/>
 
 	<!-- Main Head-to-Head Stage -->
 	<main class="matchup-stage">
@@ -61,7 +52,7 @@
 		<div class="vs-backdrop display stroke-text-white anim-vs" aria-hidden="true">VS</div>
 
 		<!-- Player 1 Column -->
-		<article class="player-panel p1 anim-left" style="--d: 100ms">
+		<article class="player-panel p1">
 			<div class="side-tag p1-tag">
 				<span class="side-dot p1-dot"></span>
 				<span>Seed #{overlay.p1.seed}</span>
@@ -94,7 +85,7 @@
 		</article>
 
 		<!-- Center VS Seal -->
-		<div class="center-seal anim-in" style="--d: 180ms">
+		<div class="center-seal">
 			<div class="seal-card">
 				<span class="seal-heading">{overlay.waiting.headline}</span>
 				<div class="seal-vs display">VS</div>
@@ -103,7 +94,7 @@
 		</div>
 
 		<!-- Player 2 Column -->
-		<article class="player-panel p2 anim-right" style="--d: 100ms">
+		<article class="player-panel p2">
 			<div class="side-tag p2-tag right">
 				<span class="country-chip">{overlay.p2.country}</span>
 				<span>Seed #{overlay.p2.seed}</span>
@@ -137,7 +128,7 @@
 	</main>
 
 	<!-- Bottom Countdown & Status Bar -->
-	<footer class="bottom-dock anim-up" style="--d: 220ms">
+	<footer class="bottom-dock">
 		<div class="countdown-zone">
 			<div class="countdown-meta">
 				<span class="live-square" class:running={overlay.waiting.countdown.running}></span>
@@ -189,73 +180,6 @@
 		width: 2px;
 		background: rgba(255, 255, 255, 0.14);
 		transform: translateX(-50%);
-	}
-
-	/* === TOP BAR === */
-	.top-bar {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 0 56px;
-		border-bottom: 2px solid #ffffff;
-		background: #000000;
-		z-index: 5;
-	}
-
-	.brand-lockup {
-		display: flex;
-		align-items: center;
-		gap: 22px;
-	}
-
-	.logo-box {
-		width: 68px;
-		height: 68px;
-		background: #ffffff;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-	}
-
-	.logo-box img {
-		width: 50px;
-		height: auto;
-		display: block;
-	}
-
-	.brand-text {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-	}
-
-	.brand-full {
-		font-size: 28px;
-		font-weight: 900;
-		letter-spacing: 0.02em;
-		line-height: 1.05;
-	}
-
-	.round-pill {
-		display: flex;
-		align-items: stretch;
-		border: 2px solid #ffffff;
-	}
-
-	.round-label {
-		padding: 12px 24px;
-		font-size: 20px;
-		font-weight: 700;
-		background: #000000;
-		color: #ffffff;
-	}
-
-	.round-bo {
-		padding: 12px 22px;
-		font-size: 20px;
-		font-weight: 900;
-		background: #ffffff;
-		color: #000000;
 	}
 
 	/* === MATCHUP STAGE === */
@@ -570,73 +494,9 @@
 		text-align: center;
 	}
 
-	/* === ENTRANCE & AMBIENT ANIMATIONS === */
-	.anim-in {
-		animation: fadeSlideDown 520ms var(--ease-snap) both;
-		animation-delay: var(--d, 0ms);
-	}
-
-	.anim-left {
-		animation: slideInLeft 620ms var(--ease-snap) both;
-		animation-delay: var(--d, 0ms);
-	}
-
-	.anim-right {
-		animation: slideInRight 620ms var(--ease-snap) both;
-		animation-delay: var(--d, 0ms);
-	}
-
-	.anim-up {
-		animation: fadeSlideUp 560ms var(--ease-snap) both;
-		animation-delay: var(--d, 0ms);
-	}
-
+	/* === AMBIENT ANIMATIONS === */
 	.anim-vs {
 		animation: vsZoom 800ms var(--ease-snap) both;
-	}
-
-	@keyframes fadeSlideDown {
-		from {
-			opacity: 0;
-			transform: translateY(-24px);
-		}
-		to {
-			opacity: 1;
-			transform: translateY(0);
-		}
-	}
-
-	@keyframes fadeSlideUp {
-		from {
-			opacity: 0;
-			transform: translateY(28px);
-		}
-		to {
-			opacity: 1;
-			transform: translateY(0);
-		}
-	}
-
-	@keyframes slideInLeft {
-		from {
-			opacity: 0;
-			transform: translateX(-48px);
-		}
-		to {
-			opacity: 1;
-			transform: translateX(0);
-		}
-	}
-
-	@keyframes slideInRight {
-		from {
-			opacity: 0;
-			transform: translateX(48px);
-		}
-		to {
-			opacity: 1;
-			transform: translateX(0);
-		}
 	}
 
 	@keyframes vsZoom {
@@ -670,10 +530,6 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.anim-in,
-		.anim-left,
-		.anim-right,
-		.anim-up,
 		.anim-vs,
 		.seal-frog,
 		.live-square.running {

@@ -1,22 +1,23 @@
-# BSSC — Beat Saber Saba Cup Overlay Design System
+---
+name: bssc-broadcast-overlay
+description: Beat Saber Saba Cup (BSSC) 1920x1080 broadcast overlay and live operator control desk design contract.
+---
 
-## 1. Visual Direction
-Stark Swiss esports broadcast derived directly from `New Project.png` (minimalist white frog mark on pure `#000000`) and `BSSC_QUALIFIERS.bplist` (bold extended outlined geometric display type).
+# BSSC Broadcast Overlay Design System
 
-- **Ground & Contrast:** True `#000000` broadcast ground and `#FFFFFF` inverted plates. No slate/navy dark mode, no background gradients, no glassmorphic blur blobs, no decorative glow orbs.
-- **Hierarchy:** Sharp 1px–3px architectural rules, solid black/white inversions, oversized hollow stroked display numerals/monograms, and clean typographic scale jumps.
-- **Minimal Semantic Accents (Badges & Side Edges Only):**
-  - `--accent-p1`: `#C82838` (Player 1 / Left Saber crimson)
-  - `--accent-p2`: `#2864C8` (Player 2 / Right Saber cobalt)
-  - `--accent-pick`: `#1F8A65` (Map Pick emerald-teal)
-  - `--accent-ban`: `#B83232` (Map Ban muted crimson + monochrome diagonal hatch)
-  - `--accent-protect`: `#C9972E` (Map Protect warm gold shield)
+## Core Aesthetic & Geometry
+- **Monochrome Broadcast Architecture:** Pure black (`#000000`) and deep charcoal (`#0d0d0d`, `#141414`) plates with high-contrast white (`#ffffff`) typography and crisp geometric borders (`0px`–`2px` radius).
+- **Stage Geometry (Fixed):** `1920x1080` canvas; ChroViewer dual-POV replay tiles locked at `STAGE_WIDTH = 1840`, `STAGE_HEIGHT = 510`, `TILE_WIDTH = 906`, `TILE_HEIGHT = 510`, `TILE_GAP = 28`.
+- **Semantic Accents (Badges & Player Edges Only):**
+  - P1: `#c82838`
+  - P2: `#2864c8`
+  - Pick: `#157a54` (WCAG AA `>= 4.5:1` with `#ffffff` text)
+  - Ban: `#b83232`
+  - Protect: `#c9972e` (with `#f2cf7e` ink on dark surfaces)
 
-## 2. Typography
-- **Display (`--font-display`):** `Unbounded` (500, 700, 900) — wide geometric broadcast face echoing the tournament's `QUALIFIERS` cover art; native Latin + Cyrillic support.
-- **Body & Telemetry (`--font-body`):** `Golos Text` (400, 500, 600, 700) — crisp grotesque with `font-variant-numeric: tabular-nums` for scores, accuracies, countdowns, and control desk controls.
-
-## 3. Canvas & Motion
-- **Native Resolution:** Fixed `1920x1080` broadcast stage that scales uniformly in preview browsers while rendering 1:1 in OBS Browser Source.
-- **Transitions:** Saba Stinger (split monochrome shutters + centered scaling/inverting frog mark swap at midpoint), Shutter Wipe, or Instant Cut.
-- **Reduced Motion:** Honors `prefers-reduced-motion: reduce`.
+## Design Tokens (`src/app.css`)
+- **Surfaces:** `--bg-ground` (`#000000`), `--bg-plate` (`#0d0d0d`), `--bg-elevated` (`#141414`), `--bg-invert` (`#ffffff`)
+- **Ink (WCAG AA >= 4.5:1 on `#0d0d0d` & `#141414`):** `--ink-primary` (`#ffffff`), `--ink-secondary` (`#b8b8b8`), `--ink-muted` (`#8c8c8c`), `--ink-on-invert` (`#000000`), `--ink-protect` (`#f2cf7e`), `--ink-danger` (`#f08e8e`)
+- **Lines:** `--line-strong` (`#ffffff`), `--line-bold` (`rgba(255, 255, 255, 0.45)`), `--line-mid` (`rgba(255, 255, 255, 0.28)`), `--line-subtle` (`rgba(255, 255, 255, 0.14)`)
+- **Typography:** `--font-display` (`Unbounded`), `--font-body` (`Golos Text`)
+- **Motion:** `--ease-snap` (`cubic-bezier(0.16, 1, 0.3, 1)`), `--ease-slam` (`cubic-bezier(0.22, 1, 0.36, 1)`), plus full `prefers-reduced-motion: reduce` support.

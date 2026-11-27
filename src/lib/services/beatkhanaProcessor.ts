@@ -1081,7 +1081,7 @@ export function applyBeatKhanaOverlayToState(
 				draft.draftFlow.steps = [...leadingProtects, ...bkSteps];
 				draft.draftFlow.presetId = 'beatkhana';
 				draft.draftFlow.flowName = bkFlowRecord?.flowName
-					? `BeatKhana! · ${String(bkFlowRecord.flowName)}`
+					? `BeatKhana! / ${String(bkFlowRecord.flowName)}`
 					: 'BeatKhana! Match Flow';
 				draft.draftFlow.flipped = false;
 				draft.draftFlow.bkFlowSignature = sig;

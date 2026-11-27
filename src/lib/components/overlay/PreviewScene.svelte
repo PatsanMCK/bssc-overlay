@@ -260,7 +260,7 @@
 			<div class="showcase-layer">
 				<!-- LEFT: MAP CARD -->
 				{#if selectedMap}
-					<article class="showcase-map anim-left">
+					<article class="showcase-map">
 						<div class="smap-header">
 							<span class="smap-kicker display">Up Next</span>
 							<div class="smap-badges">
@@ -312,7 +312,7 @@
 				{/if}
 
 				<!-- RIGHT: PLAYER VS PLAYER -->
-				<aside class="showcase-pvp anim-right">
+				<aside class="showcase-pvp">
 					<div class="pvp-header">
 						<div class="pvp-brand">
 							<img src="/saba-mark-black.png" alt="BSSC" />
@@ -916,13 +916,6 @@
 	}
 
 	/* Animations */
-	.anim-left {
-		animation: slideInLeft 620ms var(--ease-snap) both;
-	}
-
-	.anim-right {
-		animation: slideInRight 620ms var(--ease-snap) 90ms both;
-	}
 
 	@keyframes ltSlide {
 		from {
@@ -946,33 +939,9 @@
 		}
 	}
 
-	@keyframes slideInLeft {
-		from {
-			opacity: 0;
-			transform: translateX(-44px);
-		}
-		to {
-			opacity: 1;
-			transform: translateX(0);
-		}
-	}
-
-	@keyframes slideInRight {
-		from {
-			opacity: 0;
-			transform: translateX(44px);
-		}
-		to {
-			opacity: 1;
-			transform: translateX(0);
-		}
-	}
-
 	@media (prefers-reduced-motion: reduce) {
 		.lower-third,
 		.preview-bug,
-		.anim-left,
-		.anim-right,
 		.preview-video {
 			animation: none;
 			transition: none;

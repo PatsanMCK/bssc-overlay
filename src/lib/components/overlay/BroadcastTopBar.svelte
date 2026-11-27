@@ -1,0 +1,96 @@
+<script lang="ts">
+	interface Props {
+		tournamentName: string;
+		roundName: string;
+		bestOf: number;
+	}
+
+	let { tournamentName, roundName, bestOf }: Props = $props();
+</script>
+
+<header class="top-bar">
+	<div class="brand-lockup">
+		<div class="logo-box">
+			<img src="/saba-mark-black.png" alt="BSSC Logo" />
+		</div>
+		<div class="brand-text">
+			<span class="brand-full display">{tournamentName}</span>
+		</div>
+	</div>
+
+	<div class="round-pill">
+		<span class="round-label display">{roundName}</span>
+		<span class="round-bo display tabular">Bo{bestOf}</span>
+	</div>
+</header>
+
+<style>
+	.top-bar {
+		position: relative;
+		z-index: 5;
+		height: 112px;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 0 56px;
+		border-bottom: 2px solid var(--line-strong);
+		background: var(--bg-ground);
+	}
+
+	.brand-lockup {
+		display: flex;
+		align-items: center;
+		gap: 22px;
+	}
+
+	.logo-box {
+		width: 68px;
+		height: 68px;
+		background: var(--bg-invert);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.logo-box img {
+		width: 50px;
+		height: auto;
+		display: block;
+	}
+
+	.brand-text {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.brand-full {
+		font-size: 28px;
+		font-weight: 900;
+		letter-spacing: 0.02em;
+		line-height: 1.05;
+		color: var(--ink-primary);
+	}
+
+	.round-pill {
+		display: flex;
+		align-items: stretch;
+		border: 2px solid var(--line-strong);
+	}
+
+	.round-label {
+		padding: 12px 24px;
+		font-size: 20px;
+		font-weight: 700;
+		background: var(--bg-ground);
+		color: var(--ink-primary);
+	}
+
+	.round-bo {
+		padding: 12px 22px;
+		font-size: 20px;
+		font-weight: 900;
+		background: var(--bg-invert);
+		color: var(--ink-on-invert);
+	}
+</style>

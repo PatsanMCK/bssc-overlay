@@ -7,7 +7,7 @@ function s(actor: PlayerSlot | null, action: DraftActionType): DraftFlowStep {
 export const DRAFT_FLOW_PRESETS: DraftFlowPreset[] = [
 	{
 		id: 'bo5-7maps',
-		name: 'Bo5 · 7 Maps (Protect / Ban / Pick / TB)',
+		name: 'Bo5: 7 Maps (Protect / Ban / Pick / TB)',
 		bestOf: 5,
 		recommendedMaps: 7,
 		description: 'P1/P2 Protect → P1/P2 Ban → P2/P1/P2/P1 Pick → Tiebreaker',
@@ -25,7 +25,7 @@ export const DRAFT_FLOW_PRESETS: DraftFlowPreset[] = [
 	},
 	{
 		id: 'bo5-5maps',
-		name: 'Bo5 · 5 Maps (Protect / Pick / TB)',
+		name: 'Bo5: 5 Maps (Protect / Pick / TB)',
 		bestOf: 5,
 		recommendedMaps: 5,
 		description: 'P1/P2 Protect → P2/P1/P2/P1 Pick → Tiebreaker (fits 5-map pools)',
@@ -41,7 +41,7 @@ export const DRAFT_FLOW_PRESETS: DraftFlowPreset[] = [
 	},
 	{
 		id: 'bo3-5maps',
-		name: 'Bo3 · 5 Maps (Ban / Pick / TB)',
+		name: 'Bo3: 5 Maps (Ban / Pick / TB)',
 		bestOf: 3,
 		recommendedMaps: 5,
 		description: 'P1/P2 Ban → P2/P1 Pick → Tiebreaker',
@@ -55,7 +55,7 @@ export const DRAFT_FLOW_PRESETS: DraftFlowPreset[] = [
 	},
 	{
 		id: 'bo7-9maps',
-		name: 'Bo7 · 9 Maps (Protect / Ban / 6 Picks / TB)',
+		name: 'Bo7: 9 Maps (Protect / Ban / 6 Picks / TB)',
 		bestOf: 7,
 		recommendedMaps: 9,
 		description: 'P1/P2 Protect → P1/P2 Ban → 6 alternating Picks → Tiebreaker',
@@ -75,7 +75,7 @@ export const DRAFT_FLOW_PRESETS: DraftFlowPreset[] = [
 	},
 	{
 		id: 'bo7-11maps',
-		name: 'Bo7 · 11 Maps (Protect / 2× Ban / 6 Picks / TB)',
+		name: 'Bo7: 11 Maps (Protect / 2× Ban / 6 Picks / TB)',
 		bestOf: 7,
 		recommendedMaps: 11,
 		description: 'P1/P2 Protect → 4 Bans → 6 alternating Picks → Tiebreaker',

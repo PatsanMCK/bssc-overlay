@@ -386,7 +386,7 @@
 								{overlay.gameplay.simulateLive
 									? 'Live HUD preview active'
 									: monitorMode && replayCfg.enabled && p1Ids.length > 0
-										? `Active on OBS /overlay · ID ${p1Ids[0]}`
+										? `Active on OBS /overlay — ID ${p1Ids[0]}`
 										: !replayCfg.enabled
 											? 'Enable Replay Compositor in Control Desk'
 											: 'Set a numeric ScoreSaber / Steam ID for Player 1'}
@@ -419,10 +419,10 @@
 								{:else}
 									<span>{p1Tel.notesMissed} miss</span>
 									{#if p1Tel.badCuts > 0}
-										<span>· {p1Tel.badCuts} bad</span>
+										<span>/ {p1Tel.badCuts} bad</span>
 									{/if}
 									{#if p1Tel.wallHits + p1Tel.bombHits > 0}
-										<span>· {p1Tel.wallHits + p1Tel.bombHits} obst</span>
+										<span>/ {p1Tel.wallHits + p1Tel.bombHits} obst</span>
 									{/if}
 								{/if}
 							</div>
@@ -454,7 +454,7 @@
 								{overlay.gameplay.simulateLive
 									? 'Live HUD preview active'
 									: monitorMode && replayCfg.enabled && p2Ids.length > 0
-										? `Active on OBS /overlay · ID ${p2Ids[0]}`
+										? `Active on OBS /overlay — ID ${p2Ids[0]}`
 										: !replayCfg.enabled
 											? 'Enable Replay Compositor in Control Desk'
 											: 'Set a numeric ScoreSaber / Steam ID for Player 2'}
@@ -483,10 +483,10 @@
 								{:else}
 									<span>{p2Tel.notesMissed} miss</span>
 									{#if p2Tel.badCuts > 0}
-										<span>· {p2Tel.badCuts} bad</span>
+										<span>/ {p2Tel.badCuts} bad</span>
 									{/if}
 									{#if p2Tel.wallHits + p2Tel.bombHits > 0}
-										<span>· {p2Tel.wallHits + p2Tel.bombHits} obst</span>
+										<span>/ {p2Tel.wallHits + p2Tel.bombHits} obst</span>
 									{/if}
 								{/if}
 							</div>
@@ -529,7 +529,7 @@
 				{:else if isLiveMode}
 					<span>{p1Tel.score.toLocaleString()} pts</span>
 				{:else}
-					<span>0 misses · 0x combo</span>
+					<span>0 misses / 0x combo</span>
 				{/if}
 			</div>
 		</div>
@@ -540,7 +540,7 @@
 				<div class="np-info">
 					<div class="np-title display">{activeMap.songName}</div>
 					<div class="np-sub">
-						{activeMap.songAuthorName} · Mapped by {activeMap.levelAuthorName}
+						{activeMap.songAuthorName} — Mapped by {activeMap.levelAuthorName}
 					</div>
 				</div>
 				<div class="np-badges">
@@ -573,7 +573,7 @@
 				{:else if isLiveMode}
 					<span>{p2Tel.score.toLocaleString()} pts</span>
 				{:else}
-					<span>0 misses · 0x combo</span>
+					<span>0 misses / 0x combo</span>
 				{/if}
 			</div>
 		</div>

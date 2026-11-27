@@ -10,39 +10,6 @@
 	const accDiff = $derived(Math.abs(res.p1.accuracy - res.p2.accuracy));
 	const scoreDiff = $derived(Math.abs(res.p1.score - res.p2.score));
 
-	// Animated count-up values whenever revealSeq or numbers change
-	let dispP1Acc = $state(0);
-	let dispP2Acc = $state(0);
-	let dispP1Score = $state(0);
-	let dispP2Score = $state(0);
-
-	$effect(() => {
-		const targetP1Acc = res.p1.accuracy;
-		const targetP2Acc = res.p2.accuracy;
-		const targetP1Score = res.p1.score;
-		const targetP2Score = res.p2.score;
-		const _seq = overlay.mapEnd.revealSeq;
-
-		let raf = 0;
-		const start = performance.now();
-		const duration = 760;
-
-		const step = (now: number) => {
-			const t = Math.min(1, (now - start) / duration);
-			const ease = 1 - Math.pow(1 - t, 3);
-			dispP1Acc = targetP1Acc * ease;
-			dispP2Acc = targetP2Acc * ease;
-			dispP1Score = Math.round(targetP1Score * ease);
-			dispP2Score = Math.round(targetP2Score * ease);
-			if (t < 1) {
-				raf = requestAnimationFrame(step);
-			}
-		};
-
-		raf = requestAnimationFrame(step);
-		return () => cancelAnimationFrame(raf);
-	});
-
 	const pickedLabel = $derived.by(() => {
 		if (res.pickedBy === 'tb') return 'Tiebreaker';
 		if (res.pickedBy === 'p1') return `Picked by ${overlay.p1.name}`;
@@ -106,7 +73,7 @@
 	/>
 
 	<!-- Map Banner -->
-	<div class="map-banner anim-down">
+	<div class="map-banner">
 		<div class="banner-cover">
 			<img src={res.coverUrl} alt={res.mapName} />
 		</div>
@@ -134,7 +101,7 @@
 	<!-- Head-to-Head Result Arena -->
 	<main class="result-arena">
 		<!-- P1 Result Card -->
-		<article class="result-card p1 anim-left" class:winner={isP1Winner} class:loser={isP2Winner}>
+		<article class="result-card p1" class:winner={isP1Winner} class:loser={isP2Winner}>
 			<div class="card-edge p1-edge"></div>
 			<div class="card-content">
 				<div class="result-head">
@@ -142,7 +109,7 @@
 						<img src={overlay.p1.avatarUrl} alt={overlay.p1.name} class="res-avatar" />
 						<div>
 							<div class="res-name display">{overlay.p1.name}</div>
-							<div class="res-sub tabular">Seed #{overlay.p1.seed} · {overlay.p1.country}</div>
+							<div class="res-sub tabular">Seed #{overlay.p1.seed} / {overlay.p1.country}</div>
 						</div>
 					</div>
 					{#if isP1Winner}
@@ -153,7 +120,7 @@
 				</div>
 
 				<div class="acc-hero">
-					<span class="acc-big display tabular">{dispP1Acc.toFixed(2)}%</span>
+					<span class="acc-big display tabular">{res.p1.accuracy.toFixed(2)}%</span>
 					{#if res.p1.accuracy !== res.p2.accuracy}
 						<span class="delta-pill tabular" class:positive={res.p1.accuracy > res.p2.accuracy}>
 							{res.p1.accuracy > res.p2.accuracy ? '+' : '-'}{accDiff.toFixed(2)}%
@@ -163,7 +130,7 @@
 
 				<div class="breakdown-grid tabular">
 					<div class="stat-cell">
-						<span class="stat-val display">{dispP1Score.toLocaleString()}</span>
+						<span class="stat-val display">{res.p1.score.toLocaleString()}</span>
 						<span class="stat-lbl">Score</span>
 					</div>
 					<div class="stat-cell">
@@ -187,7 +154,7 @@
 		</article>
 
 		<!-- Center Margin Column -->
-		<div class="margin-col anim-fade">
+		<div class="margin-col">
 			<div class="margin-box">
 				<span class="margin-lbl">Margin</span>
 				<span class="margin-acc display tabular">{accDiff.toFixed(2)}%</span>
@@ -196,7 +163,7 @@
 		</div>
 
 		<!-- P2 Result Card -->
-		<article class="result-card p2 anim-right" class:winner={isP2Winner} class:loser={isP1Winner}>
+		<article class="result-card p2" class:winner={isP2Winner} class:loser={isP1Winner}>
 			<div class="card-content">
 				<div class="result-head right">
 					{#if isP2Winner}
@@ -207,7 +174,7 @@
 					<div class="player-id right">
 						<div class="right-text">
 							<div class="res-name display">{overlay.p2.name}</div>
-							<div class="res-sub tabular">{overlay.p2.country} · Seed #{overlay.p2.seed}</div>
+							<div class="res-sub tabular">{overlay.p2.country} / Seed #{overlay.p2.seed}</div>
 						</div>
 						<img src={overlay.p2.avatarUrl} alt={overlay.p2.name} class="res-avatar" />
 					</div>
@@ -219,7 +186,7 @@
 							{res.p2.accuracy > res.p1.accuracy ? '+' : '-'}{accDiff.toFixed(2)}%
 						</span>
 					{/if}
-					<span class="acc-big display tabular">{dispP2Acc.toFixed(2)}%</span>
+					<span class="acc-big display tabular">{res.p2.accuracy.toFixed(2)}%</span>
 				</div>
 
 				<div class="breakdown-grid tabular">
@@ -240,7 +207,7 @@
 						<span class="stat-lbl">{res.p2.misses === 1 ? 'Miss' : 'Misses'}</span>
 					</div>
 					<div class="stat-cell right-align">
-						<span class="stat-val display">{dispP2Score.toLocaleString()}</span>
+						<span class="stat-val display">{res.p2.score.toLocaleString()}</span>
 						<span class="stat-lbl">Score</span>
 					</div>
 				</div>
@@ -250,7 +217,7 @@
 	</main>
 
 	<!-- Bottom Series Map Strip -->
-	<footer class="series-strip anim-up">
+	<footer class="series-strip">
 		<div class="strip-label display">Series Log</div>
 		<div class="strip-items">
 			{#each stripEntries.slice(-5) as item (item.key)}
@@ -706,71 +673,6 @@
 		gap: 6px;
 	}
 
-	/* Animations */
-	.anim-down {
-		animation: slideDown 460ms var(--ease-snap) both;
-	}
-	.anim-left {
-		animation: slideLeft 540ms var(--ease-snap) 80ms both;
-	}
-	.anim-right {
-		animation: slideRight 540ms var(--ease-snap) 80ms both;
-	}
-	.anim-fade {
-		animation: fadeIn 500ms var(--ease-snap) 160ms both;
-	}
-	.anim-up {
-		animation: slideUp 500ms var(--ease-snap) 200ms both;
-	}
-
-	@keyframes slideDown {
-		from {
-			opacity: 0;
-			transform: translateY(-20px);
-		}
-		to {
-			opacity: 1;
-			transform: translateY(0);
-		}
-	}
-	@keyframes slideUp {
-		from {
-			opacity: 0;
-			transform: translateY(24px);
-		}
-		to {
-			opacity: 1;
-			transform: translateY(0);
-		}
-	}
-	@keyframes slideLeft {
-		from {
-			opacity: 0;
-			transform: translateX(-36px);
-		}
-		to {
-			opacity: 1;
-			transform: translateX(0);
-		}
-	}
-	@keyframes slideRight {
-		from {
-			opacity: 0;
-			transform: translateX(36px);
-		}
-		to {
-			opacity: 1;
-			transform: translateX(0);
-		}
-	}
-	@keyframes fadeIn {
-		from {
-			opacity: 0;
-		}
-		to {
-			opacity: 1;
-		}
-	}
 	@keyframes stampIn {
 		from {
 			opacity: 0;
@@ -783,11 +685,6 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.anim-down,
-		.anim-left,
-		.anim-right,
-		.anim-fade,
-		.anim-up,
 		.winner-stamp {
 			animation: none;
 		}

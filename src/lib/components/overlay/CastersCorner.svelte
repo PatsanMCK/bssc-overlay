@@ -109,7 +109,7 @@
 		padding: 5px 14px 5px 0;
 		background: #050505;
 		border: 1.5px solid rgba(255, 255, 255, 0.18);
-		color: rgba(255, 255, 255, 0.42);
+		color: var(--ink-muted);
 		transition:
 			background 160ms var(--ease-snap),
 			border-color 160ms var(--ease-snap),
