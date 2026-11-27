@@ -21,6 +21,21 @@
 	const TILE_HEIGHT = 510;
 	const TILE_GAP = 28;
 
+	// Native 1920x1080 render resolution per live replay inside ChroViewer,
+	// scaled into the two 906x510 stage frames.
+	const REPLAY_RENDER_WIDTH = 1920;
+	const REPLAY_RENDER_HEIGHT = 1080;
+	const COMPOSITOR_SCALE_X = TILE_WIDTH / REPLAY_RENDER_WIDTH;
+	const COMPOSITOR_SCALE_Y = TILE_HEIGHT / REPLAY_RENDER_HEIGHT;
+	const COMPOSITOR_P2_X = 1980;
+	const COMPOSITOR_WIDTH = COMPOSITOR_P2_X + REPLAY_RENDER_WIDTH;
+	const COMPOSITOR_HEIGHT = REPLAY_RENDER_HEIGHT;
+	const REPLAY_RENDER_SETTINGS = {
+		renderScale: 1,
+		outputWidth: REPLAY_RENDER_WIDTH,
+		outputHeight: REPLAY_RENDER_HEIGHT
+	} as const;
+
 	let compositorReady = $state(false);
 	let compositorState = $state<ReplayCompositorState | null>(null);
 	let compositorScores = $state<ReplayPlayerScore[]>([]);
@@ -105,8 +120,9 @@
 				platformIds: p1Ids,
 				x: 0,
 				y: 0,
-				width: TILE_WIDTH,
-				height: TILE_HEIGHT,
+				width: REPLAY_RENDER_WIDTH,
+				height: REPLAY_RENDER_HEIGHT,
+				settings: REPLAY_RENDER_SETTINGS,
 				score: toReplayScoreInput(overlay.gameplay.p1Telemetry)
 			});
 		}
@@ -115,10 +131,11 @@
 				id: 'p2',
 				playerId: p2Ids[0],
 				platformIds: p2Ids,
-				x: TILE_WIDTH + TILE_GAP,
+				x: COMPOSITOR_P2_X,
 				y: 0,
-				width: TILE_WIDTH,
-				height: TILE_HEIGHT,
+				width: REPLAY_RENDER_WIDTH,
+				height: REPLAY_RENDER_HEIGHT,
+				settings: REPLAY_RENDER_SETTINGS,
 				score: toReplayScoreInput(overlay.gameplay.p2Telemetry)
 			});
 		}
@@ -335,7 +352,12 @@
 	<main class="pov-stage">
 		<div class="stage-canvas" style:width={`${STAGE_WIDTH}px`} style:height={`${STAGE_HEIGHT}px`}>
 			{#if replayPlayers.length > 0}
-				<div class="compositor-layer">
+				<div
+					class="compositor-layer"
+					style:width={`${COMPOSITOR_WIDTH}px`}
+					style:height={`${COMPOSITOR_HEIGHT}px`}
+					style:transform={`scale(${COMPOSITOR_SCALE_X}, ${COMPOSITOR_SCALE_Y})`}
+				>
 					<ReplayCompositor
 						players={replayPlayers}
 						syncKind={replayCfg.syncKind}
@@ -346,13 +368,14 @@
 						hitsoundVolume={replayCfg.hitsoundVolume}
 						disableGameUI={replayCfg.disableGameUI}
 						hidePlatform={replayCfg.hidePlatform}
+						settings={REPLAY_RENDER_SETTINGS}
 						backgroundColor="#000000"
 						waitingColor="rgba(255, 255, 255, 0.72)"
 						waitingText="Waiting for replay stream"
 						syncScores={true}
 						scoreRateHz={10}
-						width={STAGE_WIDTH}
-						height={STAGE_HEIGHT}
+						width={COMPOSITOR_WIDTH}
+						height={COMPOSITOR_HEIGHT}
 						onready={(ready) => (compositorReady = ready)}
 						onstate={(nextState) => (compositorState = nextState)}
 						onscores={(nextScores) => (compositorScores = nextScores)}
@@ -626,10 +649,11 @@
 
 	.compositor-layer {
 		position: absolute;
-		inset: 0;
+		top: 0;
+		left: 0;
 		z-index: 1;
+		transform-origin: 0 0;
 		overflow: hidden;
-		clip-path: inset(0);
 	}
 
 	.frames-layer {

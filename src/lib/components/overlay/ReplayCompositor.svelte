@@ -87,6 +87,8 @@
 		qualityPreset?: "broadcast";
 		graphicsQuality?: "none" | "low" | "medium" | "high";
 		renderScale?: number;
+		outputWidth?: number;
+		outputHeight?: number;
 		maxFps?: number;
 		msaaSamples?: number;
 		mirrorQuality?: "none" | "low" | "medium" | "high";
@@ -222,7 +224,7 @@
 	}: ReplayCompositorProps = $props();
 
 	const viewerOrigin = "https://chroviewer.artemis.shyyluna.dev";
-	const src = `${viewerOrigin}/?multiview=true&hideUI=true&isolatedSettings=true&qualityPreset=broadcast&maxFps=60`;
+	const src = `${viewerOrigin}/?multiview=true&hideUI=true&isolatedSettings=true&qualityPreset=broadcast&maxFps=60&renderScale=1`;
 	let frame = $state<HTMLIFrameElement>();
 	let ready = $state(false);
 	let signature = "";

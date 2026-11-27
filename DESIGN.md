@@ -7,7 +7,7 @@ description: Beat Saber Saba Cup (BSSC) 1920x1080 broadcast overlay and live ope
 
 ## Core Aesthetic & Geometry
 - **Monochrome Broadcast Architecture:** Pure black (`#000000`) and deep charcoal (`#0d0d0d`, `#141414`) plates with high-contrast white (`#ffffff`) typography and crisp geometric borders (`0px`–`2px` radius).
-- **Stage Geometry (Fixed):** `1920x1080` canvas; ChroViewer dual-POV replay tiles locked at `STAGE_WIDTH = 1840`, `STAGE_HEIGHT = 510`, `TILE_WIDTH = 906`, `TILE_HEIGHT = 510`, `TILE_GAP = 28`.
+- **Stage Geometry (Fixed):** `1920x1080` canvas; dual-POV stage locked at `STAGE_WIDTH = 1840`, `STAGE_HEIGHT = 510`, `TILE_WIDTH = 906`, `TILE_HEIGHT = 510`, `TILE_GAP = 28`, with each ChroViewer live replay rendered natively at `1920x1080` (`renderScale: 1`) and scaled into its frame.
 - **Semantic Accents (Badges & Player Edges Only):**
   - P1: `#c82838`
   - P2: `#2864c8`
