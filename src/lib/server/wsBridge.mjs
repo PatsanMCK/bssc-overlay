@@ -1,11 +1,45 @@
 import { WebSocketServer } from 'ws';
 
 /**
+ * Validate Origin / Sec-Fetch-Site on /control/ws upgrades to prevent Cross-Site WebSocket Hijacking.
+ * @param {import('node:http').IncomingMessage} request
+ */
+function isAllowedControlUpgrade(request) {
+	const secFetchSite = String(request.headers['sec-fetch-site'] || '').trim().toLowerCase();
+	if (secFetchSite === 'cross-site') return false;
+
+	const origin = request.headers.origin;
+	if (!origin) return true;
+
+	try {
+		const originHost = new URL(origin).host.toLowerCase();
+		const allowed = new Set();
+		const xfh = String(request.headers['x-forwarded-host'] || '')
+			.split(',')[0]
+			.trim()
+			.toLowerCase();
+		const host = String(request.headers.host || '').trim().toLowerCase();
+		if (xfh) allowed.add(xfh);
+		if (host) allowed.add(host);
+		if (process.env.ORIGIN) {
+			try {
+				allowed.add(new URL(process.env.ORIGIN).host.toLowerCase());
+			} catch {
+				// Ignore malformed ORIGIN
+			}
+		}
+		return allowed.size === 0 || allowed.has(originHost);
+	} catch {
+		return false;
+	}
+}
+
+/**
  * Shared in-memory overlay state + WebSocket broadcast hub.
  * Attached to both Vite dev server (vite.config.ts) and production Node server (server.js).
  *
  * - `overlayPath` (`/ws`): read-only stream for OBS `/overlay` clients
- * - `controlPath` (`/control/ws`): read-write channel for authenticated `/control` operators
+ * - `controlPath` (`/control/ws`): read-write channel for `/control` operators
  *
  * @param {import('node:http').Server | import('vite').HttpServer} httpServer
  * @param {string} [overlayPath='/ws']
@@ -21,7 +55,7 @@ export function attachOverlayWebSocket(
 	/** @type {Record<string, unknown> | null} */
 	let currentCastersLive = null;
 
-	const wss = new WebSocketServer({ noServer: true });
+	const wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
 
 	httpServer.on(
 		'upgrade',
@@ -35,6 +69,12 @@ export function attachOverlayWebSocket(
 				const isControl = url.pathname === controlPath;
 				const isOverlay = url.pathname === overlayPath;
 				if (!isControl && !isOverlay) return;
+
+				if (isControl && !isAllowedControlUpgrade(request)) {
+					socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+					socket.destroy();
+					return;
+				}
 
 				wss.handleUpgrade(request, socket, head, (ws) => {
 					wss.emit('connection', ws, request, isControl);
@@ -70,14 +110,14 @@ export function attachOverlayWebSocket(
 						return;
 					}
 
-					// Only authenticated /control/ws clients may mutate or seed overlay state
+					// Only /control/ws clients may mutate or seed overlay state
 					if (!isControl) return;
 
 					if (msg.type === 'set_state' && msg.state) {
 						currentState = msg.state;
 						const payload = JSON.stringify({ type: 'state', state: currentState });
 						for (const client of wss.clients) {
-							if (client.readyState === 1) {
+							if (client !== ws && client.readyState === 1) {
 								client.send(payload);
 							}
 						}
@@ -85,7 +125,7 @@ export function attachOverlayWebSocket(
 						currentState = msg.state;
 						const payload = JSON.stringify({ type: 'state', state: currentState });
 						for (const client of wss.clients) {
-							if (client.readyState === 1) {
+							if (client !== ws && client.readyState === 1) {
 								client.send(payload);
 							}
 						}
@@ -93,7 +133,7 @@ export function attachOverlayWebSocket(
 						currentCastersLive = msg.live;
 						const payload = JSON.stringify({ type: 'casters_live', live: currentCastersLive });
 						for (const client of wss.clients) {
-							if (client.readyState === 1) {
+							if (client !== ws && client.readyState === 1) {
 								client.send(payload);
 							}
 						}

@@ -5,8 +5,12 @@ import {
 	updateDiscordConfig,
 	verifyDiscordChannel
 } from '$lib/server/discordAnnouncer.mjs';
+import { assertSameOrigin } from '$lib/server/security';
 
-export const GET: RequestHandler = async ({ url }) => {
+export const GET: RequestHandler = async ({ request, url }) => {
+	const originError = assertSameOrigin(request, url);
+	if (originError) return originError;
+
 	const { found, config } = await getSanitizedDiscordConfig();
 	const shouldVerify = url.searchParams.get('verify') === '1';
 	const channelCheck =
@@ -21,7 +25,10 @@ export const GET: RequestHandler = async ({ url }) => {
 	});
 };
 
-export const POST: RequestHandler = async ({ request }) => {
+export const POST: RequestHandler = async ({ request, url }) => {
+	const originError = assertSameOrigin(request, url);
+	if (originError) return originError;
+
 	try {
 		const body = await request.json();
 		const action = typeof body?.action === 'string' ? body.action : 'save';

@@ -156,25 +156,12 @@ function loadPersistedState(): OverlayState {
 	return createDefaultState();
 }
 
-let persistTimer: ReturnType<typeof setTimeout> | null = null;
-
-function persistState(state: OverlayState) {
-	if (!browser) return;
-	if (persistTimer) clearTimeout(persistTimer);
-	persistTimer = setTimeout(() => {
-		try {
-			localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-		} catch {
-			// Ignore quota errors
-		}
-	}, 250);
-}
-
 function stripSecrets(next: OverlayState): OverlayState {
 	return {
 		...next,
 		beatkhana: {
 			...next.beatkhana,
+			hasAuthToken: Boolean(next.beatkhana.authToken),
 			authToken: '',
 			refreshToken: '',
 			oauthClientSecret: ''
@@ -190,7 +177,21 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	let socket: WebSocket | null = null;
 	let channel: BroadcastChannel | null = null;
 	let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	let persistTimer: ReturnType<typeof setTimeout> | null = null;
 	let disposed = false;
+
+	function persistState(next: OverlayState) {
+		if (!browser || role !== 'control') return;
+		if (persistTimer) clearTimeout(persistTimer);
+		persistTimer = setTimeout(() => {
+			persistTimer = null;
+			try {
+				localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+			} catch {
+				// Ignore quota errors
+			}
+		}, 250);
+	}
 
 	function applyIncoming(next: OverlayState) {
 		if (!next || next.version !== 1 || !next.p1 || !next.p2 || !Array.isArray(next.maps)) {
@@ -198,17 +199,29 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		}
 		const normalized = normalizeState(next);
 		if (role === 'control') {
+			const tokenCleared = next.beatkhana?.hasAuthToken === false;
 			// Preserve control-desk secrets that are intentionally stripped from wire broadcasts
 			normalized.beatkhana = {
 				...normalized.beatkhana,
-				authToken: normalized.beatkhana.authToken || state.beatkhana.authToken,
-				refreshToken: normalized.beatkhana.refreshToken || state.beatkhana.refreshToken,
+				authToken: tokenCleared
+					? ''
+					: normalized.beatkhana.authToken || state.beatkhana.authToken,
+				refreshToken: tokenCleared
+					? ''
+					: normalized.beatkhana.refreshToken || state.beatkhana.refreshToken,
 				oauthClientSecret:
-					normalized.beatkhana.oauthClientSecret || state.beatkhana.oauthClientSecret
+					normalized.beatkhana.oauthClientSecret || state.beatkhana.oauthClientSecret,
+				hasRefreshToken: tokenCleared
+					? false
+					: normalized.beatkhana.hasRefreshToken ?? state.beatkhana.hasRefreshToken,
+				hasClientSecret:
+					normalized.beatkhana.hasClientSecret ?? state.beatkhana.hasClientSecret
 			};
 		}
 		state = normalized;
-		persistState(stripSecrets(normalized));
+		if (role === 'control') {
+			persistState(stripSecrets(normalized));
+		}
 	}
 
 	function broadcastState(next: OverlayState) {
@@ -344,6 +357,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	function destroy() {
 		disposed = true;
 		if (reconnectTimer) clearTimeout(reconnectTimer);
+		if (persistTimer) clearTimeout(persistTimer);
 		if (socket) socket.close();
 		if (channel) channel.close();
 	}

@@ -1,12 +1,13 @@
 import { json } from '@sveltejs/kit';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { resolveProjectPath } from '$lib/server/security';
 import type { PreviewFileInfo } from '$lib/types';
 
 const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov']);
 
 export async function GET() {
-	const dir = path.resolve(process.cwd(), 'static', 'previews');
+	const dir = resolveProjectPath('static', 'previews');
 	const files: PreviewFileInfo[] = [];
 
 	try {

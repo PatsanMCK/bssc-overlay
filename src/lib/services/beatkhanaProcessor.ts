@@ -387,7 +387,8 @@ function groupScoreRounds(entries: any[], windowMs = 10_000): any[][] {
  */
 export function detectBeatKhanaReplay(
 	match: any,
-	side1Override?: string | null
+	side1Override?: string | null,
+	swapSides = false
 ): ReplayDetection {
 	const none: ReplayDetection = {
 		isReplay: false,
@@ -399,7 +400,9 @@ export function detectBeatKhanaReplay(
 	const rawScores: any[] = match?.results?.scores ?? match?.scores ?? [];
 	if (!Array.isArray(rawScores) || rawScores.length === 0) return none;
 
-	const { side1, side2 } = resolveMatchSides(match, side1Override);
+	const resolved = resolveMatchSides(match, side1Override);
+	const side1 = swapSides ? resolved.side2 : resolved.side1;
+	const side2 = swapSides ? resolved.side1 : resolved.side2;
 
 	const scores = rawScores.map((s, idx) => ({
 		...s,
@@ -471,12 +474,15 @@ export function detectBeatKhanaReplay(
 export function buildPlayedResultsFromBeatKhana(
 	match: any,
 	poolMaps: PoolMap[],
-	side1Override?: string | null
+	side1Override?: string | null,
+	swapSides = false
 ): PlayedMapResult[] {
 	const rawScores: any[] = match?.results?.scores ?? match?.scores ?? [];
 	if (!Array.isArray(rawScores) || rawScores.length === 0) return [];
 
-	const { side1, side2 } = resolveMatchSides(match, side1Override);
+	const resolved = resolveMatchSides(match, side1Override);
+	const side1 = swapSides ? resolved.side2 : resolved.side1;
+	const side2 = swapSides ? resolved.side1 : resolved.side2;
 	const grouped = new Map<string, any[]>();
 
 	for (const s of rawScores) {
@@ -663,15 +669,13 @@ export function applyBeatKhanaOverlayToState(
 		taPlayers: Array.isArray(taState?.players) ? taState.players : null
 	};
 
-	const { side1, side2 } = resolveMatchSides(match, side1Override, sidesCtx);
-	const team1Guid = side1?.teamGuid ?? null;
-	const team2Guid = side2?.teamGuid ?? null;
-
+	const resolved = resolveMatchSides(match, side1Override, sidesCtx);
 	const prevActiveMapId = draft.activeMapId;
 	const incomingMatchGuid = match?.guid ? String(match.guid) : null;
 	const isSameMatch =
 		Boolean(incomingMatchGuid) && incomingMatchGuid === (draft.draftFlow.bkMatchGuid ?? null);
 	if (!isSameMatch && incomingMatchGuid) {
+		draft.beatkhana.swapSides = false;
 		draft.draftFlow.bkMatchGuid = incomingMatchGuid;
 		draft.draftFlow.bkFlowSignature = null;
 		draft.draftFlow.bkMapActionCount = 0;
@@ -682,6 +686,12 @@ export function applyBeatKhanaOverlayToState(
 		draft.gameplay.p1Telemetry = emptyTelemetry();
 		draft.gameplay.p2Telemetry = emptyTelemetry();
 	}
+
+	const swapSides = Boolean(draft.beatkhana.swapSides);
+	const side1 = swapSides ? resolved.side2 : resolved.side1;
+	const side2 = swapSides ? resolved.side1 : resolved.side2;
+	const team1Guid = side1?.teamGuid ?? null;
+	const team2Guid = side2?.teamGuid ?? null;
 
 	const bkFlowRecord =
 		bkPayload?.detail?.picksBansFlow ??
@@ -798,7 +808,19 @@ export function applyBeatKhanaOverlayToState(
 	// Map Pool & Picks / Bans / Protects
 	// BeatKhana 2026: match.mapPool.maps entries wrap the map in entry.map (sorted by entry.sequence)
 	const rawPoolMaps: any[] = Array.isArray(match.mapPool?.maps) ? match.mapPool.maps : [];
-	const bkPicksBans: any[] = Array.isArray(match.picksBans) ? match.picksBans : [];
+	const rawPicksBans: any[] = Array.isArray(match.picksBans) ? match.picksBans : [];
+	const sortedPicksBans = [...rawPicksBans].sort(
+		(a, b) => Number(a?.flowOrder ?? 0) - Number(b?.flowOrder ?? 0)
+	);
+	let lastClearIdx = -1;
+	for (let i = 0; i < sortedPicksBans.length; i++) {
+		const pb = sortedPicksBans[i];
+		if (!pb?.isPending && String(pb?.actionType ?? '').toLowerCase() === 'clearmaps') {
+			lastClearIdx = i;
+		}
+	}
+	const bkPicksBans =
+		lastClearIdx >= 0 ? sortedPicksBans.slice(lastClearIdx + 1) : sortedPicksBans;
 
 	const isProtectAction = (pb: any) =>
 		Boolean(pb?.isProtect) || String(pb?.actionType ?? '').toLowerCase().includes('protect');
@@ -811,9 +833,20 @@ export function applyBeatKhanaOverlayToState(
 
 	const resolveActor = (pb: any): PlayerSlot | null => {
 		if (!pb) return null;
-		const actorGuid = String(pb.actionerGuid ?? pb.actioner?.guid ?? pb.teamGuid ?? '');
-		if (team1Guid && actorGuid === team1Guid) return 'p1';
-		if (team2Guid && actorGuid === team2Guid) return 'p2';
+		const tGuid = String(pb.teamGuid ?? pb.team?.guid ?? '');
+		if (tGuid) {
+			if (team1Guid && tGuid === team1Guid) return 'p1';
+			if (team2Guid && tGuid === team2Guid) return 'p2';
+		}
+		const aGuid = String(pb.actionerGuid ?? pb.actioner?.guid ?? '');
+		if (aGuid) {
+			if (team1Guid && aGuid === team1Guid) return 'p1';
+			if (team2Guid && aGuid === team2Guid) return 'p2';
+			if (side1?.userGuids.includes(aGuid)) return 'p1';
+			if (side2?.userGuids.includes(aGuid)) return 'p2';
+		}
+		if (pb.side === 1 || pb.side === '1') return 'p1';
+		if (pb.side === 2 || pb.side === '2') return 'p2';
 		return null;
 	};
 
@@ -958,6 +991,10 @@ export function applyBeatKhanaOverlayToState(
 					kind: newestTransition.kind,
 					by: newestTransition.by
 				};
+				if (newestTransition.kind === 'pick' || newestTransition.kind === 'tb') {
+					draft.activeMapId = newestTransition.mapId;
+					draft.preview.mapId = newestTransition.mapId;
+				}
 				if (newestTransition.kind === 'pick') {
 					draft.draftFlow.awaitingMapPlay = true;
 				} else {
@@ -967,10 +1004,14 @@ export function applyBeatKhanaOverlayToState(
 		}
 
 		// Keep active/preview map pointed at a real map in the new pool
-		if (!mapped.some((m) => m.id === draft.activeMapId)) {
-			const firstPicked = picked[0] ?? mapped[0];
-			draft.activeMapId = firstPicked?.id ?? null;
-			draft.preview.mapId = firstPicked?.id ?? null;
+		if (!isSameMatch || !mapped.some((m) => m.id === draft.activeMapId)) {
+			const tbMap = mapped.find((m) => m.status === 'tiebreaker');
+			const latestPicked = picked[picked.length - 1];
+			const targetMap = latestPicked ?? tbMap ?? mapped[0];
+			if (targetMap) {
+				draft.activeMapId = targetMap.id;
+				draft.preview.mapId = targetMap.id;
+			}
 		}
 	} else if (!isSameMatch) {
 		// Clear stale picks/bans/winners when switching to a match without an assigned pool yet
@@ -983,14 +1024,14 @@ export function applyBeatKhanaOverlayToState(
 		}
 	}
 
-	// Replay & Per-Map Scores (pass side1Override so Side 1/2 swaps are respected everywhere)
-	const replay = detectBeatKhanaReplay(match, side1Override);
+	// Replay & Per-Map Scores (pass side1Override & swapSides so Side 1/2 swaps are respected everywhere)
+	const replay = detectBeatKhanaReplay(match, side1Override, swapSides);
 	draft.gameplay.isReplay = replay.isReplay;
 	draft.gameplay.replaySide = replay.replaySide;
 	draft.gameplay.toBeatAccuracy = replay.toBeatAccuracy;
 	draft.gameplay.toBeatScore = replay.toBeatScore;
 
-	const playedResults = buildPlayedResultsFromBeatKhana(match, draft.maps, side1Override);
+	const playedResults = buildPlayedResultsFromBeatKhana(match, draft.maps, side1Override, swapSides);
 	draft.mapEnd.history = playedResults;
 	for (const pm of draft.maps) {
 		pm.winner = null;
@@ -1001,6 +1042,14 @@ export function applyBeatKhanaOverlayToState(
 			const pm = draft.maps.find((m) => m.id === res.mapId);
 			if (pm && (res.winner === 'p1' || res.winner === 'p2')) {
 				pm.winner = res.winner;
+			}
+		}
+		if (draft.draftFlow.awaitingMapPlay) {
+			const hasUnplayedPick = draft.maps.some(
+				(m) => m.status === 'picked' && !playedResults.some((r) => r.mapId === m.id)
+			);
+			if (!hasUnplayedPick) {
+				draft.draftFlow.awaitingMapPlay = false;
 			}
 		}
 	} else if (!isSameMatch || !draft.maps.some((m) => m.id === draft.mapEnd.currentResult.mapId)) {

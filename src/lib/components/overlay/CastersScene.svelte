@@ -74,7 +74,7 @@
 					<div class="card-edge"></div>
 
 					<div class="avatar-box">
-						<img src={member.avatarUrl} alt={member.displayName} />
+						<img src={member.avatarUrl || '/saba-mark-white.png'} alt={member.displayName} />
 
 						{#if isMuted}
 							<div class="state-badge muted-badge display">MUTED</div>

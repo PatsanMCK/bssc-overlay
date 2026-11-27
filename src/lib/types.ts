@@ -200,6 +200,12 @@ export interface BeatKhanaRuntimeConfig {
 	/** BeatKhana! API Key (bk_...) or OAuth 2.0 Bearer access_token */
 	authToken: string;
 	refreshToken: string;
+	/** Non-secret metadata flags for UI/sync state */
+	hasAuthToken?: boolean;
+	hasRefreshToken?: boolean;
+	hasClientSecret?: boolean;
+	/** Preserves manual P1 <-> P2 swap across live BeatKhana updates */
+	swapSides?: boolean;
 }
 
 export interface ReplayCompositorConfig {

@@ -267,6 +267,28 @@
 		}
 	});
 
+	// Keep Map End form inputs in sync whenever currentResult changes from BeatKhana or other tabs
+	let lastSyncedResultSig = JSON.stringify(sync.state.mapEnd.currentResult);
+	$effect(() => {
+		const cur = sync.state.mapEnd.currentResult;
+		const sig = JSON.stringify(cur);
+		if (sig === lastSyncedResultSig) return;
+		lastSyncedResultSig = sig;
+		if (sync.state.maps.some((m) => m.id === cur.mapId)) {
+			endMapId = cur.mapId;
+		}
+		endP1Acc = cur.p1.accuracy;
+		endP1Score = cur.p1.score;
+		endP1Misses = cur.p1.misses;
+		endP1BadCuts = cur.p1.badCuts;
+		endP1Fc = cur.p1.fullCombo;
+		endP2Acc = cur.p2.accuracy;
+		endP2Score = cur.p2.score;
+		endP2Misses = cur.p2.misses;
+		endP2BadCuts = cur.p2.badCuts;
+		endP2Fc = cur.p2.fullCombo;
+	});
+
 	const overlayUrl = $derived(browser ? `${window.location.origin}/overlay` : '/overlay');
 
 	const SCENES: { id: SceneId; label: string; key: string }[] = [
@@ -438,6 +460,11 @@
 				m.winner = swapSlot(m.winner);
 			}
 
+			d.draftFlow.flipped = !d.draftFlow.flipped;
+			if (d.beatkhana.enabled) {
+				d.beatkhana.swapSides = !d.beatkhana.swapSides;
+			}
+
 			d.draftFlow.history = d.draftFlow.history.map((h) => ({
 				...h,
 				actor: swapSlot(h.actor),
@@ -462,6 +489,10 @@
 			if (d.gameplay.replaySide === 'left') d.gameplay.replaySide = 'right';
 			else if (d.gameplay.replaySide === 'right') d.gameplay.replaySide = 'left';
 		});
+
+		if (sync.state.beatkhana.enabled) {
+			bkBridge.setSwapSides(Boolean(sync.state.beatkhana.swapSides));
+		}
 
 		// Also swap local Map End & lookup inputs
 		[p1Query, p2Query] = [p2Query, p1Query];
@@ -674,11 +705,35 @@
 
 			const firstPopped = popOne();
 			// If the last action was an auto-assigned tiebreaker, also undo the pick that triggered it
+			let lastPopped = firstPopped;
 			if (firstPopped?.autoAssigned && d.draftFlow.history.length > 0) {
-				popOne();
+				lastPopped = popOne() ?? firstPopped;
 			}
 			d.draftFlow.awaitingMapPlay = false;
+
+			if (lastPopped) {
+				d.lastDraftEvent = {
+					seq: (d.lastDraftEvent?.seq ?? 0) + 1,
+					mapId: lastPopped.mapId,
+					kind: 'clear',
+					by: null
+				};
+				if (lastPopped.action === 'pick' || lastPopped.action === 'tiebreaker') {
+					const picked = d.maps
+						.filter((m) => m.status === 'picked')
+						.sort((a, b) => (a.pickOrder ?? 0) - (b.pickOrder ?? 0));
+					const fallback =
+						picked[picked.length - 1] ??
+						d.maps.find((m) => m.status === 'tiebreaker') ??
+						d.maps[0];
+					if (fallback) {
+						d.activeMapId = fallback.id;
+						d.preview.mapId = fallback.id;
+					}
+				}
+			}
 		});
+		endMapId = sync.state.activeMapId ?? sync.state.maps[0]?.id ?? '';
 		notify('Undid last draft step');
 	}
 
@@ -706,9 +761,14 @@
 			d.draftFlow.presetId = 'custom';
 			d.draftFlow.flowName = 'Custom Match Flow';
 			d.draftFlow.steps.splice(index, 1);
-			if (d.draftFlow.currentStepIndex > d.draftFlow.steps.length) {
+			if (index < d.draftFlow.currentStepIndex) {
+				d.draftFlow.currentStepIndex = Math.max(0, d.draftFlow.currentStepIndex - 1);
+			} else if (d.draftFlow.currentStepIndex > d.draftFlow.steps.length) {
 				d.draftFlow.currentStepIndex = d.draftFlow.steps.length;
 			}
+			d.draftFlow.history = d.draftFlow.history
+				.filter((h) => h.stepIndex !== index)
+				.map((h) => (h.stepIndex > index ? { ...h, stepIndex: h.stepIndex - 1 } : h));
 		});
 	}
 
@@ -721,6 +781,16 @@
 			const arr = d.draftFlow.steps;
 			const [item] = arr.splice(index, 1);
 			arr.splice(target, 0, item);
+			if (d.draftFlow.currentStepIndex === index) {
+				d.draftFlow.currentStepIndex = target;
+			} else if (d.draftFlow.currentStepIndex === target) {
+				d.draftFlow.currentStepIndex = index;
+			}
+			d.draftFlow.history = d.draftFlow.history.map((h) => {
+				if (h.stepIndex === index) return { ...h, stepIndex: target };
+				if (h.stepIndex === target) return { ...h, stepIndex: index };
+				return h;
+			});
 		});
 	}
 
@@ -962,22 +1032,48 @@
 				return;
 			}
 
-			const enriched: PoolMap[] = [];
+			const enriched: PoolMap[] = new Array(rawSongs.length);
+			const metas: any[] = new Array(rawSongs.length).fill(null);
+
+			// Extract 40-hex hash from s.hash or s.levelid / s.levelId
+			const songHashes = rawSongs.map((s) => {
+				const rawHash = String(s.hash ?? '').trim();
+				if (/^[a-fA-F0-9]{40}$/.test(rawHash)) return rawHash.toUpperCase();
+				const rawLevelId = String(s.levelid ?? s.levelId ?? '').trim();
+				const stripped = rawLevelId.replace(/^custom_level_/i, '');
+				return /^[a-fA-F0-9]{40}$/.test(stripped) ? stripped.toUpperCase() : '';
+			});
+
+			// Fetch BeatSaver metadata with bounded concurrency (4 workers) + 6s timeout
+			let cursor = 0;
+			const workerCount = Math.min(4, rawSongs.length);
+			await Promise.all(
+				Array.from({ length: workerCount }, async () => {
+					while (cursor < rawSongs.length) {
+						const idx = cursor++;
+						const hash = songHashes[idx];
+						if (hash.length === 40) {
+							try {
+								const r = await fetch(`/api/beatsaver/hash/${hash.toLowerCase()}`, {
+									signal: AbortSignal.timeout(6000)
+								});
+								if (r.ok) metas[idx] = await r.json();
+							} catch {
+								// Use fallback metadata from .bplist
+							}
+						}
+					}
+				})
+			);
+
 			const usedIds = new Set<string>();
-			for (const s of rawSongs) {
-				const hash = String(s.hash ?? '').trim().toUpperCase();
+			for (let i = 0; i < rawSongs.length; i++) {
+				const s = rawSongs[i];
+				const hash = songHashes[i];
+				const meta = metas[i];
 				const reqDiff = s.difficulties?.[0] ?? { characteristic: 'Standard', name: 'ExpertPlus' };
 				const targetChar = String(reqDiff.characteristic ?? 'Standard').toLowerCase();
 				const targetDiff = normalizeDiff(reqDiff.name);
-				let meta: any = null;
-				if (hash.length === 40) {
-					try {
-						const r = await fetch(`/api/beatsaver/hash/${hash.toLowerCase()}`);
-						if (r.ok) meta = await r.json();
-					} catch {
-						// Use fallback metadata from .bplist
-					}
-				}
 				const ver =
 					meta?.versions?.find((v: any) => String(v.hash).toUpperCase() === hash) ??
 					meta?.versions?.[0];
@@ -995,7 +1091,7 @@
 				);
 				const diffName = normalizeDiff(diff?.difficulty ?? reqDiff.name ?? 'ExpertPlus');
 
-				let mapId = hash || `${s.songName || 'map'}-${enriched.length}`;
+				let mapId = hash || `${s.songName || 'map'}-${i}`;
 				if (usedIds.has(mapId)) {
 					mapId = `${mapId}-${characteristic}-${diffName}`;
 					let suffix = 2;
@@ -1005,13 +1101,14 @@
 				}
 				usedIds.add(mapId);
 
-				enriched.push({
+				const fallbackKey = String(s.key ?? '').trim();
+				enriched[i] = {
 					id: mapId,
 					hash,
-					key: meta?.id ?? '—',
+					key: String(meta?.id ?? (fallbackKey || '—')),
 					songName: meta?.metadata?.songName ?? s.songName ?? 'Unknown Map',
 					songSubName: meta?.metadata?.songSubName ?? '',
-					songAuthorName: meta?.metadata?.songAuthorName ?? '',
+					songAuthorName: meta?.metadata?.songAuthorName ?? s.songAuthorName ?? '',
 					levelAuthorName: meta?.metadata?.levelAuthorName ?? s.levelAuthorName ?? 'Unknown',
 					coverUrl: ver?.coverURL ?? DEFAULT_FALLBACK_AVATAR,
 					characteristic,
@@ -1029,7 +1126,7 @@
 					protectedBy: null,
 					winner: null,
 					previewFile: null
-				});
+				};
 			}
 
 			sync.update((d) => {
@@ -1234,11 +1331,20 @@
 		return { verifier, challenge, state };
 	}
 
-	async function saveBeatKhanaCredentials(silent = false) {
+	async function saveBeatKhanaCredentials(
+		silent = false,
+		opts?: { clearToken?: boolean; clearClientSecret?: boolean }
+	) {
 		const snap = $state.snapshot(sync.state.beatkhana);
 		if (browser) {
 			try {
-				localStorage.setItem(BK_CREDS_STORAGE_KEY, JSON.stringify(snap));
+				const nonSecret = {
+					...snap,
+					authToken: '',
+					refreshToken: '',
+					oauthClientSecret: ''
+				};
+				localStorage.setItem(BK_CREDS_STORAGE_KEY, JSON.stringify(nonSecret));
 			} catch {
 				// Ignore storage errors
 			}
@@ -1248,9 +1354,21 @@
 			const res = await fetch('/api/beatkhana/config', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ config: snap })
+				body: JSON.stringify({
+					config: snap,
+					clearToken: Boolean(opts?.clearToken),
+					clearClientSecret: Boolean(opts?.clearClientSecret)
+				})
 			});
 			if (res.ok) {
+				const data = await res.json().catch(() => null);
+				if (data?.config) {
+					sync.update((d) => {
+						d.beatkhana.hasRefreshToken = Boolean(data.config.hasRefreshToken);
+						d.beatkhana.hasClientSecret = Boolean(data.config.hasClientSecret);
+						d.beatkhana.hasAuthToken = Boolean(data.config.hasAuthToken ?? d.beatkhana.authToken);
+					});
+				}
 				bkCredsSavedAt = new Date().toLocaleTimeString([], {
 					hour: '2-digit',
 					minute: '2-digit',
@@ -1300,7 +1418,7 @@
 
 	async function refreshBeatKhanaToken() {
 		const cfg = sync.state.beatkhana;
-		if (!cfg.refreshToken || !cfg.oauthClientId) {
+		if ((!cfg.refreshToken && !cfg.hasRefreshToken) || !cfg.oauthClientId) {
 			notify('Refresh requires an OAuth Client ID and saved refresh token');
 			return;
 		}
@@ -1323,7 +1441,10 @@
 			}
 			sync.update((d) => {
 				d.beatkhana.authToken = String(data.accessToken);
-				if (data.refreshToken) d.beatkhana.refreshToken = String(data.refreshToken);
+				d.beatkhana.hasAuthToken = true;
+				if (data.hasRefreshToken !== undefined) {
+					d.beatkhana.hasRefreshToken = Boolean(data.hasRefreshToken);
+				}
 			});
 			await saveBeatKhanaCredentials(true);
 			notify('Refreshed BeatKhana! access token & saved');
@@ -1476,7 +1597,7 @@
 		return `${dName(side1?.team)} vs ${dName(side2?.team)}`;
 	}
 
-	async function waitForInitialSync(timeoutMs = 800): Promise<void> {
+	async function waitForInitialSync(timeoutMs = 2500): Promise<void> {
 		if (sync.synced) return;
 		await new Promise<void>((resolve) => {
 			const start = performance.now();
@@ -1544,6 +1665,11 @@
 			d.beatkhana.taPort = pick('taPort', env.PUBLIC_TA_SERVER_PORT) || '8676';
 			d.beatkhana.authToken = pick('authToken');
 			d.beatkhana.refreshToken = pick('refreshToken');
+			d.beatkhana.hasAuthToken = Boolean(d.beatkhana.authToken || diskCfg?.hasAuthToken);
+			d.beatkhana.hasRefreshToken = Boolean(diskCfg?.hasRefreshToken || d.beatkhana.refreshToken);
+			d.beatkhana.hasClientSecret = Boolean(
+				diskCfg?.hasClientSecret || d.beatkhana.oauthClientSecret
+			);
 		});
 
 		// 2. Handle BeatKhana! OAuth 2.0 Authorization Code callback (?code=...&state=...)
@@ -1573,7 +1699,7 @@
 				pkce = null;
 			}
 
-			if (pkce?.state && oauthState && pkce.state !== oauthState) {
+			if (!pkce?.state || !oauthState || pkce.state !== oauthState) {
 				notify('BeatKhana! OAuth state mismatch — please try signing in again');
 				return;
 			}
@@ -1597,7 +1723,10 @@
 				if (res.ok && data?.accessToken) {
 					sync.update((d) => {
 						d.beatkhana.authToken = String(data.accessToken);
-						if (data.refreshToken) d.beatkhana.refreshToken = String(data.refreshToken);
+						d.beatkhana.hasAuthToken = true;
+						if (data.hasRefreshToken !== undefined) {
+							d.beatkhana.hasRefreshToken = Boolean(data.hasRefreshToken);
+						}
 					});
 					await saveBeatKhanaCredentials(true);
 					notify('Signed in with BeatKhana! & saved token');
@@ -1821,6 +1950,16 @@
 
 		const onKey = (e: KeyboardEvent) => {
 			if (!e.altKey || e.ctrlKey || e.metaKey) return;
+			const target = e.target as HTMLElement | null;
+			if (
+				target &&
+				(target.tagName === 'INPUT' ||
+					target.tagName === 'TEXTAREA' ||
+					target.tagName === 'SELECT' ||
+					target.isContentEditable)
+			) {
+				return;
+			}
 			const match = SCENES.find((s) => e.code === `Digit${s.key}` || s.key === e.key);
 			if (match) {
 				e.preventDefault();
@@ -3403,18 +3542,20 @@
 								{savingBkCreds ? 'Saving...' : 'Save Credentials'}
 							</button>
 							<button class="btn" onclick={startBeatKhanaOAuth}>Sign in with BeatKhana! (OAuth)</button>
-							{#if sync.state.beatkhana.refreshToken}
+							{#if sync.state.beatkhana.refreshToken || sync.state.beatkhana.hasRefreshToken}
 								<button class="btn" onclick={refreshBeatKhanaToken}>Refresh OAuth Token</button>
 							{/if}
-							{#if sync.state.beatkhana.authToken}
+							{#if sync.state.beatkhana.authToken || sync.state.beatkhana.hasRefreshToken}
 								<button
 									class="btn danger"
 									onclick={async () => {
 										sync.update((d) => {
 											d.beatkhana.authToken = '';
 											d.beatkhana.refreshToken = '';
+											d.beatkhana.hasAuthToken = false;
+											d.beatkhana.hasRefreshToken = false;
 										});
-										await saveBeatKhanaCredentials(true);
+										await saveBeatKhanaCredentials(true, { clearToken: true });
 										notify('Cleared saved token');
 									}}
 								>
@@ -3726,7 +3867,7 @@
 									{@const isSlot1 = sync.state.casters.slot1UserId === m.id}
 									{@const isSlot2 = sync.state.casters.slot2UserId === m.id}
 									<div class="history-row">
-										<img src={m.avatarUrl} alt={m.displayName} class="caster-roster-avatar" class:speaking={m.speaking} />
+										<img src={m.avatarUrl || DEFAULT_FALLBACK_AVATAR} alt={m.displayName} class="caster-roster-avatar" class:speaking={m.speaking} />
 										<strong class="history-map">{m.displayName}</strong>
 										{#if m.speaking}
 											<span class="mini-tag pick">Speaking</span>

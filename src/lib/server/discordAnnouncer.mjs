@@ -2,8 +2,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-const CONFIG_PATH = path.resolve(process.cwd(), 'discord.config.json');
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
+
+function getConfigPath() {
+	return path.resolve(process.env.BSSC_ROOT_DIR || process.cwd(), 'discord.config.json');
+}
 
 function maskToken(token) {
 	const t = String(token || '').trim();
@@ -14,7 +17,7 @@ function maskToken(token) {
 
 async function readDiscordConfig() {
 	try {
-		const raw = await fs.readFile(CONFIG_PATH, 'utf8');
+		const raw = await fs.readFile(getConfigPath(), 'utf8');
 		const parsed = JSON.parse(raw);
 		return {
 			found: true,
@@ -61,7 +64,10 @@ export async function updateDiscordConfig(next) {
 		announceChannelId: String(next?.announceChannelId ?? current.announceChannelId ?? '').trim()
 	};
 
-	await fs.writeFile(CONFIG_PATH, JSON.stringify(updated, null, 2), 'utf8');
+	await fs.writeFile(getConfigPath(), JSON.stringify(updated, null, 2), {
+		encoding: 'utf8',
+		mode: 0o600
+	});
 	return {
 		enabled: updated.enabled,
 		announceChannelId: updated.announceChannelId,
@@ -131,7 +137,7 @@ export async function announceDiscordProtect({ slot, playerName, mapName, mapCod
 					Authorization: `Bot ${config.botToken}`,
 					'Content-Type': 'application/json'
 				},
-				body: JSON.stringify({ content })
+				body: JSON.stringify({ content, allowed_mentions: { parse: [] } })
 			}
 		);
 		const data = await res.json().catch(() => ({}));

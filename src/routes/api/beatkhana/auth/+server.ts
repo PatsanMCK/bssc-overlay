@@ -1,13 +1,24 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
+import { readBeatKhanaConfig, updateBeatKhanaConfig } from '$lib/server/beatkhanaConfig';
+import { assertSameOrigin, validateBeatKhanaApiUrl } from '$lib/server/security';
 
-export const POST: RequestHandler = async ({ request, fetch }) => {
+export const POST: RequestHandler = async ({ request, url, fetch }) => {
+	const originError = assertSameOrigin(request, url);
+	if (originError) return originError;
+
 	try {
 		const body = await request.json();
 		const grantType = String(body?.grantType || 'authorization_code');
-		const apiUrl = String(body?.apiUrl || 'https://api.beatkhana.com/api').replace(/\/$/, '');
-		const clientId = String(body?.clientId || '').trim();
-		const clientSecret = String(body?.clientSecret || '').trim();
+		const urlCheck = validateBeatKhanaApiUrl(body?.apiUrl);
+		if (!urlCheck.ok) {
+			return json({ error: urlCheck.error }, { status: 400 });
+		}
+		const apiUrl = urlCheck.apiUrl;
+
+		const { config: savedCfg } = await readBeatKhanaConfig();
+		const clientId = String(body?.clientId || savedCfg.oauthClientId || '').trim();
+		const clientSecret = String(body?.clientSecret || savedCfg.oauthClientSecret || '').trim();
 
 		if (!clientId) {
 			return json({ error: 'Missing BeatKhana! OAuth Client ID' }, { status: 400 });
@@ -28,7 +39,7 @@ export const POST: RequestHandler = async ({ request, fetch }) => {
 			if (codeVerifier) form.set('code_verifier', codeVerifier);
 			if (!clientSecret) form.set('client_id', clientId);
 		} else if (grantType === 'refresh_token') {
-			const refreshToken = String(body?.refreshToken || '').trim();
+			const refreshToken = String(body?.refreshToken || savedCfg.refreshToken || '').trim();
 			if (!refreshToken) {
 				return json({ error: 'Missing refresh_token' }, { status: 400 });
 			}
@@ -58,7 +69,7 @@ export const POST: RequestHandler = async ({ request, fetch }) => {
 		try {
 			data = JSON.parse(text);
 		} catch {
-			data = { error: text };
+			data = { error: text.slice(0, 200) };
 		}
 
 		if (!res.ok || !data?.access_token) {
@@ -74,9 +85,19 @@ export const POST: RequestHandler = async ({ request, fetch }) => {
 			);
 		}
 
+		const accessToken = String(data.access_token);
+		const nextRefreshToken = String(data.refresh_token || savedCfg.refreshToken || '');
+		await updateBeatKhanaConfig({
+			apiUrl,
+			oauthClientId: clientId,
+			...(clientSecret ? { oauthClientSecret: clientSecret } : {}),
+			authToken: accessToken,
+			...(nextRefreshToken ? { refreshToken: nextRefreshToken } : {})
+		});
+
 		return json({
-			accessToken: data.access_token,
-			refreshToken: data.refresh_token || '',
+			accessToken,
+			hasRefreshToken: Boolean(nextRefreshToken),
 			expiresIn: data.expires_in ?? null,
 			scope: data.scope ?? ''
 		});

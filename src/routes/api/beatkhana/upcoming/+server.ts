@@ -1,9 +1,17 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
+import { assertSameOrigin, validateBeatKhanaApiUrl } from '$lib/server/security';
 
 export const GET: RequestHandler = async ({ url, request, fetch }) => {
+	const originError = assertSameOrigin(request, url);
+	if (originError) return originError;
+
 	const slug = (url.searchParams.get('slug') ?? '').trim();
-	const apiUrl = (url.searchParams.get('apiUrl') || 'https://api.beatkhana.com/api').replace(/\/$/, '');
+	const urlCheck = validateBeatKhanaApiUrl(url.searchParams.get('apiUrl'));
+	if (!urlCheck.ok) {
+		return json({ error: urlCheck.error }, { status: 400 });
+	}
+	const apiUrl = urlCheck.apiUrl;
 	const bkAuth = (request.headers.get('x-beatkhana-auth') ?? '').trim();
 
 	if (!slug) {

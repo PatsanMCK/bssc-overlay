@@ -59,7 +59,7 @@
 			{#each cornerCasters as member (member.id)}
 				<div class="corner-caster" class:speaking={member.speaking} class:no-voice={!voiceActive}>
 					<span class="speak-edge"></span>
-					<img src={member.avatarUrl} alt={member.displayName} class="corner-pfp" />
+					<img src={member.avatarUrl || '/saba-mark-white.png'} alt={member.displayName} class="corner-pfp" />
 					<span class="corner-name display">{member.displayName}</span>
 				</div>
 			{/each}

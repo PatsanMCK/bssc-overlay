@@ -27,7 +27,7 @@
 				}
 			}
 		} catch {
-			if (availableFiles.length > 0) availableFiles = [];
+			// Preserve last known file list across transient poll errors
 		} finally {
 			filesLoaded = true;
 		}
@@ -63,20 +63,21 @@
 			null
 	);
 
-	// Derive primitive URL string so unrelated state broadcasts never retrigger video effects
-	const resolvedUrl = $derived.by((): string | null => {
+	// Derive primitive file metadata so unrelated state broadcasts never retrigger video effects,
+	// while file size updates (e.g. finished copying) recover cleanly
+	const resolvedFile = $derived.by((): PreviewFileInfo | null => {
 		if (overlay.preview.forceBlack) return null;
 		if (availableFiles.length === 0) return null;
 
 		if (overlay.preview.manualFile) {
 			const exact = availableFiles.find((f) => f.filename === overlay.preview.manualFile);
-			if (exact) return exact.url;
+			if (exact) return exact;
 		}
 
 		if (selectedMap) {
 			if (selectedMap.previewFile) {
 				const assigned = availableFiles.find((f) => f.filename === selectedMap.previewFile);
-				if (assigned) return assigned.url;
+				if (assigned) return assigned;
 			}
 			const candidates = [
 				selectedMap.key.trim().toLowerCase(),
@@ -87,22 +88,27 @@
 				const stem = f.filename.replace(/\.[^.]+$/, '').toLowerCase();
 				return candidates.includes(stem);
 			});
-			if (matched) return matched.url;
+			if (matched) return matched;
 		}
 
 		return null;
 	});
 
+	const resolvedUrl = $derived(resolvedFile?.url ?? null);
+	const resolvedSig = $derived(
+		resolvedFile ? `${resolvedFile.url}:${resolvedFile.sizeBytes}` : null
+	);
+
 	const hasVideo = $derived(filesLoaded && resolvedUrl !== null && !videoFailed);
 
-	let lastUrl: string | null = null;
+	let lastSig: string | null = null;
 	let lastRestartToken: number | null = null;
 
-	// Reset error & 20s blur timer ONLY when the actual video URL string changes
+	// Reset error & 20s blur timer ONLY when the actual video URL or file size changes
 	$effect(() => {
-		const url = resolvedUrl;
-		if (url !== lastUrl) {
-			lastUrl = url;
+		const sig = resolvedSig;
+		if (sig !== lastSig) {
+			lastSig = sig;
 			videoFailed = false;
 			elapsedPlaybackSec = 0;
 		}
@@ -117,6 +123,7 @@
 		}
 		if (token !== lastRestartToken) {
 			lastRestartToken = token;
+			videoFailed = false;
 			elapsedPlaybackSec = 0;
 			const el = untrack(() => videoEl);
 			const shouldPlay = untrack(() => overlay.preview.playing);

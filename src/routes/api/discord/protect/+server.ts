@@ -1,8 +1,12 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { announceDiscordProtect } from '$lib/server/discordAnnouncer.mjs';
+import { assertSameOrigin } from '$lib/server/security';
 
-export const POST: RequestHandler = async ({ request }) => {
+export const POST: RequestHandler = async ({ request, url }) => {
+	const originError = assertSameOrigin(request, url);
+	if (originError) return originError;
+
 	try {
 		const body = await request.json();
 		const result = await announceDiscordProtect({

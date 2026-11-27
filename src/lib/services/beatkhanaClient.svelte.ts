@@ -80,6 +80,8 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 	let taMessage = $state('Waiting for BeatKhana! TA bridge');
 
 	let socket: Socket | null = null;
+	let handshakeGen = 0;
+	let currentSwapSides = false;
 	let lastRevision = -1;
 	let lastTaMapHash: string | null = null;
 	let p1Guids: string[] = [];
@@ -111,7 +113,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 					id: String(c?.discordId || c?.key || c?.userGuid || name),
 					username: '',
 					displayName: name,
-					avatarUrl: String(c?.avatarUrl || ''),
+					avatarUrl: String(c?.avatarUrl || '/saba-mark-white.png'),
 					selfMute: muted,
 					selfDeaf: false,
 					serverMute: false,
@@ -169,10 +171,20 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 			taPlayers: Array.isArray(taState?.players) ? taState.players : null
 		};
 		const { side1, side2 } = resolveMatchSides(match, side1Override, ctx);
-		p1Guids = side1?.userGuids ?? [];
-		p2Guids = side2?.userGuids ?? [];
-		p1PlatformIds = side1?.platformIds ?? [];
-		p2PlatformIds = side2?.platformIds ?? [];
+		const left = currentSwapSides ? side2 : side1;
+		const right = currentSwapSides ? side1 : side2;
+		p1Guids = left?.userGuids ?? [];
+		p2Guids = right?.userGuids ?? [];
+		p1PlatformIds = left?.platformIds ?? [];
+		p2PlatformIds = right?.platformIds ?? [];
+	}
+
+	function setSwapSides(swap: boolean) {
+		const next = Boolean(swap);
+		if (next === currentSwapSides) return;
+		currentSwapSides = next;
+		[p1Guids, p2Guids] = [p2Guids, p1Guids];
+		[p1PlatformIds, p2PlatformIds] = [p2PlatformIds, p1PlatformIds];
 	}
 
 	function syncLivePlatformIdsFromTaPlayers(taPlayers: unknown) {
@@ -320,6 +332,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 	}
 
 	function disconnect() {
+		handshakeGen += 1;
 		if (socket) {
 			unsubscribeCurrentMatch();
 			socket.removeAllListeners();
@@ -328,6 +341,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		}
 		subscribedMatchGuid = null;
 		subscribedCastersMatchGuid = null;
+		currentSwapSides = false;
 		lastRevision = -1;
 		lastTaMapHash = null;
 		p1Guids = [];
@@ -350,6 +364,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 	function connect(cfg: BeatKhanaRuntimeConfig) {
 		if (!browser) return;
 		disconnect();
+		currentSwapSides = Boolean(cfg.swapSides);
 
 		if (!cfg.enabled) {
 			wsStatus = 'idle';
@@ -372,7 +387,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		const url = (cfg.wsUrl || 'wss://wss.beatkhana.com').replace(/\/$/, '');
 		socket = io(url, { transports: ['websocket'] });
 
-		const runHandshake = async () => {
+		const runHandshake = async (gen: number) => {
 			try {
 				let authedUser = '';
 				if (cfg.authToken) {
@@ -382,6 +397,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 							? cfg.authToken
 							: `Bearer ${cfg.authToken}`
 					});
+					if (gen !== handshakeGen || !socket) return;
 					if (!authAck?.success) {
 						wsStatus = 'error';
 						wsMessage = `Auth failed: ${authAck?.error || 'Invalid token or API key'}`;
@@ -402,6 +418,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 						tournamentGuid: cfg.tournamentGuid,
 						overlayGuid: cfg.overlayGuid
 					});
+					if (gen !== handshakeGen || !socket) return;
 					if (ovAck?.type === 'fail') {
 						wsStatus = 'error';
 						wsMessage = `Overlay load failed: ${ovAck.error || 'Check Tournament/Overlay GUID'}`;
@@ -421,6 +438,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 							matchGuid: subscribedMatchGuid,
 							overlayGuid: cfg.overlayGuid
 						});
+						if (gen !== handshakeGen || !socket) return;
 						if (mAck?.type === 'success' && mAck.detail) {
 							applyDetail(mAck.detail);
 						}
@@ -432,6 +450,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 					const subPayload: Record<string, unknown> = { matchGuid: cfg.matchGuid };
 					if (cfg.overlayGuid) subPayload.overlayGuid = cfg.overlayGuid;
 					const mAck = await sendAck('match:subscribe', subPayload);
+					if (gen !== handshakeGen || !socket) return;
 					if (mAck?.type === 'fail') {
 						wsStatus = 'error';
 						wsMessage = `Match subscribe failed: ${mAck.error || 'Check Match GUID'}`;
@@ -447,6 +466,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 					await subscribeCasters(cfg.matchGuid);
 				}
 			} catch (err) {
+				if (gen !== handshakeGen) return;
 				wsStatus = 'error';
 				wsMessage = err instanceof Error ? `BeatKhana! error: ${err.message}` : 'Handshake failed';
 			}
@@ -454,7 +474,10 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 
 		socket.on('connect', () => {
 			lastRevision = -1;
-			runHandshake();
+			subscribedMatchGuid = null;
+			subscribedCastersMatchGuid = null;
+			const gen = ++handshakeGen;
+			runHandshake(gen);
 		});
 
 		socket.on('connect_error', (err) => {
@@ -463,6 +486,8 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		});
 
 		socket.on('disconnect', () => {
+			subscribedMatchGuid = null;
+			subscribedCastersMatchGuid = null;
 			if (wsStatus === 'authenticated') {
 				wsStatus = 'connecting';
 				wsMessage = 'Reconnecting to BeatKhana!...';
@@ -617,6 +642,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 			return taMessage;
 		},
 		connect,
-		disconnect
+		disconnect,
+		setSwapSides
 	};
 }
