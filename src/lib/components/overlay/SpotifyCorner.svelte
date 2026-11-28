@@ -127,7 +127,6 @@
 			class:playing={activeTrack.isPlaying}
 			style:--spotify-accent={accentColor}
 		>
-			<span class="spotify-edge"></span>
 			<div class="spotify-art-box">
 				{#if showCover}
 					<img
@@ -162,6 +161,7 @@
 					</div>
 				</div>
 			</div>
+			<span class="spotify-edge"></span>
 		</div>
 	</aside>
 {/if}
@@ -200,7 +200,7 @@
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		padding: 8px 14px 8px 0;
+		padding: 8px 0 8px 12px;
 		background: #050505;
 		border: 1.5px solid var(--line-mid);
 		color: var(--ink-primary);
