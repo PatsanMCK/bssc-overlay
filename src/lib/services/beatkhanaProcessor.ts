@@ -661,6 +661,11 @@ export function applyBeatKhanaOverlayToState(
 		operations?.side1TeamGuid ??
 		match?.side1TeamGuid ??
 		null;
+	const incomingSide1Guid = side1Override ? String(side1Override) : null;
+	const rawPicksBansForDecide: any[] = Array.isArray(match.picksBans) ? match.picksBans : [];
+	const decideTeamsCount = rawPicksBansForDecide.filter(
+		(pb) => !pb?.isPending && String(pb?.actionType ?? '').toLowerCase() === 'decideteams'
+	).length;
 	const sidesCtx: ResolveSidesContext = {
 		activePlayerGuids: Array.isArray(operations?.activePlayerGuids)
 			? operations.activePlayerGuids
@@ -679,10 +684,13 @@ export function applyBeatKhanaOverlayToState(
 		draft.draftFlow.bkMatchGuid = incomingMatchGuid;
 		draft.draftFlow.bkFlowSignature = null;
 		draft.draftFlow.bkMapActionCount = 0;
+		draft.draftFlow.bkSide1TeamGuid = incomingSide1Guid;
+		draft.draftFlow.bkDecideTeamsCount = decideTeamsCount;
 		draft.draftFlow.manualProtectsDone = false;
 		draft.draftFlow.awaitingMapPlay = false;
 		draft.draftFlow.history = [];
 		draft.lastDraftEvent = null;
+		draft.lastSideSelectEvent = null;
 		draft.gameplay.p1Telemetry = emptyTelemetry();
 		draft.gameplay.p2Telemetry = emptyTelemetry();
 	}
@@ -802,6 +810,30 @@ export function applyBeatKhanaOverlayToState(
 			draft.p2.pp = 0;
 			draft.gameplay.p2Telemetry = emptyTelemetry();
 			p2EnrichQuery = side2.platformId || nextName;
+		}
+	}
+
+	if (isSameMatch) {
+		const prevSide1Guid = draft.draftFlow.bkSide1TeamGuid ?? null;
+		const prevDecideCount = draft.draftFlow.bkDecideTeamsCount ?? 0;
+		const sideChanged = incomingSide1Guid !== prevSide1Guid;
+		const decideAdded = decideTeamsCount > prevDecideCount;
+
+		if (sideChanged || decideAdded) {
+			draft.draftFlow.bkSide1TeamGuid = incomingSide1Guid;
+			draft.draftFlow.bkDecideTeamsCount = decideTeamsCount;
+			if (incomingSide1Guid && draft.p1.name && draft.p2.name) {
+				const chosenSlot: PlayerSlot = swapSides ? 'p2' : 'p1';
+				draft.lastSideSelectEvent = {
+					seq: (draft.lastSideSelectEvent?.seq ?? 0) + 1,
+					winnerSlot: chosenSlot,
+					p1Name: draft.p1.name,
+					p1Avatar: draft.p1.avatarUrl,
+					p2Name: draft.p2.name,
+					p2Avatar: draft.p2.avatarUrl,
+					roundName: draft.roundName
+				};
+			}
 		}
 	}
 

@@ -145,6 +145,7 @@ export function createDefaultState(): OverlayState {
 		transition: 'stinger',
 		sceneSeq: 1,
 		lastDraftEvent: null,
+		lastSideSelectEvent: null,
 		p1: {
 			id: 'p1',
 			scoresaberId: '76561199105171243',

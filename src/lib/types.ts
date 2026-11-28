@@ -62,10 +62,24 @@ export interface DraftFlowState {
 	bkFlowSignature?: string | null;
 	/** Count of BeatKhana! map-draft actions (`mapPick`, `mapBan`, `tiebreaker`) recorded on the match */
 	bkMapActionCount?: number;
+	/** Last BeatKhana! `side1TeamGuid` seen on this match for triggering the Team 1 side-selection animation */
+	bkSide1TeamGuid?: string | null;
+	/** Count of BeatKhana! `decideTeams` flow entries seen on this match */
+	bkDecideTeamsCount?: number;
 	/** Operator skipped remaining manual protects so the flow can jump to BeatKhana's current step */
 	manualProtectsDone?: boolean;
 	/** True after a map is picked; hides the next-step indicator on the overlay until "Map Played" is pressed */
 	awaitingMapPlay?: boolean;
+}
+
+export interface SideSelectEvent {
+	seq: number;
+	winnerSlot: PlayerSlot;
+	p1Name: string;
+	p1Avatar: string;
+	p2Name: string;
+	p2Avatar: string;
+	roundName?: string;
 }
 
 export interface PlayerInfo {
@@ -258,6 +272,8 @@ export interface OverlayState {
 		kind: 'pick' | 'ban' | 'protect' | 'tb' | 'clear';
 		by: PlayerSlot | null;
 	} | null;
+	/** Last BeatKhana! Team 1 side selection reveal event */
+	lastSideSelectEvent: SideSelectEvent | null;
 	p1: PlayerInfo;
 	p2: PlayerInfo;
 	poolName: string;

@@ -13,6 +13,7 @@
 	import CastersScene from '$lib/components/overlay/CastersScene.svelte';
 	import CastersCorner from '$lib/components/overlay/CastersCorner.svelte';
 	import SpotifyCorner from '$lib/components/overlay/SpotifyCorner.svelte';
+	import SideSelectAnimation from '$lib/components/overlay/SideSelectAnimation.svelte';
 
 	const sync = createOverlaySync('overlay');
 
@@ -146,6 +147,7 @@
 		<CastersCorner settings={sync.state.casters} live={sync.castersLive} scene={displayedScene} />
 		<SpotifyCorner settings={sync.state.spotify} live={sync.spotifyLive} scene={displayedScene} />
 
+		<SideSelectAnimation event={sync.state.lastSideSelectEvent} />
 		<SceneTransition active={transitionActive} style={transitionStyle} keySeq={transitionKey} />
 	</div>
 </div>

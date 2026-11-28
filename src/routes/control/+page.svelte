@@ -2131,6 +2131,23 @@
 		}
 	}
 
+	function triggerSideSelectAnimation(winnerSlot: PlayerSlot = 'p1') {
+		sync.update((d) => {
+			d.lastSideSelectEvent = {
+				seq: (d.lastSideSelectEvent?.seq ?? 0) + 1,
+				winnerSlot,
+				p1Name: d.p1.name,
+				p1Avatar: d.p1.avatarUrl,
+				p2Name: d.p2.name,
+				p2Avatar: d.p2.avatarUrl,
+				roundName: d.roundName
+			};
+		});
+		notify(
+			`Triggered Team 1 Side Selection (${winnerSlot === 'p1' ? sync.state.p1.name : sync.state.p2.name})`
+		);
+	}
+
 	function toggleCornerScene(sceneId: SceneId) {
 		sync.update((d) => {
 			const cur = d.casters.cornerScenes ?? [];
@@ -2380,6 +2397,13 @@
 								title="Reveal the next draft step on the overlay after the picked map has been played"
 							>
 								Map Played
+							</button>
+							<button
+								class="btn"
+								onclick={() => triggerSideSelectAnimation('p1')}
+								title="Play the Team 1 side selection roulette animation on the overlay"
+							>
+								Team 1 Reveal
 							</button>
 							<button
 								class="btn"
