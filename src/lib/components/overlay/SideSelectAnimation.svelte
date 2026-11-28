@@ -156,7 +156,7 @@
 						<div class="ss-role display" class:roll-choice={phase === 'locked' && rollWin === 'p1' && winner !== 'p1'}>
 							{#if phase === 'locked'}
 								{#if winner === 'p1'}
-									{rollWin === 'p1' ? 'WON ROLL / CHOSE TEAM 1' : 'TEAM 1 / FIRST PICK'}
+									{rollWin === 'p1' ? 'WON ROLL / CHOSE TEAM 1' : 'TEAM 1'}
 								{:else}
 									{rollWin === 'p1' ? 'WON ROLL / CHOSE TEAM 2' : 'TEAM 2'}
 								{/if}
@@ -197,7 +197,7 @@
 						<div class="ss-role display" class:roll-choice={phase === 'locked' && rollWin === 'p2' && winner !== 'p2'}>
 							{#if phase === 'locked'}
 								{#if winner === 'p2'}
-									{rollWin === 'p2' ? 'WON ROLL / CHOSE TEAM 1' : 'TEAM 1 / FIRST PICK'}
+									{rollWin === 'p2' ? 'WON ROLL / CHOSE TEAM 1' : 'TEAM 1'}
 								{:else}
 									{rollWin === 'p2' ? 'WON ROLL / CHOSE TEAM 2' : 'TEAM 2'}
 								{/if}
@@ -213,7 +213,7 @@
 				<div class="ss-callout tabular">
 					<span class="ss-callout-text">
 						<strong>{activeEvent.rollWinnerName}</strong> won Dyno roll ({winRollVal} vs {loseRollVal}) and chose
-						<strong>{activeEvent.rollWinnerChose === 'team2' ? 'Team 2 (Opponent First Pick)' : 'Team 1 (First Pick)'}</strong>
+						<strong>{activeEvent.rollWinnerChose === 'team2' ? 'Team 2' : 'Team 1'}</strong>
 					</span>
 				</div>
 			{/if}
