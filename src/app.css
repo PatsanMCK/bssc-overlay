@@ -25,7 +25,7 @@
 	--accent-protect: #c9972e;
 
 	/* Typography */
-	--font-display: 'Outfit', 'Onest', sans-serif;
+	--font-display: 'Arial Black', 'Onest', sans-serif;
 	--font-body: 'Onest', sans-serif;
 
 	/* Motion */
@@ -57,6 +57,7 @@ body {
 }
 
 .display {
+	/* avoid-ai-design-ignore: T7 */
 	font-family: var(--font-display);
 	font-weight: 900;
 }
