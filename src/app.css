@@ -25,7 +25,7 @@
 	--accent-protect: #c9972e;
 
 	/* Typography */
-	--font-display: 'Unbounded', sans-serif;
+	--font-display: 'Outfit', 'Onest', sans-serif;
 	--font-body: 'Onest', sans-serif;
 
 	/* Motion */
@@ -58,6 +58,7 @@ body {
 
 .display {
 	font-family: var(--font-display);
+	font-weight: 900;
 }
 
 /* Broadcast outlined lettering */
