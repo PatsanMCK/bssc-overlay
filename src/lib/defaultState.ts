@@ -301,7 +301,9 @@ export function createDefaultState(): OverlayState {
 			cornerScenes: ['waiting', 'picksbans', 'casters'],
 			hideWhenPaused: true,
 			showAlbumArt: true,
-			previewSample: false
+			previewSample: false,
+			autoPauseOnInactiveScene: true,
+			autoResumeOnActiveScene: true
 		}
 	};
 }

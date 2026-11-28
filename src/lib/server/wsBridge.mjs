@@ -1,5 +1,9 @@
 import { WebSocketServer } from 'ws';
-import { getSpotifyLive, startSpotifyPoller } from './spotifyService.mjs';
+import {
+	getSpotifyLive,
+	handleOverlayStateForSpotify,
+	startSpotifyPoller
+} from './spotifyService.mjs';
 
 /**
  * Validate Origin / Sec-Fetch-Site on /control/ws upgrades to prevent Cross-Site WebSocket Hijacking.
@@ -135,6 +139,7 @@ export function attachOverlayWebSocket(
 					if (!isControl) return;
 
 					if (msg.type === 'set_state' && msg.state) {
+						const prevState = currentState;
 						currentState = msg.state;
 						const payload = JSON.stringify({ type: 'state', state: currentState });
 						for (const client of wss.clients) {
@@ -142,6 +147,7 @@ export function attachOverlayWebSocket(
 								client.send(payload);
 							}
 						}
+						handleOverlayStateForSpotify(currentState, prevState);
 					} else if (msg.type === 'init_state' && msg.state && !currentState) {
 						currentState = msg.state;
 						const payload = JSON.stringify({ type: 'state', state: currentState });

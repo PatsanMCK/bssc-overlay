@@ -5,7 +5,8 @@ import path from 'node:path';
 
 const SPOTIFY_ACCOUNTS_URL = 'https://accounts.spotify.com';
 const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';
-const SPOTIFY_SCOPES = 'user-read-currently-playing user-read-playback-state';
+const SPOTIFY_SCOPES =
+	'user-read-currently-playing user-read-playback-state user-modify-playback-state';
 const POLL_INTERVAL_MS = 3000;
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
@@ -16,6 +17,9 @@ function getRuntime() {
 			polling: null,
 			retryAfterUntilMs: 0,
 			oauthStates: new Map(),
+			autoPausedByOverlay: false,
+			autoPausedAtMs: 0,
+			sceneActionTimer: null,
 			live: {
 				configured: false,
 				connected: false,
@@ -23,6 +27,7 @@ function getRuntime() {
 				status: 'disabled',
 				error: null,
 				accountName: null,
+				autoPaused: false,
 				track: null,
 				fetchedAtMs: 0,
 				updatedAtMs: 0
@@ -57,7 +62,8 @@ async function readSpotifyConfig() {
 				accessToken: String(parsed?.accessToken || '').trim(),
 				refreshToken: String(parsed?.refreshToken || '').trim(),
 				expiresAtMs: Number(parsed?.expiresAtMs || 0) || 0,
-				accountName: String(parsed?.accountName || '').trim()
+				accountName: String(parsed?.accountName || '').trim(),
+				grantedScopes: String(parsed?.grantedScopes || '').trim()
 			}
 		};
 	} catch {
@@ -71,7 +77,8 @@ async function readSpotifyConfig() {
 				accessToken: '',
 				refreshToken: '',
 				expiresAtMs: 0,
-				accountName: ''
+				accountName: '',
+				grantedScopes: ''
 			}
 		};
 	}
@@ -102,6 +109,7 @@ function buildStatusSnapshot(cfg, overrides = {}) {
 		status: 'disabled',
 		error: null,
 		accountName: cfg.accountName || null,
+		autoPaused: Boolean(getRuntime().autoPausedByOverlay),
 		track: null,
 		fetchedAtMs: now,
 		updatedAtMs: now,
@@ -185,6 +193,7 @@ export async function getSanitizedSpotifyConfig(suggestedRedirectUri = '') {
 			hasClientSecret: Boolean(config.clientSecret),
 			clientSecretMasked: maskSecret(config.clientSecret),
 			hasRefreshToken: Boolean(config.refreshToken),
+			hasPlaybackControl: config.grantedScopes.split(/\s+/).includes('user-modify-playback-state'),
 			accountName: config.accountName || null,
 			suggestedRedirectUri
 		},
@@ -217,11 +226,20 @@ export async function updateSpotifyConfig(patch = {}) {
 		accessToken: disconnect || clearSecret ? '' : current.accessToken,
 		refreshToken: disconnect || clearSecret ? '' : current.refreshToken,
 		expiresAtMs: disconnect || clearSecret ? 0 : current.expiresAtMs,
-		accountName: disconnect || clearSecret ? '' : current.accountName
+		accountName: disconnect || clearSecret ? '' : current.accountName,
+		grantedScopes: disconnect || clearSecret ? '' : current.grantedScopes
 	};
 
 	await writeSpotifyConfig(next);
 	runtime.retryAfterUntilMs = 0;
+
+	if (!next.enabled || disconnect || clearSecret) {
+		runtime.autoPausedByOverlay = false;
+		if (runtime.sceneActionTimer) {
+			clearTimeout(runtime.sceneActionTimer);
+			runtime.sceneActionTimer = null;
+		}
+	}
 
 	if (!next.enabled) {
 		runtime.live = buildStatusSnapshot(next, { status: 'disabled', track: null });
@@ -345,6 +363,7 @@ async function completeAuthorizationCodeExchange(code, redirectUri) {
 	const expiresInSec = Number(tokenData.expires_in || 3600);
 	const expiresAtMs = Date.now() + Math.max(60, expiresInSec) * 1000;
 	const accountName = (await fetchAccountProfile(accessToken)) || config.accountName || '';
+	const grantedScopes = String(tokenData.scope || config.grantedScopes || SPOTIFY_SCOPES).trim();
 
 	const next = {
 		...config,
@@ -353,7 +372,8 @@ async function completeAuthorizationCodeExchange(code, redirectUri) {
 		accessToken,
 		refreshToken,
 		expiresAtMs,
-		accountName
+		accountName,
+		grantedScopes
 	};
 
 	await writeSpotifyConfig(next);
@@ -437,7 +457,8 @@ async function ensureFreshAccessToken(config) {
 			...config,
 			accessToken: String(tokenData.access_token || '').trim(),
 			refreshToken: String(tokenData.refresh_token || config.refreshToken).trim(),
-			expiresAtMs: Date.now() + Math.max(60, Number(tokenData.expires_in || 3600)) * 1000
+			expiresAtMs: Date.now() + Math.max(60, Number(tokenData.expires_in || 3600)) * 1000,
+			grantedScopes: String(tokenData.scope || config.grantedScopes || '').trim()
 		};
 		await writeSpotifyConfig(updated);
 		return updated;
@@ -490,7 +511,8 @@ function shouldBroadcast(prev, next, force) {
 		prev.error !== next.error ||
 		prev.connected !== next.connected ||
 		prev.enabled !== next.enabled ||
-		prev.accountName !== next.accountName
+		prev.accountName !== next.accountName ||
+		Boolean(prev.autoPaused) !== Boolean(next.autoPaused)
 	) {
 		return true;
 	}
@@ -610,6 +632,9 @@ export async function pollSpotifyNow(force = false) {
 
 			const data = await res.json().catch(() => null);
 			const track = mapCurrentlyPlayingTrack(data);
+			if (track?.isPlaying && runtime.autoPausedByOverlay && Date.now() - runtime.autoPausedAtMs > 2500) {
+				runtime.autoPausedByOverlay = false;
+			}
 			const status = !track ? 'idle' : track.isPlaying ? 'playing' : 'paused';
 			const now = Date.now();
 			const next = buildStatusSnapshot(activeCfg, {
@@ -655,4 +680,122 @@ export function startSpotifyPoller() {
 			// Best-effort background poll
 		});
 	}, POLL_INTERVAL_MS);
+}
+
+async function sendSpotifyPlaybackCommand(action) {
+	const { config } = await readSpotifyConfig();
+	if (!config.enabled || !config.clientId || !config.clientSecret || !config.refreshToken) {
+		return { ok: false, scopeError: false };
+	}
+
+	let activeCfg = await ensureFreshAccessToken(config);
+	let res = await fetch(`${SPOTIFY_API_BASE}/me/player/${action}`, {
+		method: 'PUT',
+		headers: { Authorization: `Bearer ${activeCfg.accessToken}` }
+	});
+
+	if (res.status === 401) {
+		activeCfg = await ensureFreshAccessToken({ ...activeCfg, accessToken: '', expiresAtMs: 0 });
+		res = await fetch(`${SPOTIFY_API_BASE}/me/player/${action}`, {
+			method: 'PUT',
+			headers: { Authorization: `Bearer ${activeCfg.accessToken}` }
+		});
+	}
+
+	if (res.status === 200 || res.status === 204) {
+		return { ok: true, scopeError: false, config: activeCfg };
+	}
+
+	const errBody = await res.json().catch(() => ({}));
+	const msg = String(errBody?.error?.message || '').toLowerCase();
+	const scopeError = res.status === 403 && msg.includes('scope');
+	return { ok: false, scopeError, config: activeCfg };
+}
+
+function getTransitionActionDelay(transition, mode) {
+	if (transition === 'cut') return 0;
+	if (mode === 'pause') {
+		return transition === 'shutter' ? 350 : 450;
+	}
+	return transition === 'shutter' ? 520 : 700;
+}
+
+export function handleOverlayStateForSpotify(nextState, prevState) {
+	if (!prevState || !nextState || prevState.scene === nextState.scene) return;
+
+	const runtime = getRuntime();
+	if (runtime.sceneActionTimer) {
+		clearTimeout(runtime.sceneActionTimer);
+		runtime.sceneActionTimer = null;
+	}
+
+	const spotifySettings = nextState.spotify;
+	const cornerScenes = Array.isArray(spotifySettings?.cornerScenes) ? spotifySettings.cornerScenes : [];
+	const isNowActive = Boolean(spotifySettings?.cornerEnabled) && cornerScenes.includes(nextState.scene);
+
+	if (!isNowActive && spotifySettings?.autoPauseOnInactiveScene !== false) {
+		const delay = getTransitionActionDelay(nextState.transition, 'pause');
+		runtime.sceneActionTimer = setTimeout(async () => {
+			runtime.sceneActionTimer = null;
+			try {
+				const { config } = await readSpotifyConfig();
+				if (!config.enabled || !config.clientId || !config.clientSecret || !config.refreshToken) {
+					return;
+				}
+				if (!runtime.live.fetchedAtMs || Date.now() - runtime.live.fetchedAtMs > 5000) {
+					await pollSpotifyNow(true);
+				}
+				if (!runtime.live.track?.isPlaying) return;
+
+				const cmd = await sendSpotifyPlaybackCommand('pause');
+				if (cmd.ok) {
+					runtime.autoPausedByOverlay = true;
+					runtime.autoPausedAtMs = Date.now();
+					runtime.live = { ...runtime.live, autoPaused: true };
+					broadcastLive(runtime.live);
+					setTimeout(() => {
+						pollSpotifyNow(true).catch(() => {});
+					}, 350);
+				} else if (cmd.scopeError) {
+					runtime.live = {
+						...runtime.live,
+						error: 'Reconnect Spotify to grant playback control (Auto-Pause / Auto-Resume).'
+					};
+					broadcastLive(runtime.live);
+				}
+			} catch {
+				// Best-effort auto-pause
+			}
+		}, delay);
+	} else if (
+		isNowActive &&
+		spotifySettings?.autoResumeOnActiveScene !== false &&
+		runtime.autoPausedByOverlay
+	) {
+		const delay = getTransitionActionDelay(nextState.transition, 'resume');
+		runtime.sceneActionTimer = setTimeout(async () => {
+			runtime.sceneActionTimer = null;
+			if (!runtime.autoPausedByOverlay) return;
+			try {
+				runtime.autoPausedByOverlay = false;
+				const cmd = await sendSpotifyPlaybackCommand('play');
+				if (cmd.ok) {
+					runtime.live = { ...runtime.live, autoPaused: false };
+					broadcastLive(runtime.live);
+					setTimeout(() => {
+						pollSpotifyNow(true).catch(() => {});
+					}, 350);
+				} else if (cmd.scopeError) {
+					runtime.live = {
+						...runtime.live,
+						autoPaused: false,
+						error: 'Reconnect Spotify to grant playback control (Auto-Pause / Auto-Resume).'
+					};
+					broadcastLive(runtime.live);
+				}
+			} catch {
+				// Best-effort auto-resume
+			}
+		}, delay);
+	}
 }

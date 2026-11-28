@@ -175,7 +175,15 @@ function normalizeState(parsed: Partial<OverlayState>): OverlayState {
 				showAlbumArt:
 					typeof parsed.spotify?.showAlbumArt === 'boolean'
 						? parsed.spotify.showAlbumArt
-						: base.spotify.showAlbumArt
+						: base.spotify.showAlbumArt,
+				autoPauseOnInactiveScene:
+					typeof parsed.spotify?.autoPauseOnInactiveScene === 'boolean'
+						? parsed.spotify.autoPauseOnInactiveScene
+						: base.spotify.autoPauseOnInactiveScene,
+				autoResumeOnActiveScene:
+					typeof parsed.spotify?.autoResumeOnActiveScene === 'boolean'
+						? parsed.spotify.autoResumeOnActiveScene
+						: base.spotify.autoResumeOnActiveScene
 			};
 		})()
 	};

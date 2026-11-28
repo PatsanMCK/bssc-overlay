@@ -1775,6 +1775,7 @@
 	let spotifyRedirectUri = $state('');
 	let spotifySuggestedRedirectUri = $state('');
 	let spotifyHasRefreshToken = $state(false);
+	let spotifyHasPlaybackControl = $state(false);
 	let spotifyAccountName = $state<string | null>(null);
 	let savingSpotify = $state(false);
 	let connectingSpotify = $state(false);
@@ -1900,6 +1901,7 @@
 			spotifyHasClientSecret = Boolean(data.config.hasClientSecret);
 			spotifySecretMasked = String(data.config.clientSecretMasked ?? '');
 			spotifyHasRefreshToken = Boolean(data.config.hasRefreshToken);
+			spotifyHasPlaybackControl = Boolean(data.config.hasPlaybackControl);
 			spotifyAccountName = data.config.accountName ? String(data.config.accountName) : null;
 			spotifySuggestedRedirectUri = String(data.config.suggestedRedirectUri ?? '');
 			spotifyRedirectUri =
@@ -4294,10 +4296,17 @@
 					<div class="history-box">
 						<div class="panel-head" style="margin-bottom: 8px;">
 							<span class="field-label">Current Playback</span>
-							{#if liveSp.track}
-								<span class="mini-tag" class:pick={liveSp.track.isPlaying}>
-									{liveSp.track.isPlaying ? 'Playing' : 'Paused'}
-								</span>
+							{#if liveSp.track || liveSp.autoPaused}
+								<div class="head-actions">
+									{#if liveSp.autoPaused}
+										<span class="mini-tag">Auto-paused</span>
+									{/if}
+									{#if liveSp.track}
+										<span class="mini-tag" class:pick={liveSp.track.isPlaying}>
+											{liveSp.track.isPlaying ? 'Playing' : 'Paused'}
+										</span>
+									{/if}
+								</div>
 							{/if}
 						</div>
 
@@ -4363,6 +4372,32 @@
 										})}
 								>
 									Album Art: {sync.state.spotify.showAlbumArt !== false ? 'On' : 'Off'}
+								</button>
+
+								<button
+									class="btn"
+									class:active-toggle={sync.state.spotify.autoPauseOnInactiveScene !== false}
+									onclick={() =>
+										sync.update((d) => {
+											d.spotify.autoPauseOnInactiveScene = !(
+												d.spotify.autoPauseOnInactiveScene !== false
+											);
+										})}
+								>
+									Auto-Pause: {sync.state.spotify.autoPauseOnInactiveScene !== false ? 'On' : 'Off'}
+								</button>
+
+								<button
+									class="btn"
+									class:active-toggle={sync.state.spotify.autoResumeOnActiveScene !== false}
+									onclick={() =>
+										sync.update((d) => {
+											d.spotify.autoResumeOnActiveScene = !(
+												d.spotify.autoResumeOnActiveScene !== false
+											);
+										})}
+								>
+									Auto-Resume: {sync.state.spotify.autoResumeOnActiveScene !== false ? 'On' : 'Off'}
 								</button>
 
 								<button
@@ -4573,6 +4608,12 @@
 								{showSpotifyManual ? 'Hide Manual Code' : 'Manual Code'}
 							</button>
 						</div>
+
+						{#if spotifyHasRefreshToken && !spotifyHasPlaybackControl}
+							<p class="muted" style="margin-top: 10px;">
+								Click <strong>Reconnect Spotify</strong> once to grant playback control for Auto-Pause / Auto-Resume.
+							</p>
+						{/if}
 
 						{#if showSpotifyManual}
 							<div class="field" style="margin-top: 12px;">

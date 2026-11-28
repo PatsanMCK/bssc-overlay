@@ -84,6 +84,7 @@ export function createEmptySpotifyLive(): SpotifyNowPlayingLive {
 		status: 'disabled',
 		error: null,
 		accountName: null,
+		autoPaused: false,
 		track: null,
 		fetchedAtMs: 0,
 		updatedAtMs: 0

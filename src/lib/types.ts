@@ -336,6 +336,8 @@ export interface SpotifyOverlaySettings {
 	hideWhenPaused: boolean;
 	showAlbumArt: boolean;
 	previewSample: boolean;
+	autoPauseOnInactiveScene: boolean;
+	autoResumeOnActiveScene: boolean;
 }
 
 export interface SpotifyTrackInfo {
@@ -357,6 +359,7 @@ export interface SpotifyNowPlayingLive {
 	status: 'disabled' | 'unauthenticated' | 'idle' | 'playing' | 'paused' | 'error';
 	error: string | null;
 	accountName: string | null;
+	autoPaused?: boolean;
 	track: SpotifyTrackInfo | null;
 	fetchedAtMs: number;
 	updatedAtMs: number;
