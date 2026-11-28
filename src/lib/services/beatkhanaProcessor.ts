@@ -1,5 +1,13 @@
 import { computeSyncedFlowStepIndex, parseBeatKhanaFlowSteps } from '$lib/draftFlows';
-import type { OverlayState, PlayedMapResult, PlayerSlot, PoolMap } from '$lib/types';
+import type {
+	DiscordRollEntry,
+	DiscordRollsLive,
+	OverlayState,
+	PlayedMapResult,
+	PlayerInfo,
+	PlayerSlot,
+	PoolMap
+} from '$lib/types';
 
 export interface ReplayDetection {
 	isReplay: boolean;
@@ -17,6 +25,8 @@ export interface ResolvedTeamSlot {
 	platformId: string | null;
 	platformIds: string[];
 	platformSource: 'scoresaber' | 'beatleader';
+	discordIds: string[];
+	discordNames: string[];
 }
 
 export interface ResolveSidesContext {
@@ -59,6 +69,35 @@ function extractUserGuidsFromTeamObj(team: any): string[] {
 		if (u?.guid) guids.push(String(u.guid));
 	}
 	return [...new Set(guids)];
+}
+
+function extractDiscordIdentityFromTeam(team: any): {
+	discordIds: string[];
+	discordNames: string[];
+} {
+	const ids: string[] = [];
+	const names: string[] = [];
+	for (const u of extractUserObjsFromTeam(team)) {
+		for (const rawId of [u?.discordId, u?.discord_id, u?.discord?.id]) {
+			const s = rawId != null ? String(rawId).trim() : '';
+			if (/^\d{15,22}$/.test(s) && !ids.includes(s)) {
+				ids.push(s);
+			}
+		}
+		for (const rawName of [
+			u?.discordUsername,
+			u?.discord?.username,
+			u?.username,
+			u?.preferredName,
+			u?.name
+		]) {
+			const s = rawName != null ? String(rawName).trim() : '';
+			if (s && !names.includes(s)) {
+				names.push(s);
+			}
+		}
+	}
+	return { discordIds: ids, discordNames: names };
 }
 
 function extractPlatformIdentity(user: any): {
@@ -246,6 +285,7 @@ export function resolveMatchSides(
 					: typeof match.results?.[fallbackScoreKey] === 'number'
 						? match.results[fallbackScoreKey]
 						: null;
+			const discordIdent = extractDiscordIdentityFromTeam(team);
 			return {
 				teamGuid: String(entry.teamGuid ?? team?.guid ?? '') || null,
 				team,
@@ -255,7 +295,9 @@ export function resolveMatchSides(
 				userGuids,
 				platformId: ident.id,
 				platformIds: ident.allIds,
-				platformSource: ident.source
+				platformSource: ident.source,
+				discordIds: discordIdent.discordIds,
+				discordNames: discordIdent.discordNames
 			};
 		};
 
@@ -281,6 +323,7 @@ export function resolveMatchSides(
 			if (!team) return null;
 			const userGuids = extractUserGuidsFromTeamObj(team);
 			const ident = extractPlatformIdentityFromTeam(team, userGuids, ctx);
+			const discordIdent = extractDiscordIdentityFromTeam(team);
 			return {
 				teamGuid: team?.guid ? String(team.guid) : null,
 				team,
@@ -290,7 +333,9 @@ export function resolveMatchSides(
 				userGuids,
 				platformId: ident.id,
 				platformIds: ident.allIds,
-				platformSource: ident.source
+				platformSource: ident.source,
+				discordIds: discordIdent.discordIds,
+				discordNames: discordIdent.discordNames
 			};
 		};
 
@@ -641,13 +686,66 @@ function createBlankResultForMap(map: PoolMap | undefined): PlayedMapResult {
 	};
 }
 
+function normDiscordName(raw: unknown): string {
+	return String(raw ?? '')
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9]/g, '');
+}
+
+function resolveRollForPlayer(
+	player: PlayerInfo,
+	fallbackSlot: PlayerSlot,
+	otherName: string,
+	rolls?: DiscordRollsLive | null
+): number | null {
+	if (!rolls) return null;
+	const entries: DiscordRollEntry[] = [];
+	if (rolls.p1Roll) entries.push(rolls.p1Roll);
+	if (rolls.p2Roll) entries.push(rolls.p2Roll);
+	if (Array.isArray(rolls.unmatched)) entries.push(...rolls.unmatched);
+	if (entries.length === 0) return null;
+
+	const ids = new Set(player.discordIds ?? []);
+	const pNameNorm = normDiscordName(player.name);
+	const oNameNorm = normDiscordName(otherName);
+	const names = new Set(
+		[player.name, ...(player.discordNames ?? [])].map(normDiscordName).filter(Boolean)
+	);
+
+	for (const e of entries) {
+		if (e.userId && ids.has(e.userId)) return e.value;
+	}
+	for (const e of entries) {
+		if (e.assignedPlayerName && normDiscordName(e.assignedPlayerName) === pNameNorm) {
+			return e.value;
+		}
+	}
+	for (const e of entries) {
+		const d = normDiscordName(e.displayName);
+		const u = normDiscordName(e.username);
+		if ((d && names.has(d)) || (u && names.has(u))) return e.value;
+	}
+
+	const slotEntry = fallbackSlot === 'p1' ? rolls.p1Roll : rolls.p2Roll;
+	if (slotEntry) {
+		const assignedToOther =
+			Boolean(slotEntry.assignedPlayerName) &&
+			Boolean(oNameNorm) &&
+			normDiscordName(slotEntry.assignedPlayerName) === oNameNorm;
+		if (!assignedToOther) return slotEntry.value;
+	}
+	return null;
+}
+
 /**
  * Merges a BeatKhana! OverlaySnapshot or MatchLiveDetail payload into OverlayState.
  * Returns platform IDs needing optional ScoreSaber/BeatLeader rank+PP enrichment.
  */
 export function applyBeatKhanaOverlayToState(
 	draft: OverlayState,
-	bkPayload: any
+	bkPayload: any,
+	discordRolls?: DiscordRollsLive | null
 ): { p1EnrichQuery: string | null; p2EnrichQuery: string | null } {
 	const match = bkPayload?.match ?? bkPayload?.detail?.match;
 	if (!match) return { p1EnrichQuery: null, p2EnrichQuery: null };
@@ -749,6 +847,9 @@ export function applyBeatKhanaOverlayToState(
 			draft.p1.score = 0;
 		}
 
+		draft.p1.discordIds = side1.discordIds;
+		draft.p1.discordNames = side1.discordNames;
+
 		if (side1.platformId) {
 			draft.p1.scoresaberId = side1.platformId;
 			draft.p1.platformIds = side1.platformIds;
@@ -795,6 +896,9 @@ export function applyBeatKhanaOverlayToState(
 			draft.p2.score = 0;
 		}
 
+		draft.p2.discordIds = side2.discordIds;
+		draft.p2.discordNames = side2.discordNames;
+
 		if (side2.platformId) {
 			draft.p2.scoresaberId = side2.platformId;
 			draft.p2.platformIds = side2.platformIds;
@@ -824,6 +928,25 @@ export function applyBeatKhanaOverlayToState(
 			draft.draftFlow.bkDecideTeamsCount = decideTeamsCount;
 			if (incomingSide1Guid && draft.p1.name && draft.p2.name) {
 				const chosenSlot: PlayerSlot = swapSides ? 'p2' : 'p1';
+				const p1Roll = resolveRollForPlayer(draft.p1, 'p1', draft.p2.name, discordRolls);
+				const p2Roll = resolveRollForPlayer(draft.p2, 'p2', draft.p1.name, discordRolls);
+				const rollWinnerSlot: PlayerSlot | null =
+					p1Roll !== null && p2Roll !== null && p1Roll !== p2Roll
+						? p1Roll > p2Roll
+							? 'p1'
+							: 'p2'
+						: null;
+				const rollWinnerName =
+					rollWinnerSlot === 'p1'
+						? draft.p1.name
+						: rollWinnerSlot === 'p2'
+							? draft.p2.name
+							: null;
+				const rollWinnerChose = rollWinnerSlot
+					? rollWinnerSlot === chosenSlot
+						? 'team1'
+						: 'team2'
+					: null;
 				draft.lastSideSelectEvent = {
 					seq: (draft.lastSideSelectEvent?.seq ?? 0) + 1,
 					winnerSlot: chosenSlot,
@@ -831,7 +954,12 @@ export function applyBeatKhanaOverlayToState(
 					p1Avatar: draft.p1.avatarUrl,
 					p2Name: draft.p2.name,
 					p2Avatar: draft.p2.avatarUrl,
-					roundName: draft.roundName
+					roundName: draft.roundName,
+					p1Roll,
+					p2Roll,
+					rollWinnerSlot,
+					rollWinnerName,
+					rollWinnerChose
 				};
 			}
 		}

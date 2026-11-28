@@ -80,6 +80,11 @@ export interface SideSelectEvent {
 	p2Name: string;
 	p2Avatar: string;
 	roundName?: string;
+	p1Roll?: number | null;
+	p2Roll?: number | null;
+	rollWinnerSlot?: PlayerSlot | null;
+	rollWinnerName?: string | null;
+	rollWinnerChose?: 'team1' | 'team2' | null;
 }
 
 export interface PlayerInfo {
@@ -87,6 +92,9 @@ export interface PlayerInfo {
 	scoresaberId: string;
 	/** All known numeric platform IDs (Steam / Oculus / Quest / ScoreSaber / BeatLeader) for ReplayCompositor */
 	platformIds?: string[];
+	/** Discord user IDs / handles extracted from BeatKhana for matching Dyno rolls */
+	discordIds?: string[];
+	discordNames?: string[];
 	source?: 'scoresaber' | 'beatleader';
 	name: string;
 	avatarUrl: string;
@@ -380,4 +388,28 @@ export interface SpotifyNowPlayingLive {
 	fetchedAtMs: number;
 	updatedAtMs: number;
 	clientReceivedAtMs?: number;
+}
+
+export interface DiscordRollEntry {
+	messageId: string;
+	userId: string;
+	username: string;
+	displayName: string;
+	value: number;
+	timestampMs: number;
+	assignedSlot: PlayerSlot | null;
+	assignedPlayerName?: string | null;
+}
+
+export interface DiscordRollsLive {
+	enabled: boolean;
+	configured: boolean;
+	status: 'disabled' | 'watching' | 'error';
+	error: string | null;
+	channelId: string | null;
+	p1Roll: DiscordRollEntry | null;
+	p2Roll: DiscordRollEntry | null;
+	unmatched: DiscordRollEntry[];
+	missingContentIntent?: boolean;
+	updatedAtMs: number;
 }

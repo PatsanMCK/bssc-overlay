@@ -183,7 +183,7 @@
 			let p1Expected = '';
 			let p2Expected = '';
 			sync.update((d) => {
-				enrich = applyBeatKhanaOverlayToState(d, bkOverlay);
+				enrich = applyBeatKhanaOverlayToState(d, bkOverlay, $state.snapshot(sync.discordRolls));
 				p1Expected = d.p1.name;
 				p2Expected = d.p2.name;
 			});
@@ -2132,6 +2132,27 @@
 	}
 
 	function triggerSideSelectAnimation(winnerSlot: PlayerSlot = 'p1') {
+		const rolls = sync.discordRolls;
+		const p1Roll = rolls.p1Roll?.value ?? null;
+		const p2Roll = rolls.p2Roll?.value ?? null;
+		const rollWinnerSlot: PlayerSlot | null =
+			p1Roll !== null && p2Roll !== null && p1Roll !== p2Roll
+				? p1Roll > p2Roll
+					? 'p1'
+					: 'p2'
+				: null;
+		const rollWinnerName =
+			rollWinnerSlot === 'p1'
+				? sync.state.p1.name
+				: rollWinnerSlot === 'p2'
+					? sync.state.p2.name
+					: null;
+		const rollWinnerChose = rollWinnerSlot
+			? rollWinnerSlot === winnerSlot
+				? 'team1'
+				: 'team2'
+			: null;
+
 		sync.update((d) => {
 			d.lastSideSelectEvent = {
 				seq: (d.lastSideSelectEvent?.seq ?? 0) + 1,
@@ -2140,12 +2161,35 @@
 				p1Avatar: d.p1.avatarUrl,
 				p2Name: d.p2.name,
 				p2Avatar: d.p2.avatarUrl,
-				roundName: d.roundName
+				roundName: d.roundName,
+				p1Roll,
+				p2Roll,
+				rollWinnerSlot,
+				rollWinnerName,
+				rollWinnerChose
 			};
 		});
 		notify(
 			`Triggered Team 1 Side Selection (${winnerSlot === 'p1' ? sync.state.p1.name : sync.state.p2.name})`
 		);
+	}
+
+	async function postDiscordRollAction(payload: Record<string, unknown>) {
+		try {
+			const res = await fetch('/api/discord/rolls', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(payload)
+			});
+			const data = await res.json();
+			if (res.ok && data?.rolls) {
+				sync.setDiscordRolls(data.rolls);
+			} else if (data?.error) {
+				notify(data.error);
+			}
+		} catch {
+			notify('Failed to reach /api/discord/rolls');
+		}
 	}
 
 	function toggleCornerScene(sceneId: SceneId) {
@@ -2415,6 +2459,79 @@
 							<button class="btn danger" onclick={resetDraftOnly}>Reset Draft</button>
 						</div>
 					</div>
+
+					<!-- Dyno /roll d100 Tracker -->
+					{#if sync.discordRolls.status !== 'disabled' || sync.discordRolls.p1Roll || sync.discordRolls.p2Roll || sync.discordRolls.unmatched.length > 0}
+						{@const dRolls = sync.discordRolls}
+						<div class="dyno-rolls-bar">
+							<div class="dyno-rolls-info">
+								<span class="field-label">Dyno d100</span>
+								<span class="dyno-roll-pill tabular">
+									{sync.state.p1.name}: <strong>{dRolls.p1Roll ? dRolls.p1Roll.value : '—'}</strong>
+								</span>
+								<span class="muted">vs</span>
+								<span class="dyno-roll-pill tabular">
+									{sync.state.p2.name}: <strong>{dRolls.p2Roll ? dRolls.p2Roll.value : '—'}</strong>
+								</span>
+								{#if dRolls.p1Roll && dRolls.p2Roll && dRolls.p1Roll.value !== dRolls.p2Roll.value}
+									<span class="mini-tag pick">
+										Roll winner: {dRolls.p1Roll.value > dRolls.p2Roll.value ? sync.state.p1.name : sync.state.p2.name}
+									</span>
+								{/if}
+								{#if dRolls.error}
+									<span class="muted">{dRolls.error}</span>
+								{/if}
+							</div>
+							<div class="head-actions">
+								<button
+									class="act-btn"
+									onclick={() => postDiscordRollAction({ action: 'poll' })}
+								>
+									Poll Rolls
+								</button>
+								<button
+									class="act-btn"
+									onclick={() => postDiscordRollAction({ action: 'clear' })}
+								>
+									Clear
+								</button>
+							</div>
+						</div>
+
+						{#if dRolls.unmatched.length > 0}
+							<div class="dyno-unmatched">
+								{#each dRolls.unmatched as uRoll (uRoll.userId)}
+									<div class="dyno-unmatched-item tabular">
+										<span>{uRoll.displayName} rolled <strong>{uRoll.value}</strong></span>
+										<button
+											class="act-btn"
+											onclick={() =>
+												postDiscordRollAction({
+													action: 'assign',
+													userId: uRoll.userId,
+													slot: 'p1',
+													playerName: sync.state.p1.name
+												})}
+										>
+											Assign {sync.state.p1.name}
+										</button>
+										<button
+											class="act-btn"
+											onclick={() =>
+												postDiscordRollAction({
+													action: 'assign',
+													userId: uRoll.userId,
+													slot: 'p2',
+													playerName: sync.state.p2.name
+												})}
+										>
+											Assign {sync.state.p2.name}
+										</button>
+									</div>
+								{/each}
+							</div>
+						{/if}
+					{/if}
 
 					<!-- Selectable Match Flow Box -->
 					<div class="flow-box">
@@ -5891,5 +6008,47 @@
 	.spotify-track-meta strong {
 		font-size: 14px;
 		color: var(--ink-primary);
+	}
+
+	.dyno-rolls-bar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		flex-wrap: wrap;
+		padding: 10px 14px;
+		border: 1px solid var(--line-mid);
+		background: var(--bg-ground);
+	}
+
+	.dyno-rolls-info {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		flex-wrap: wrap;
+	}
+
+	.dyno-roll-pill {
+		font-size: 13px;
+		padding: 3px 8px;
+		border: 1px solid var(--line-subtle);
+		background: var(--bg-plate);
+	}
+
+	.dyno-unmatched {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+
+	.dyno-unmatched-item {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+		font-size: 13px;
+		padding: 6px 10px;
+		border: 1px dashed var(--line-mid);
+		background: var(--bg-ground);
 	}
 </style>

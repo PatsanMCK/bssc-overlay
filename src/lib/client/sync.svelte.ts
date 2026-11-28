@@ -14,11 +14,27 @@ import {
 import type {
 	CornerSceneLayout,
 	DiscordCastersLive,
+	DiscordRollsLive,
 	OverlayState,
 	SceneId,
 	SpotifyNowPlayingLive,
 	TransitionStyle
 } from '$lib/types';
+
+function createEmptyDiscordRolls(): DiscordRollsLive {
+	return {
+		enabled: false,
+		configured: false,
+		status: 'disabled',
+		error: null,
+		channelId: null,
+		p1Roll: null,
+		p2Roll: null,
+		unmatched: [],
+		missingContentIntent: false,
+		updatedAtMs: 0
+	};
+}
 
 const STORAGE_KEY = 'bssc_overlay_state_v1';
 const CHANNEL_NAME = 'bssc-overlay-sync-v1';
@@ -222,6 +238,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	let state = $state<OverlayState>(loadPersistedState());
 	let castersLive = $state<DiscordCastersLive>(createEmptyCastersLive());
 	let spotifyLive = $state<SpotifyNowPlayingLive>(createEmptySpotifyLive());
+	let discordRolls = $state<DiscordRollsLive>(createEmptyDiscordRolls());
 	let lastSpotifyFetchedAt = 0;
 	let connected = $state(false);
 	let synced = $state(false);
@@ -302,6 +319,8 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 					castersLive = ev.data.live as DiscordCastersLive;
 				} else if (ev.data?.type === 'spotify_live' && ev.data.live) {
 					applySpotifyLive(ev.data.live as SpotifyNowPlayingLive);
+				} else if (ev.data?.type === 'discord_rolls' && ev.data.rolls) {
+					discordRolls = ev.data.rolls as DiscordRollsLive;
 				}
 			};
 		}
@@ -332,6 +351,8 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 					castersLive = msg.live as DiscordCastersLive;
 				} else if (msg.type === 'spotify_live' && msg.live) {
 					applySpotifyLive(msg.live as SpotifyNowPlayingLive);
+				} else if (msg.type === 'discord_rolls' && msg.rolls) {
+					discordRolls = msg.rolls as DiscordRollsLive;
 				} else if (msg.type === 'request_init') {
 					// Only the operator control desk seeds authoritative server state so OBS /overlay never clobbers saved match data
 					if (role === 'control') {
@@ -440,6 +461,9 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		get spotifyLive() {
 			return spotifyLive;
 		},
+		get discordRolls() {
+			return discordRolls;
+		},
 		get connected() {
 			return connected;
 		},
@@ -452,6 +476,9 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		resetAll,
 		publishCastersLive,
 		setSpotifyLive: applySpotifyLive,
+		setDiscordRolls(next: DiscordRollsLive) {
+			discordRolls = next;
+		},
 		destroy
 	};
 }

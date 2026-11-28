@@ -1,5 +1,10 @@
 import { WebSocketServer } from 'ws';
 import {
+	getDiscordRollsLive,
+	handleOverlayStateForDiscordRolls,
+	startDiscordRollWatcher
+} from './discordRollWatcher.mjs';
+import {
 	getSpotifyLive,
 	handleOverlayStateForSpotify,
 	startSpotifyPoller
@@ -61,6 +66,8 @@ export function attachOverlayWebSocket(
 	let currentCastersLive = null;
 	/** @type {Record<string, unknown> | null} */
 	let currentSpotifyLive = getSpotifyLive();
+	/** @type {Record<string, unknown> | null} */
+	let currentDiscordRolls = getDiscordRollsLive();
 
 	const wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
 
@@ -74,10 +81,21 @@ export function attachOverlayWebSocket(
 					client.send(payload);
 				}
 			}
+		},
+		/** @param {Record<string, unknown>} rolls */
+		broadcastDiscordRolls(rolls) {
+			currentDiscordRolls = rolls;
+			const payload = JSON.stringify({ type: 'discord_rolls', rolls });
+			for (const client of wss.clients) {
+				if (client.readyState === 1) {
+					client.send(payload);
+				}
+			}
 		}
 	};
 
 	startSpotifyPoller();
+	startDiscordRollWatcher(() => currentState);
 
 	httpServer.on(
 		'upgrade',
@@ -126,6 +144,9 @@ export function attachOverlayWebSocket(
 			if (currentSpotifyLive) {
 				ws.send(JSON.stringify({ type: 'spotify_live', live: currentSpotifyLive }));
 			}
+			if (currentDiscordRolls) {
+				ws.send(JSON.stringify({ type: 'discord_rolls', rolls: currentDiscordRolls }));
+			}
 
 			ws.on('message', (raw) => {
 				try {
@@ -148,6 +169,7 @@ export function attachOverlayWebSocket(
 							}
 						}
 						handleOverlayStateForSpotify(currentState, prevState);
+						handleOverlayStateForDiscordRolls(currentState, prevState);
 					} else if (msg.type === 'init_state' && msg.state && !currentState) {
 						currentState = msg.state;
 						const payload = JSON.stringify({ type: 'state', state: currentState });
@@ -156,6 +178,7 @@ export function attachOverlayWebSocket(
 								client.send(payload);
 							}
 						}
+						handleOverlayStateForDiscordRolls(currentState, null);
 					} else if (msg.type === 'set_casters_live' && msg.live) {
 						currentCastersLive = msg.live;
 						const payload = JSON.stringify({ type: 'casters_live', live: currentCastersLive });

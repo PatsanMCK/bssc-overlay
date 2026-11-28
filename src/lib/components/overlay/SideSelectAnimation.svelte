@@ -5,12 +5,14 @@
 	let { event }: { event: SideSelectEvent | null } = $props();
 
 	const ROLL_DELAYS_MS = [70, 75, 85, 95, 110, 130, 155, 185, 225, 275, 330];
-	const LOCK_HOLD_MS = 2200;
+	const LOCK_HOLD_MS = 2600;
 	const EXIT_DURATION_MS = 220;
 
 	let activeEvent = $state<SideSelectEvent | null>(null);
 	let phase = $state<'rolling' | 'locked' | 'exiting'>('rolling');
 	let highlightSlot = $state<PlayerSlot>('p1');
+	let displayP1Roll = $state<number | null>(null);
+	let displayP2Roll = $state<number | null>(null);
 	let lastSeenSeq = untrack(() => event?.seq ?? 0);
 	let timers: ReturnType<typeof setTimeout>[] = [];
 
@@ -38,6 +40,8 @@
 
 		if (reducedMotion) {
 			highlightSlot = snapshot.winnerSlot;
+			displayP1Roll = snapshot.p1Roll ?? null;
+			displayP2Roll = snapshot.p2Roll ?? null;
 			phase = 'locked';
 			timers.push(
 				setTimeout(() => {
@@ -59,9 +63,13 @@
 			const remaining = ROLL_DELAYS_MS.length - 1 - i;
 			const slotAtStep: PlayerSlot = remaining % 2 === 0 ? snapshot.winnerSlot : oppositeSlot;
 			const stepAtMs = elapsed;
+			const fakeP1 = snapshot.p1Roll != null ? ((i * 23 + 17) % 100) + 1 : null;
+			const fakeP2 = snapshot.p2Roll != null ? ((i * 37 + 41) % 100) + 1 : null;
 			timers.push(
 				setTimeout(() => {
 					highlightSlot = slotAtStep;
+					displayP1Roll = fakeP1;
+					displayP2Roll = fakeP2;
 				}, stepAtMs)
 			);
 			elapsed += ROLL_DELAYS_MS[i];
@@ -70,6 +78,8 @@
 		timers.push(
 			setTimeout(() => {
 				highlightSlot = snapshot.winnerSlot;
+				displayP1Roll = snapshot.p1Roll ?? null;
+				displayP2Roll = snapshot.p2Roll ?? null;
 				phase = 'locked';
 			}, elapsed)
 		);
@@ -90,6 +100,12 @@
 
 {#if activeEvent}
 	{@const winner = activeEvent.winnerSlot}
+	{@const hasRolls = activeEvent.p1Roll != null || activeEvent.p2Roll != null}
+	{@const rollWin = activeEvent.rollWinnerSlot ?? null}
+	{@const winRollVal =
+		rollWin === 'p1' ? activeEvent.p1Roll : rollWin === 'p2' ? activeEvent.p2Roll : null}
+	{@const loseRollVal =
+		rollWin === 'p1' ? activeEvent.p2Roll : rollWin === 'p2' ? activeEvent.p1Roll : null}
 	<div class="ss-backdrop" class:exiting={phase === 'exiting'} aria-hidden="true">
 		<div
 			class="ss-card"
@@ -128,9 +144,22 @@
 							<img src={activeEvent.p1Avatar || '/saba-mark-white.png'} alt="" class="ss-avatar" />
 						</div>
 						<div class="ss-name display">{activeEvent.p1Name}</div>
-						<div class="ss-role display">
+						{#if hasRolls}
+							<div
+								class="ss-roll-chip tabular"
+								class:roll-win={phase === 'locked' && rollWin === 'p1'}
+							>
+								<span class="ss-roll-lbl">d100 ROLL</span>
+								<strong class="ss-roll-val display">{displayP1Roll ?? '—'}</strong>
+							</div>
+						{/if}
+						<div class="ss-role display" class:roll-choice={phase === 'locked' && rollWin === 'p1' && winner !== 'p1'}>
 							{#if phase === 'locked'}
-								{winner === 'p1' ? 'TEAM 1 / FIRST PICK' : 'TEAM 2'}
+								{#if winner === 'p1'}
+									{rollWin === 'p1' ? 'WON ROLL / CHOSE TEAM 1' : 'TEAM 1 / FIRST PICK'}
+								{:else}
+									{rollWin === 'p1' ? 'WON ROLL / CHOSE TEAM 2' : 'TEAM 2'}
+								{/if}
 							{:else}
 								{highlightSlot === 'p1' ? 'CANDIDATE' : 'STANDBY'}
 							{/if}
@@ -156,9 +185,22 @@
 							<img src={activeEvent.p2Avatar || '/saba-mark-white.png'} alt="" class="ss-avatar" />
 						</div>
 						<div class="ss-name display">{activeEvent.p2Name}</div>
-						<div class="ss-role display">
+						{#if hasRolls}
+							<div
+								class="ss-roll-chip tabular"
+								class:roll-win={phase === 'locked' && rollWin === 'p2'}
+							>
+								<span class="ss-roll-lbl">d100 ROLL</span>
+								<strong class="ss-roll-val display">{displayP2Roll ?? '—'}</strong>
+							</div>
+						{/if}
+						<div class="ss-role display" class:roll-choice={phase === 'locked' && rollWin === 'p2' && winner !== 'p2'}>
 							{#if phase === 'locked'}
-								{winner === 'p2' ? 'TEAM 1 / FIRST PICK' : 'TEAM 2'}
+								{#if winner === 'p2'}
+									{rollWin === 'p2' ? 'WON ROLL / CHOSE TEAM 1' : 'TEAM 1 / FIRST PICK'}
+								{:else}
+									{rollWin === 'p2' ? 'WON ROLL / CHOSE TEAM 2' : 'TEAM 2'}
+								{/if}
 							{:else}
 								{highlightSlot === 'p2' ? 'CANDIDATE' : 'STANDBY'}
 							{/if}
@@ -166,6 +208,15 @@
 					</div>
 				</div>
 			</div>
+
+			{#if phase === 'locked' && rollWin && winRollVal != null && loseRollVal != null}
+				<div class="ss-callout tabular">
+					<span class="ss-callout-text">
+						<strong>{activeEvent.rollWinnerName}</strong> won Dyno roll ({winRollVal} vs {loseRollVal}) and chose
+						<strong>{activeEvent.rollWinnerChose === 'team2' ? 'Team 2 (Opponent First Pick)' : 'Team 1 (First Pick)'}</strong>
+					</span>
+				</div>
+			{/if}
 
 			<div class="ss-timer">
 				{#if phase === 'locked'}
@@ -308,7 +359,7 @@
 	}
 
 	.ss-slot.loser {
-		opacity: 0.34;
+		opacity: 0.48;
 	}
 
 	.ss-slot-edge {
@@ -329,11 +380,11 @@
 	}
 
 	.ss-slot-body {
-		padding: 36px 24px 32px;
+		padding: 32px 24px 28px;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: 18px;
+		gap: 14px;
 		text-align: center;
 	}
 
@@ -370,10 +421,42 @@
 		letter-spacing: -0.02em;
 	}
 
-	.ss-role {
-		font-size: 13px;
+	.ss-roll-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 10px;
+		padding: 6px 14px;
+		border: 1.5px solid var(--line-mid);
+		background: var(--bg-ground);
+	}
+
+	.ss-roll-chip.roll-win {
+		border-color: var(--line-strong);
+		background: var(--bg-invert);
+		color: var(--ink-on-invert);
+	}
+
+	.ss-roll-lbl {
+		font-size: 11px;
+		font-weight: 700;
+		letter-spacing: 0.08em;
+		color: var(--ink-muted);
+	}
+
+	.ss-roll-chip.roll-win .ss-roll-lbl {
+		color: var(--ink-on-invert);
+	}
+
+	.ss-roll-val {
+		font-size: 20px;
 		font-weight: 900;
-		letter-spacing: 0.1em;
+		line-height: 1;
+	}
+
+	.ss-role {
+		font-size: 12px;
+		font-weight: 900;
+		letter-spacing: 0.08em;
 		padding: 7px 14px;
 		border: 1.5px solid var(--line-mid);
 		color: var(--ink-muted);
@@ -397,6 +480,11 @@
 		color: #ffffff;
 	}
 
+	.ss-role.roll-choice {
+		border-color: var(--line-strong);
+		color: var(--ink-primary);
+	}
+
 	.ss-vs-col {
 		display: flex;
 		align-items: center;
@@ -413,6 +501,19 @@
 		color: var(--ink-muted);
 	}
 
+	.ss-callout {
+		padding: 12px 24px;
+		border-top: 1px solid var(--line-subtle);
+		background: var(--bg-plate);
+		text-align: center;
+		font-size: 15px;
+		color: var(--ink-secondary);
+	}
+
+	.ss-callout strong {
+		color: var(--ink-primary);
+	}
+
 	.ss-timer {
 		height: 4px;
 		width: 100%;
@@ -424,7 +525,7 @@
 		width: 100%;
 		background: #ffffff;
 		transform-origin: left center;
-		animation: ssTimer var(--hold, 2200ms) linear forwards;
+		animation: ssTimer var(--hold, 2600ms) linear forwards;
 	}
 
 	.ss-card.win-p1 .ss-timer-fill {
