@@ -1,5 +1,9 @@
 <script lang="ts">
-	import { SAMPLE_SPOTIFY_TRACK, resolveSpotifyCornerLayout } from '$lib/spotify';
+	import {
+		SAMPLE_SPOTIFY_TRACK,
+		extractCoverAccentColor,
+		resolveSpotifyCornerLayout
+	} from '$lib/spotify';
 	import type { SceneId, SpotifyNowPlayingLive, SpotifyOverlaySettings } from '$lib/types';
 
 	let {
@@ -14,16 +18,33 @@
 
 	let nowMs = $state(Date.now());
 	let coverFailed = $state(false);
+	let coverAccent = $state<string | null>(null);
 
 	const isSample = $derived(Boolean(settings.previewSample) && !live.track);
 	const activeTrack = $derived(isSample ? SAMPLE_SPOTIFY_TRACK : live.track);
 	const showCover = $derived(
 		Boolean(settings.showAlbumArt !== false && activeTrack?.albumArtUrl && !coverFailed)
 	);
+	const accentColor = $derived(showCover && coverAccent ? coverAccent : '#1db954');
 
 	$effect(() => {
 		activeTrack?.albumArtUrl;
 		coverFailed = false;
+	});
+
+	$effect(() => {
+		const coverUrl = showCover ? activeTrack?.albumArtUrl || '' : '';
+		if (!coverUrl) {
+			coverAccent = null;
+			return;
+		}
+		let cancelled = false;
+		extractCoverAccentColor(coverUrl).then((color) => {
+			if (!cancelled) coverAccent = color;
+		});
+		return () => {
+			cancelled = true;
+		};
 	});
 
 	const visible = $derived(
@@ -101,7 +122,11 @@
 		aria-label="Spotify Now Playing"
 	>
 		<div class="corner-tag display">NOW PLAYING</div>
-		<div class="spotify-card" class:playing={activeTrack.isPlaying}>
+		<div
+			class="spotify-card"
+			class:playing={activeTrack.isPlaying}
+			style:--spotify-accent={accentColor}
+		>
 			<span class="spotify-edge"></span>
 			<div class="spotify-art-box">
 				{#if showCover}
@@ -193,11 +218,11 @@
 		align-self: stretch;
 		background: var(--line-mid);
 		flex-shrink: 0;
-		transition: background 160ms var(--ease-snap);
+		transition: background 260ms var(--ease-snap);
 	}
 
 	.spotify-card.playing .spotify-edge {
-		background: #1db954;
+		background: var(--spotify-accent, #1db954);
 	}
 
 	.spotify-art-box {
@@ -288,8 +313,10 @@
 
 	.progress-fill {
 		height: 100%;
-		background: #1db954;
-		transition: width 240ms linear;
+		background: var(--spotify-accent, #1db954);
+		transition:
+			width 240ms linear,
+			background 260ms var(--ease-snap);
 	}
 
 	.progress-times {
