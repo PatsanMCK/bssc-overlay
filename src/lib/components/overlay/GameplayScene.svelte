@@ -12,24 +12,24 @@
 	let { state: overlay, monitorMode = false }: { state: OverlayState; monitorMode?: boolean } =
 		$props();
 
-	// Exact 16:9 dual-tile pixel geometry inside the 1920x1080 broadcast frame
-	// Stage inner width = 1920 - 80 (40px L/R padding) = 1840px
-	// Two tiles of 906x510 with a 28px center gap (906 + 28 + 906 = 1840)
-	const STAGE_WIDTH = 1840;
-	const STAGE_HEIGHT = 510;
-	const TILE_WIDTH = 906;
-	const TILE_HEIGHT = 510;
-	const TILE_GAP = 28;
+	// Maximized dual-tile pixel geometry inside the 1920x1080 broadcast frame
+	// Stage inner width = 1920 - 24 (12px L/R margin) = 1896px
+	// Two tiles of 940x720 with a 16px center gap (940 + 16 + 940 = 1896)
+	const STAGE_WIDTH = 1896;
+	const STAGE_HEIGHT = 720;
+	const TILE_WIDTH = 940;
+	const TILE_HEIGHT = 720;
+	const TILE_GAP = 16;
 
-	// Native 1920x1080 render resolution per live replay inside ChroViewer,
-	// scaled into the two 906x510 stage frames.
-	const REPLAY_RENDER_WIDTH = 1920;
+	// Native 1410x1080 render resolution per live replay inside ChroViewer,
+	// uniformly scaled by exact 2/3 into the two 940x720 stage frames.
+	const REPLAY_RENDER_WIDTH = 1410;
 	const REPLAY_RENDER_HEIGHT = 1080;
 	const COMPOSITOR_SCALE_X = TILE_WIDTH / REPLAY_RENDER_WIDTH;
 	const COMPOSITOR_SCALE_Y = TILE_HEIGHT / REPLAY_RENDER_HEIGHT;
-	const COMPOSITOR_P2_X = 1980;
-	const COMPOSITOR_WIDTH = COMPOSITOR_P2_X + REPLAY_RENDER_WIDTH;
-	const COMPOSITOR_HEIGHT = REPLAY_RENDER_HEIGHT;
+	const COMPOSITOR_P2_X = Math.round((TILE_WIDTH + TILE_GAP) / COMPOSITOR_SCALE_X); // 1434 exact
+	const COMPOSITOR_WIDTH = COMPOSITOR_P2_X + REPLAY_RENDER_WIDTH; // 2844 exact
+	const COMPOSITOR_HEIGHT = REPLAY_RENDER_HEIGHT; // 1080 exact
 	const REPLAY_RENDER_SETTINGS = {
 		renderScale: 1,
 		outputWidth: REPLAY_RENDER_WIDTH,
@@ -348,7 +348,7 @@
 		subtitle="Live Gameplay"
 	/>
 
-	<!-- Dual 16:9 Synchronized Replay Compositor Stage -->
+	<!-- Dual Synchronized Replay Compositor Stage -->
 	<main class="pov-stage">
 		<div class="stage-canvas" style:width={`${STAGE_WIDTH}px`} style:height={`${STAGE_HEIGHT}px`}>
 			{#if replayPlayers.length > 0}
@@ -628,7 +628,7 @@
 	}
 
 	.pov-stage {
-		padding: 28px 40px 22px;
+		padding: 16px 12px;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
@@ -661,14 +661,14 @@
 		inset: 0;
 		z-index: 2;
 		display: grid;
-		grid-template-columns: 906px 906px;
-		gap: 28px;
+		grid-template-columns: 940px 940px;
+		gap: 16px;
 		pointer-events: none;
 	}
 
 	.pov-frame {
-		width: 906px;
-		height: 510px;
+		width: 940px;
+		height: 720px;
 		background: #080808;
 		border: 2px solid rgba(255, 255, 255, 0.28);
 		position: relative;
@@ -871,7 +871,7 @@
 
 	/* Center-Anchored Expanding Tug of War */
 	.tow-strip {
-		padding: 0 40px;
+		padding: 0 12px;
 		display: flex;
 		align-items: center;
 		position: relative;

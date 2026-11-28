@@ -45,6 +45,6 @@ This overlay integrates directly with the **BeatKhana! 2026 Realtime API** and *
 1. **Auth & Tournament REST API**: Personal API Key (`bk_...`) or BeatKhana! native OAuth 2.0 + S256 PKCE, with credentials persisted locally in gitignored `beatkhana.config.json`.
 2. **BeatKhana! Socket.IO + MsgPack (`@msgpack/msgpack`)**: Authenticates via `authenticate`, loads live match/pool/draft state via `getTournamentOverlay` / `match:subscribe`, and listens to `tournamentOverlayUpdate:match`, `match:update`, `match:realtime`, and `match:ta`.
 3. **Synchronized Replay Gameplay (`ReplayCompositor.svelte`)**:
-   - **Dual-POV Replay Rendering**: Embeds ChroViewer Multiview (`https://chroviewer.artemis.shyyluna.dev`) across two synchronized 16:9 tiles (`906×510` each) matched by each player's numeric Steam / ScoreSaber / BeatLeader platform IDs.
+   - **Dual-POV Replay Rendering**: Embeds ChroViewer Multiview (`https://chroviewer.artemis.shyyluna.dev`) across two synchronized tiles (`940×720` each, rendered natively at `1410×1080`) matched by each player's numeric Steam / ScoreSaber / BeatLeader platform IDs.
    - **Frame-Synced Telemetry**: Feeds BeatKhana! live scores into ChroViewer and reads frame-synchronized `onscores` / `onstate` back into the BSSC accuracy HUD, combo/miss chips, and tug-of-war bar.
    - **Live Controls**: Configure Sync Mode (`slow` / `wait-for-all`), Saber Model, Lighting Mode, Master & Hitsound Volume, In-Game UI toggle, and Platform visibility live from `/control` → **BeatKhana!**.
