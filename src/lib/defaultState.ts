@@ -300,6 +300,7 @@ export function createDefaultState(): OverlayState {
 			cornerLayouts: createDefaultSpotifyCornerLayouts('bottom-right'),
 			cornerScenes: ['waiting', 'picksbans', 'casters'],
 			hideWhenPaused: true,
+			showAlbumArt: true,
 			previewSample: false
 		}
 	};

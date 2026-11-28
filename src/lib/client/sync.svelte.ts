@@ -171,7 +171,11 @@ function normalizeState(parsed: Partial<OverlayState>): OverlayState {
 				cornerLayouts: normalizedLayouts,
 				cornerScenes: Array.isArray(parsed.spotify?.cornerScenes)
 					? parsed.spotify.cornerScenes
-					: base.spotify.cornerScenes
+					: base.spotify.cornerScenes,
+				showAlbumArt:
+					typeof parsed.spotify?.showAlbumArt === 'boolean'
+						? parsed.spotify.showAlbumArt
+						: base.spotify.showAlbumArt
 			};
 		})()
 	};

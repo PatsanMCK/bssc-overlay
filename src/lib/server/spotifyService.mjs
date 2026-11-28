@@ -467,7 +467,7 @@ function mapCurrentlyPlayingTrack(data) {
 		: String(item.show?.name || '').trim();
 
 	const albumImages = item.album?.images || item.images || [];
-	const albumArtUrl = String(albumImages[0]?.url || '').trim();
+	const albumArtUrl = String(albumImages[1]?.url || albumImages[0]?.url || '').trim();
 
 	return {
 		id: String(item.id || item.uri || 'unknown'),
@@ -501,6 +501,7 @@ function shouldBroadcast(prev, next, force) {
 	if (
 		prevTrack.id !== nextTrack.id ||
 		prevTrack.title !== nextTrack.title ||
+		prevTrack.albumArtUrl !== nextTrack.albumArtUrl ||
 		prevTrack.isPlaying !== nextTrack.isPlaying ||
 		prevTrack.durationMs !== nextTrack.durationMs
 	) {

@@ -4303,6 +4303,13 @@
 
 						{#if liveSp.track}
 							<div class="spotify-live-strip">
+								{#if liveSp.track.albumArtUrl}
+									<img
+										src={liveSp.track.albumArtUrl}
+										alt={liveSp.track.title}
+										class="spotify-live-cover"
+									/>
+								{/if}
 								<div class="spotify-track-meta">
 									<strong>{liveSp.track.title}</strong>
 									<span class="muted">
@@ -4345,6 +4352,17 @@
 										})}
 								>
 									Hide When Paused: {sync.state.spotify.hideWhenPaused ? 'On' : 'Off'}
+								</button>
+
+								<button
+									class="btn"
+									class:active-toggle={sync.state.spotify.showAlbumArt !== false}
+									onclick={() =>
+										sync.update((d) => {
+											d.spotify.showAlbumArt = !(d.spotify.showAlbumArt !== false);
+										})}
+								>
+									Album Art: {sync.state.spotify.showAlbumArt !== false ? 'On' : 'Off'}
 								</button>
 
 								<button
@@ -5786,8 +5804,16 @@
 	.spotify-live-strip {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
 		gap: 12px;
+	}
+
+	.spotify-live-cover {
+		width: 40px;
+		height: 40px;
+		object-fit: cover;
+		border: 1px solid var(--line-mid);
+		flex-shrink: 0;
+		display: block;
 	}
 
 	.spotify-track-meta {

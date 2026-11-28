@@ -334,6 +334,7 @@ export interface SpotifyOverlaySettings {
 	cornerLayouts: Partial<Record<SceneId, CornerSceneLayout>>;
 	cornerScenes: SceneId[];
 	hideWhenPaused: boolean;
+	showAlbumArt: boolean;
 	previewSample: boolean;
 }
 

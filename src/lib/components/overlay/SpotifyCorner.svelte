@@ -13,9 +13,18 @@
 	} = $props();
 
 	let nowMs = $state(Date.now());
+	let coverFailed = $state(false);
 
 	const isSample = $derived(Boolean(settings.previewSample) && !live.track);
 	const activeTrack = $derived(isSample ? SAMPLE_SPOTIFY_TRACK : live.track);
+	const showCover = $derived(
+		Boolean(settings.showAlbumArt !== false && activeTrack?.albumArtUrl && !coverFailed)
+	);
+
+	$effect(() => {
+		activeTrack?.albumArtUrl;
+		coverFailed = false;
+	});
 
 	const visible = $derived(
 		Boolean(settings.cornerEnabled) &&
@@ -78,6 +87,9 @@
 		}
 		return `${vProp} ${hProp}`;
 	});
+
+	const SPOTIFY_PATH =
+		'M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z';
 </script>
 
 {#if visible && activeTrack}
@@ -91,15 +103,29 @@
 		<div class="corner-tag display">NOW PLAYING</div>
 		<div class="spotify-card" class:playing={activeTrack.isPlaying}>
 			<span class="spotify-edge"></span>
-			<div class="spotify-logo-box" aria-hidden="true">
-				<svg viewBox="0 0 24 24" class="spotify-svg">
-					<path
-						d="M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z"
+			<div class="spotify-art-box">
+				{#if showCover}
+					<img
+						src={activeTrack.albumArtUrl}
+						alt={activeTrack.title}
+						class="spotify-cover"
+						onerror={() => (coverFailed = true)}
 					/>
-				</svg>
+				{:else}
+					<svg viewBox="0 0 24 24" class="spotify-svg" aria-hidden="true">
+						<path d={SPOTIFY_PATH} />
+					</svg>
+				{/if}
 			</div>
 			<div class="track-body">
-				<div class="track-title display">{activeTrack.title}</div>
+				<div class="track-title-row">
+					<div class="track-title display">{activeTrack.title}</div>
+					{#if showCover}
+						<svg viewBox="0 0 24 24" class="spotify-inline-svg" aria-hidden="true">
+							<path d={SPOTIFY_PATH} />
+						</svg>
+					{/if}
+				</div>
 				<div class="track-artist">{activeTrack.artists}</div>
 				<div class="progress-wrap">
 					<div class="progress-track">
@@ -145,7 +171,7 @@
 	}
 
 	.spotify-card {
-		width: 340px;
+		width: 344px;
 		display: flex;
 		align-items: center;
 		gap: 12px;
@@ -174,15 +200,23 @@
 		background: #1db954;
 	}
 
-	.spotify-logo-box {
-		width: 42px;
-		height: 42px;
+	.spotify-art-box {
+		width: 48px;
+		height: 48px;
 		flex-shrink: 0;
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		background: var(--bg-plate);
 		border: 1px solid var(--line-subtle);
+		overflow: hidden;
+	}
+
+	.spotify-cover {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
 	}
 
 	.spotify-svg {
@@ -200,6 +234,14 @@
 		gap: 3px;
 	}
 
+	.track-title-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		min-width: 0;
+	}
+
 	.track-title {
 		font-size: 13px;
 		font-weight: 800;
@@ -209,6 +251,15 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		letter-spacing: -0.01em;
+		min-width: 0;
+	}
+
+	.spotify-inline-svg {
+		width: 15px;
+		height: 15px;
+		fill: #1db954;
+		flex-shrink: 0;
+		display: block;
 	}
 
 	.track-artist {
