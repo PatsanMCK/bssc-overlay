@@ -68,14 +68,6 @@
 
 			<div class="metrics-row tabular">
 				<div class="metric">
-					<span class="metric-val display">#{overlay.p1.globalRank}</span>
-					<span class="metric-name">Global Rank</span>
-				</div>
-				<div class="metric">
-					<span class="metric-val display">#{overlay.p1.countryRank}</span>
-					<span class="metric-name">{overlay.p1.country} Rank</span>
-				</div>
-				<div class="metric">
 					<span class="metric-val display">{Math.round(overlay.p1.pp).toLocaleString()}</span>
 					<span class="metric-name">
 						{overlay.p1.source === 'beatleader' ? 'BeatLeader PP' : 'ScoreSaber PP'}
@@ -114,14 +106,6 @@
 					<span class="metric-name">
 						{overlay.p2.source === 'beatleader' ? 'BeatLeader PP' : 'ScoreSaber PP'}
 					</span>
-				</div>
-				<div class="metric right">
-					<span class="metric-val display">#{overlay.p2.countryRank}</span>
-					<span class="metric-name">{overlay.p2.country} Rank</span>
-				</div>
-				<div class="metric right">
-					<span class="metric-val display">#{overlay.p2.globalRank}</span>
-					<span class="metric-name">Global Rank</span>
 				</div>
 			</div>
 		</article>
