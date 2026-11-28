@@ -19,5 +19,5 @@ description: Beat Saber Saba Cup (BSSC) 1920x1080 broadcast overlay and live ope
 - **Surfaces:** `--bg-ground` (`#000000`), `--bg-plate` (`#0d0d0d`), `--bg-elevated` (`#141414`), `--bg-invert` (`#ffffff`)
 - **Ink (WCAG AA >= 4.5:1 on `#0d0d0d` & `#141414`):** `--ink-primary` (`#ffffff`), `--ink-secondary` (`#b8b8b8`), `--ink-muted` (`#8c8c8c`), `--ink-on-invert` (`#000000`), `--ink-protect` (`#f2cf7e`), `--ink-danger` (`#f08e8e`)
 - **Lines:** `--line-strong` (`#ffffff`), `--line-bold` (`rgba(255, 255, 255, 0.45)`), `--line-mid` (`rgba(255, 255, 255, 0.28)`), `--line-subtle` (`rgba(255, 255, 255, 0.14)`)
-- **Typography:** `--font-display` (`Unbounded`), `--font-body` (`Golos Text`)
+- **Typography:** `--font-display` (`Unbounded`), `--font-body` (`Onest`)
 - **Motion:** `--ease-snap` (`cubic-bezier(0.16, 1, 0.3, 1)`), `--ease-slam` (`cubic-bezier(0.22, 1, 0.36, 1)`), plus full `prefers-reduced-motion: reduce` support.
