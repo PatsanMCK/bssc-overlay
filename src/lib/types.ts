@@ -163,6 +163,10 @@ export interface CountdownState {
 	running: boolean;
 	/** Epoch ms when timer was last started/synced */
 	startedAtMs: number | null;
+	/** Optional target epoch ms to count down toward (e.g. match start time) */
+	targetTimeMs?: number | null;
+	/** Scheduled match start epoch ms synced from BeatKhana (when available) */
+	scheduledMatchTimeMs?: number | null;
 	label: string;
 }
 

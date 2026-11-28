@@ -186,6 +186,8 @@ export function createDefaultState(): OverlayState {
 				remainingSeconds: 300,
 				running: false,
 				startedAtMs: null,
+				targetTimeMs: null,
+				scheduledMatchTimeMs: null,
 				label: 'Match starts in'
 			}
 		},

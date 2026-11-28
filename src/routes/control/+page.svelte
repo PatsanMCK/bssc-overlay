@@ -42,6 +42,7 @@
 		DEFAULT_FALLBACK_AVATAR,
 		applyBeatKhanaOverlayToState,
 		normalizeDiff,
+		parseMatchStartTimeMs,
 		resolveMatchSides
 	} from '$lib/services/beatkhanaProcessor';
 	import type {
@@ -247,6 +248,7 @@
 	// Countdown editor inputs
 	let cdMinutes = $state(5);
 	let cdSeconds = $state(0);
+	let cdTargetInput = $state('');
 
 	// Map End editor local draft
 	let endMapId = $state(sync.state.mapEnd.currentResult.mapId);
@@ -1160,6 +1162,31 @@
 	}
 
 	// === WAITING COUNTDOWN CONTROLS ===
+	function toDatetimeLocalValue(ms: number): string {
+		const d = new Date(ms);
+		const pad = (n: number) => String(n).padStart(2, '0');
+		return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+	}
+
+	function formatLocalMatchTime(ms: number | null | undefined): string {
+		if (!ms || !Number.isFinite(ms)) return '';
+		const d = new Date(ms);
+		const now = new Date();
+		const sameDay =
+			d.getFullYear() === now.getFullYear() &&
+			d.getMonth() === now.getMonth() &&
+			d.getDate() === now.getDate();
+		if (sameDay) {
+			return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+		}
+		return d.toLocaleString([], {
+			month: 'short',
+			day: 'numeric',
+			hour: '2-digit',
+			minute: '2-digit'
+		});
+	}
+
 	function setCountdownDuration(totalSec: number, autoStart = false) {
 		const safeSec = Math.max(0, Math.floor(Number.isFinite(totalSec) ? totalSec : 0));
 		cdMinutes = Math.floor(safeSec / 60);
@@ -1168,20 +1195,60 @@
 			d.waiting.countdown.remainingSeconds = safeSec;
 			d.waiting.countdown.running = autoStart;
 			d.waiting.countdown.startedAtMs = autoStart ? Date.now() : null;
+			d.waiting.countdown.targetTimeMs = null;
 		});
+	}
+
+	function setCountdownUntil(targetMs: number, sourceLabel?: string) {
+		if (!Number.isFinite(targetMs) || targetMs <= 0) {
+			notify('Enter a valid target date & time');
+			return;
+		}
+		const remainingSec = Math.max(0, Math.ceil((targetMs - Date.now()) / 1000));
+		cdMinutes = Math.floor(remainingSec / 60);
+		cdSeconds = remainingSec % 60;
+		cdTargetInput = toDatetimeLocalValue(targetMs);
+		sync.update((d) => {
+			d.waiting.countdown.remainingSeconds = remainingSec;
+			d.waiting.countdown.targetTimeMs = remainingSec > 0 ? targetMs : null;
+			d.waiting.countdown.startedAtMs = remainingSec > 0 ? Date.now() : null;
+			d.waiting.countdown.running = remainingSec > 0;
+		});
+		const timeLabel = formatLocalMatchTime(targetMs);
+		notify(
+			remainingSec > 0
+				? `Timer running until ${timeLabel}${sourceLabel ? ` (${sourceLabel})` : ''}`
+				: `Target time (${timeLabel}) already passed — timer set to 00:00`
+		);
+	}
+
+	function setCountdownUntilInput() {
+		if (!cdTargetInput) {
+			notify('Pick a target date & time first');
+			return;
+		}
+		const targetMs = Date.parse(cdTargetInput);
+		setCountdownUntil(targetMs);
 	}
 
 	function toggleCountdown() {
 		sync.update((d) => {
 			const cd = d.waiting.countdown;
-			if (cd.running && cd.startedAtMs) {
+			if (cd.running && cd.targetTimeMs) {
+				cd.remainingSeconds = Math.max(0, Math.ceil((cd.targetTimeMs - Date.now()) / 1000));
+				cd.running = false;
+				cd.startedAtMs = null;
+				cd.targetTimeMs = null;
+			} else if (cd.running && cd.startedAtMs) {
 				const elapsed = Math.floor((Date.now() - cd.startedAtMs) / 1000);
 				cd.remainingSeconds = Math.max(0, cd.remainingSeconds - elapsed);
 				cd.running = false;
 				cd.startedAtMs = null;
+				cd.targetTimeMs = null;
 			} else {
 				cd.running = true;
 				cd.startedAtMs = Date.now();
+				cd.targetTimeMs = null;
 			}
 		});
 	}
@@ -1533,7 +1600,9 @@
 		if (!t1 || !t2) return;
 		const p1Name = dName(t1);
 		const p2Name = dName(t2);
+		const scheduledMs = parseMatchStartTimeMs(match?.scheduledTime ?? match?.startTime ?? null);
 		sync.update((d) => {
+			d.waiting.countdown.scheduledMatchTimeMs = scheduledMs;
 			if (match.matchType || match.bracketName) {
 				d.roundName = String(match.matchType || match.bracketName);
 			}
@@ -3210,7 +3279,34 @@
 							>
 								Set Timer
 							</button>
+							<label class="field">
+								<span>Target Clock Time</span>
+								<input type="datetime-local" class="cd-datetime" bind:value={cdTargetInput} />
+							</label>
+							<button class="btn" onclick={setCountdownUntilInput}>Count Until Time</button>
 						</div>
+
+						{#if sync.state.waiting.countdown.scheduledMatchTimeMs}
+							{@const schedMs = sync.state.waiting.countdown.scheduledMatchTimeMs}
+							{@const isTargetActive =
+								sync.state.waiting.countdown.running &&
+								sync.state.waiting.countdown.targetTimeMs === schedMs}
+							<div class="dyno-rolls-bar">
+								<div class="dyno-rolls-info">
+									<span class="field-label">Match Start Time</span>
+									<strong class="tabular">{formatLocalMatchTime(schedMs)}</strong>
+									{#if isTargetActive}
+										<span class="mini-tag pick">Counting to start</span>
+									{/if}
+								</div>
+								<button
+									class="btn primary"
+									onclick={() => setCountdownUntil(schedMs, 'Match Start')}
+								>
+									Count Until Match Start
+								</button>
+							</div>
+						{/if}
 					</div>
 
 					<div class="grid-2">
@@ -4051,11 +4147,27 @@
 							<span class="field-label">Upcoming BeatKhana! Matches ({upcomingBkMatches.length})</span>
 							<div class="history-list">
 								{#each upcomingBkMatches as m}
+									{@const startMs = parseMatchStartTimeMs(m?.scheduledTime ?? m?.startTime ?? null)}
 									<div class="history-row">
 										<span class="mini-tag">{m.matchType || m.bracketName || 'Match'}</span>
+										{#if startMs}
+											<span class="mini-tag tabular">{formatLocalMatchTime(startMs)}</span>
+										{/if}
 										<strong class="history-map">
 											{upcomingMatchLabel(m)}
 										</strong>
+										{#if startMs}
+											<button
+												class="act-btn"
+												onclick={() => {
+													loadUpcomingMatchIntoWaiting(m);
+													setCountdownUntil(startMs, upcomingMatchLabel(m));
+												}}
+												title="Load match into Waiting Screen and count down until its start time"
+											>
+												Timer to Start
+											</button>
+										{/if}
 										<button class="act-btn" onclick={() => loadUpcomingMatchIntoWaiting(m)}>
 											Load Waiting
 										</button>
@@ -6050,5 +6162,9 @@
 		padding: 6px 10px;
 		border: 1px dashed var(--line-mid);
 		background: var(--bg-ground);
+	}
+
+	.cd-datetime {
+		color-scheme: dark;
 	}
 </style>

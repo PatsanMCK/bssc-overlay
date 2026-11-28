@@ -51,6 +51,20 @@ export function normalizeDiff(raw: string | number | undefined): PoolMap['diffic
 	return 'ExpertPlus';
 }
 
+export function parseMatchStartTimeMs(raw: unknown): number | null {
+	if (raw === null || raw === undefined || raw === '') return null;
+	if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+		return raw < 1e12 ? raw * 1000 : raw;
+	}
+	if (typeof raw === 'string') {
+		const trimmed = raw.trim();
+		if (!trimmed) return null;
+		const parsed = Date.parse(trimmed);
+		return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+	}
+	return null;
+}
+
 function extractUserObjsFromTeam(team: any): any[] {
 	const users: any[] = [];
 	if (team?.captain) users.push(team.captain);
@@ -814,6 +828,12 @@ export function applyBeatKhanaOverlayToState(
 	}
 	if (typeof match.maxScore === 'number' && match.maxScore > 0) {
 		draft.bestOf = match.maxScore * 2 - 1;
+	}
+	const scheduledMs = parseMatchStartTimeMs(match?.scheduledTime ?? match?.startTime ?? null);
+	if (scheduledMs !== null) {
+		draft.waiting.countdown.scheduledMatchTimeMs = scheduledMs;
+	} else if (!isSameMatch) {
+		draft.waiting.countdown.scheduledMatchTimeMs = null;
 	}
 
 	let p1EnrichQuery: string | null = null;

@@ -16,6 +16,9 @@
 
 	const effectiveSeconds = $derived.by(() => {
 		const cd = overlay.waiting.countdown;
+		if (cd.running && cd.targetTimeMs) {
+			return Math.max(0, Math.ceil((cd.targetTimeMs - nowMs) / 1000));
+		}
 		if (!cd.running || !cd.startedAtMs) {
 			return Math.max(0, Math.floor(cd.remainingSeconds));
 		}
