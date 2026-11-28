@@ -279,6 +279,7 @@ export interface OverlayState {
 	beatkhana: BeatKhanaRuntimeConfig;
 	gameplay: GameplayStreamState;
 	casters: CastersOverlaySettings;
+	spotify: SpotifyOverlaySettings;
 }
 
 export interface CastersOverlaySettings {
@@ -325,4 +326,38 @@ export interface PreviewFileInfo {
 	filename: string;
 	url: string;
 	sizeBytes: number;
+}
+
+export interface SpotifyOverlaySettings {
+	cornerEnabled: boolean;
+	cornerPosition: CornerPosition;
+	cornerLayouts: Partial<Record<SceneId, CornerSceneLayout>>;
+	cornerScenes: SceneId[];
+	hideWhenPaused: boolean;
+	previewSample: boolean;
+}
+
+export interface SpotifyTrackInfo {
+	id: string;
+	title: string;
+	artists: string;
+	album: string;
+	albumArtUrl: string;
+	durationMs: number;
+	progressMs: number;
+	isPlaying: boolean;
+	url: string;
+}
+
+export interface SpotifyNowPlayingLive {
+	configured: boolean;
+	connected: boolean;
+	enabled: boolean;
+	status: 'disabled' | 'unauthenticated' | 'idle' | 'playing' | 'paused' | 'error';
+	error: string | null;
+	accountName: string | null;
+	track: SpotifyTrackInfo | null;
+	fetchedAtMs: number;
+	updatedAtMs: number;
+	clientReceivedAtMs?: number;
 }

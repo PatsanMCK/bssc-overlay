@@ -1,5 +1,6 @@
 import { createDefaultCornerLayouts } from './casters';
 import { createDraftFlowFromPreset } from './draftFlows';
+import { createDefaultSpotifyCornerLayouts } from './spotify';
 import type { OverlayState, PoolMap } from './types';
 
 export const QUALIFIERS_MAPS: PoolMap[] = [
@@ -292,6 +293,14 @@ export function createDefaultState(): OverlayState {
 			slot1UserId: null,
 			slot2UserId: null,
 			excludedUserIds: []
+		},
+		spotify: {
+			cornerEnabled: true,
+			cornerPosition: 'bottom-right',
+			cornerLayouts: createDefaultSpotifyCornerLayouts('bottom-right'),
+			cornerScenes: ['waiting', 'picksbans', 'casters'],
+			hideWhenPaused: true,
+			previewSample: false
 		}
 	};
 }

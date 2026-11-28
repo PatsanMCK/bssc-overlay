@@ -7,6 +7,11 @@
 		getDefaultCornerLayout,
 		resolveCornerLayout
 	} from '$lib/casters';
+	import {
+		createDefaultSpotifyCornerLayouts,
+		getDefaultSpotifyCornerLayout,
+		resolveSpotifyCornerLayout
+	} from '$lib/spotify';
 	import { createOverlaySync } from '$lib/client/sync.svelte';
 	import { QUALIFIERS_MAPS } from '$lib/defaultState';
 	import {
@@ -53,7 +58,7 @@
 
 	const sync = createOverlaySync('control');
 
-	let activeTab = $state<'draft' | 'match' | 'waiting' | 'preview' | 'mapend' | 'beatkhana' | 'casters'>('draft');
+	let activeTab = $state<'draft' | 'match' | 'waiting' | 'preview' | 'mapend' | 'beatkhana' | 'casters' | 'spotify'>('draft');
 	let showLivePreview = $state(true);
 	let showFlowEditor = $state(false);
 	let showManualOverride = $state(false);
@@ -1761,6 +1766,21 @@
 	let discordChannelStatus = $state<{ ok: boolean; channelName: string | null; error: string | null } | null>(null);
 	let savingDiscordCreds = $state(false);
 
+	// Official Spotify API config & OAuth state
+	let spotifyEnabled = $state(false);
+	let spotifyClientId = $state('');
+	let spotifyClientSecretInput = $state('');
+	let spotifyHasClientSecret = $state(false);
+	let spotifySecretMasked = $state('');
+	let spotifyRedirectUri = $state('');
+	let spotifySuggestedRedirectUri = $state('');
+	let spotifyHasRefreshToken = $state(false);
+	let spotifyAccountName = $state<string | null>(null);
+	let savingSpotify = $state(false);
+	let connectingSpotify = $state(false);
+	let showSpotifyManual = $state(false);
+	let manualSpotifyCode = $state('');
+
 	const CORNER_POSITIONS: { id: CornerPosition; label: string }[] = [
 		{ id: 'top-left', label: 'Top-Left' },
 		{ id: 'top-center', label: 'Top-Center' },
@@ -1812,6 +1832,210 @@
 			d.casters.cornerPosition = 'bottom-left';
 			d.casters.cornerLayouts = createDefaultCornerLayouts('bottom-left');
 		});
+	}
+
+	function toggleSpotifyCornerScene(sceneId: SceneId) {
+		sync.update((d) => {
+			const cur = d.spotify.cornerScenes ?? [];
+			if (cur.includes(sceneId)) {
+				d.spotify.cornerScenes = cur.filter((s) => s !== sceneId);
+			} else {
+				d.spotify.cornerScenes = [...cur, sceneId];
+			}
+		});
+	}
+
+	function setSpotifyCornerScenePosition(sceneId: SceneId, position: CornerPosition) {
+		sync.update((d) => {
+			d.spotify.cornerLayouts = {
+				...(d.spotify.cornerLayouts ?? {}),
+				[sceneId]: getDefaultSpotifyCornerLayout(sceneId, position)
+			};
+		});
+	}
+
+	function setSpotifyCornerSceneOffset(
+		sceneId: SceneId,
+		axis: 'offsetX' | 'offsetY',
+		rawValue: string
+	) {
+		const parsed = Number.parseInt(rawValue, 10);
+		if (Number.isNaN(parsed)) return;
+		const clamped =
+			axis === 'offsetX'
+				? Math.max(-960, Math.min(1920, parsed))
+				: Math.max(-540, Math.min(1080, parsed));
+		sync.update((d) => {
+			const current = resolveSpotifyCornerLayout(d.spotify, sceneId);
+			d.spotify.cornerLayouts = {
+				...(d.spotify.cornerLayouts ?? {}),
+				[sceneId]: {
+					...current,
+					[axis]: clamped
+				}
+			};
+		});
+	}
+
+	function resetSpotifyCornerSceneLayout(sceneId: SceneId) {
+		sync.update((d) => {
+			d.spotify.cornerLayouts = {
+				...(d.spotify.cornerLayouts ?? {}),
+				[sceneId]: getDefaultSpotifyCornerLayout(sceneId, 'bottom-right')
+			};
+		});
+	}
+
+	function resetAllSpotifyCornerLayouts() {
+		sync.update((d) => {
+			d.spotify.cornerPosition = 'bottom-right';
+			d.spotify.cornerLayouts = createDefaultSpotifyCornerLayouts('bottom-right');
+		});
+	}
+
+	function applySpotifyConfigResponse(data: any) {
+		if (data?.config) {
+			spotifyEnabled = Boolean(data.config.enabled);
+			spotifyClientId = String(data.config.clientId ?? '');
+			spotifyHasClientSecret = Boolean(data.config.hasClientSecret);
+			spotifySecretMasked = String(data.config.clientSecretMasked ?? '');
+			spotifyHasRefreshToken = Boolean(data.config.hasRefreshToken);
+			spotifyAccountName = data.config.accountName ? String(data.config.accountName) : null;
+			spotifySuggestedRedirectUri = String(data.config.suggestedRedirectUri ?? '');
+			spotifyRedirectUri =
+				String(data.config.redirectUri ?? '').trim() || spotifySuggestedRedirectUri;
+		}
+		if (data?.live) {
+			sync.setSpotifyLive(data.live);
+		}
+	}
+
+	async function loadSpotifyConfig() {
+		try {
+			const res = await fetch('/api/spotify/config');
+			if (!res.ok) return;
+			const data = await res.json();
+			applySpotifyConfigResponse(data);
+		} catch {
+			// Best-effort
+		}
+	}
+
+	async function saveSpotifyConfig(action: 'save' | 'poll' | 'disconnect' = 'save') {
+		savingSpotify = true;
+		try {
+			const payload =
+				action === 'save'
+					? {
+							action: 'save',
+							enabled: spotifyEnabled,
+							clientId: spotifyClientId.trim(),
+							clientSecret: spotifyClientSecretInput.trim(),
+							redirectUri: spotifyRedirectUri.trim()
+						}
+					: { action };
+			const res = await fetch('/api/spotify/config', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(payload)
+			});
+			const data = await res.json();
+			if (!res.ok) {
+				notify(data?.error ?? 'Failed to update Spotify configuration');
+				return;
+			}
+			applySpotifyConfigResponse(data);
+			if (action === 'save') {
+				spotifyClientSecretInput = '';
+				notify('Saved spotify.config.json');
+			} else if (action === 'disconnect') {
+				notify('Disconnected Spotify account');
+			} else {
+				notify(
+					data?.live?.track
+						? `Spotify: ${data.live.track.title} (${data.live.track.isPlaying ? 'Playing' : 'Paused'})`
+						: data?.live?.error ?? `Spotify status: ${data?.live?.status ?? 'idle'}`
+				);
+			}
+		} catch {
+			notify('Failed to reach /api/spotify/config');
+		} finally {
+			savingSpotify = false;
+		}
+	}
+
+	async function connectSpotifyAccount() {
+		connectingSpotify = true;
+		try {
+			const res = await fetch('/api/spotify/auth', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					action: 'start',
+					clientId: spotifyClientId.trim(),
+					clientSecret: spotifyClientSecretInput.trim() || undefined,
+					redirectUri: spotifyRedirectUri.trim()
+				})
+			});
+			const data = await res.json();
+			if (!res.ok || !data?.authorizeUrl) {
+				notify(data?.error ?? 'Failed to start Spotify OAuth');
+				return;
+			}
+			spotifyClientSecretInput = '';
+			window.location.href = data.authorizeUrl;
+		} catch {
+			notify('Failed to reach /api/spotify/auth');
+		} finally {
+			connectingSpotify = false;
+		}
+	}
+
+	async function submitManualSpotifyCode() {
+		if (!manualSpotifyCode.trim()) return;
+		connectingSpotify = true;
+		try {
+			const res = await fetch('/api/spotify/auth', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					action: 'exchange_code',
+					codeOrUrl: manualSpotifyCode.trim(),
+					redirectUri: spotifyRedirectUri.trim()
+				})
+			});
+			const data = await res.json();
+			if (!res.ok) {
+				notify(data?.error ?? 'Failed to exchange Spotify code');
+				return;
+			}
+			applySpotifyConfigResponse(data);
+			manualSpotifyCode = '';
+			showSpotifyManual = false;
+			notify('Spotify account connected');
+		} catch {
+			notify('Failed to exchange Spotify code');
+		} finally {
+			connectingSpotify = false;
+		}
+	}
+
+	async function copySpotifyRedirectUri() {
+		const target = spotifyRedirectUri.trim() || spotifySuggestedRedirectUri;
+		if (!target || !browser) return;
+		try {
+			await navigator.clipboard.writeText(target);
+			notify('Copied Spotify Redirect URI');
+		} catch {
+			notify('Could not copy Redirect URI automatically');
+		}
+	}
+
+	function formatSpotifyMs(ms: number): string {
+		const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+		const mins = Math.floor(totalSeconds / 60);
+		const secs = totalSeconds % 60;
+		return `${mins}:${String(secs).padStart(2, '0')}`;
 	}
 
 	async function loadDiscordConfig(verify = false) {
@@ -1947,6 +2171,27 @@
 		refreshPreviews();
 		hydrateBeatKhanaCredentialsAndOAuth();
 		loadDiscordConfig();
+		loadSpotifyConfig();
+
+		if (browser) {
+			const params = new URLSearchParams(window.location.search);
+			const tabParam = params.get('tab');
+			const spotifyOk = params.get('spotify');
+			const spotifyErr = params.get('spotify_error');
+			if (tabParam === 'spotify') {
+				activeTab = 'spotify';
+			}
+			if (spotifyOk === 'connected') {
+				activeTab = 'spotify';
+				notify('Spotify account connected');
+			} else if (spotifyErr) {
+				activeTab = 'spotify';
+				notify(spotifyErr);
+			}
+			if (tabParam === 'spotify' || spotifyOk || spotifyErr) {
+				window.history.replaceState({}, '', window.location.pathname);
+			}
+		}
 
 		const onKey = (e: KeyboardEvent) => {
 			if (!e.altKey || e.ctrlKey || e.metaKey) return;
@@ -2102,6 +2347,12 @@
 					onclick={() => (activeTab = 'casters')}
 				>
 					Casters {sync.castersLive.members.length > 0 ? `(${sync.castersLive.members.length})` : ''}
+				</button>
+				<button
+					class:active={activeTab === 'spotify'}
+					onclick={() => (activeTab = 'spotify')}
+				>
+					Spotify {sync.spotifyLive.status === 'playing' ? '(Live)' : ''}
 				</button>
 			</nav>
 
@@ -4000,6 +4251,334 @@
 					</div>
 				</div>
 			{/if}
+
+			<!-- TAB 8: SPOTIFY NOW PLAYING -->
+			{#if activeTab === 'spotify'}
+				{@const liveSp = sync.spotifyLive}
+				<div class="panel">
+					<div class="panel-head">
+						<div>
+							<h2 class="display">Spotify Now Playing</h2>
+							<p class="muted">
+								Server-side Official Spotify Web API poller with per-scene corner positioning on the 1920×1080 overlay.
+							</p>
+						</div>
+						<div class="head-actions">
+							<div class="conn-pill" class:online={liveSp.status === 'playing'}>
+								<span class="conn-dot"></span>
+								<span>
+									{liveSp.status === 'playing'
+										? `Playing${liveSp.accountName ? ` (${liveSp.accountName})` : ''}`
+										: liveSp.status === 'paused'
+											? 'Paused'
+											: liveSp.status === 'idle'
+												? 'Spotify Idle'
+												: liveSp.status === 'error'
+													? 'Spotify Error'
+													: liveSp.connected
+														? 'Connected'
+														: 'Not Connected'}
+								</span>
+							</div>
+							<button
+								class="btn"
+								disabled={savingSpotify || !spotifyHasRefreshToken}
+								onclick={() => saveSpotifyConfig('poll')}
+							>
+								{savingSpotify ? 'Polling...' : 'Poll Now'}
+							</button>
+						</div>
+					</div>
+
+					<!-- Live Track Readout -->
+					<div class="history-box">
+						<div class="panel-head" style="margin-bottom: 8px;">
+							<span class="field-label">Current Playback</span>
+							{#if liveSp.track}
+								<span class="mini-tag" class:pick={liveSp.track.isPlaying}>
+									{liveSp.track.isPlaying ? 'Playing' : 'Paused'}
+								</span>
+							{/if}
+						</div>
+
+						{#if liveSp.track}
+							<div class="spotify-live-strip">
+								<div class="spotify-track-meta">
+									<strong>{liveSp.track.title}</strong>
+									<span class="muted">
+										{liveSp.track.artists} ({formatSpotifyMs(liveSp.track.progressMs)} / {formatSpotifyMs(liveSp.track.durationMs)})
+									</span>
+								</div>
+							</div>
+						{:else if liveSp.error}
+							<p class="muted">{liveSp.error}</p>
+						{:else}
+							<p class="muted">
+								{liveSp.connected
+									? 'No active track detected on Spotify right now.'
+									: 'Connect your Spotify Premium account below to display live playback.'}
+							</p>
+						{/if}
+					</div>
+
+					<!-- Corner Overlay & Scene Controls (matches Casters Corner) -->
+					<div class="flow-box">
+						<div class="flow-toolbar">
+							<div class="flow-toggles">
+								<button
+									class="btn"
+									class:active-toggle={sync.state.spotify.cornerEnabled}
+									onclick={() =>
+										sync.update((d) => {
+											d.spotify.cornerEnabled = !d.spotify.cornerEnabled;
+										})}
+								>
+									Corner Overlay: {sync.state.spotify.cornerEnabled ? 'On' : 'Off'}
+								</button>
+
+								<button
+									class="btn"
+									class:active-toggle={sync.state.spotify.hideWhenPaused}
+									onclick={() =>
+										sync.update((d) => {
+											d.spotify.hideWhenPaused = !d.spotify.hideWhenPaused;
+										})}
+								>
+									Hide When Paused: {sync.state.spotify.hideWhenPaused ? 'On' : 'Off'}
+								</button>
+
+								<button
+									class="btn"
+									class:active-toggle={sync.state.spotify.previewSample}
+									onclick={() =>
+										sync.update((d) => {
+											d.spotify.previewSample = !d.spotify.previewSample;
+										})}
+								>
+									Preview Sample Track: {sync.state.spotify.previewSample ? 'On' : 'Off'}
+								</button>
+
+								<button class="btn" onclick={resetAllSpotifyCornerLayouts}>
+									Reset All Positions
+								</button>
+							</div>
+						</div>
+
+						<div class="corner-scene-list">
+							{#each SCENES as sc (sc.id)}
+								{@const isShown = sync.state.spotify.cornerScenes.includes(sc.id)}
+								{@const isLive = sync.state.scene === sc.id}
+								{@const layout = resolveSpotifyCornerLayout(sync.state.spotify, sc.id)}
+								<div class="corner-scene-row" class:is-live={isLive} class:is-hidden={!isShown}>
+									<button
+										class="act-btn"
+										class:selected={isShown}
+										onclick={() => toggleSpotifyCornerScene(sc.id)}
+									>
+										{isShown ? 'On' : 'Off'}
+									</button>
+
+									<div class="corner-scene-name">
+										<strong>{sc.label}</strong>
+										{#if isLive}
+											<span class="mini-tag pick">Live</span>
+										{/if}
+									</div>
+
+									<div class="corner-scene-controls">
+										<select
+											class="corner-select"
+											aria-label={`${sc.label} Spotify anchor`}
+											value={layout.position}
+											onchange={(e) =>
+												setSpotifyCornerScenePosition(
+													sc.id,
+													(e.target as HTMLSelectElement).value as CornerPosition
+												)}
+										>
+											{#each CORNER_POSITIONS as pos}
+												<option value={pos.id}>{pos.label}</option>
+											{/each}
+										</select>
+
+										<label class="corner-offset">
+											<span>X</span>
+											<input
+												type="number"
+												step="4"
+												min="-960"
+												max="1920"
+												value={layout.offsetX}
+												oninput={(e) =>
+													setSpotifyCornerSceneOffset(
+														sc.id,
+														'offsetX',
+														(e.target as HTMLInputElement).value
+													)}
+											/>
+										</label>
+
+										<label class="corner-offset">
+											<span>Y</span>
+											<input
+												type="number"
+												step="4"
+												min="-540"
+												max="1080"
+												value={layout.offsetY}
+												oninput={(e) =>
+													setSpotifyCornerSceneOffset(
+														sc.id,
+														'offsetY',
+														(e.target as HTMLInputElement).value
+													)}
+											/>
+										</label>
+
+										<button
+											class="act-btn"
+											onclick={() => resetSpotifyCornerSceneLayout(sc.id)}
+										>
+											Reset
+										</button>
+									</div>
+								</div>
+							{/each}
+						</div>
+
+						<p class="muted">
+							Each scene stores its own anchor and pixel offsets on the 1920×1080 stage (X/Y are edge margins, or horizontal nudge from center for Center anchors).
+						</p>
+					</div>
+
+					<!-- Official Spotify App Credentials & OAuth -->
+					<div class="bk-auth-box">
+						<div class="panel-head" style="margin-bottom: 10px;">
+							<div>
+								<span class="field-label">Spotify Developer App (OAuth 2.0)</span>
+								<p class="muted" style="margin-top: 4px;">
+									Stored in <code>spotify.config.json</code> (0600) on the server only.
+								</p>
+							</div>
+							{#if spotifyAccountName}
+								<span class="mini-tag pick">Account: {spotifyAccountName}</span>
+							{/if}
+						</div>
+
+						<div class="grid-2">
+							<label class="field">
+								<span>Client ID</span>
+								<input
+									type="text"
+									placeholder="Spotify App Client ID"
+									bind:value={spotifyClientId}
+								/>
+							</label>
+
+							<label class="field">
+								<span>
+									Client Secret {spotifyHasClientSecret ? `(saved: ${spotifySecretMasked})` : ''}
+								</span>
+								<input
+									type="password"
+									placeholder={spotifyHasClientSecret ? 'Leave blank to keep saved secret' : 'Paste Spotify Client Secret'}
+									bind:value={spotifyClientSecretInput}
+								/>
+							</label>
+						</div>
+
+						<div class="field" style="margin-top: 10px;">
+							<span>Redirect URI (register this exact URL in Spotify Dashboard)</span>
+							<div class="head-actions">
+								<input
+									type="text"
+									style="flex: 1; min-width: 240px;"
+									placeholder={spotifySuggestedRedirectUri || 'http://127.0.0.1:3000/api/spotify/callback'}
+									bind:value={spotifyRedirectUri}
+								/>
+								<button
+									class="btn"
+									type="button"
+									onclick={() => (spotifyRedirectUri = spotifySuggestedRedirectUri)}
+								>
+									Use Suggested
+								</button>
+								<button class="btn" type="button" onclick={copySpotifyRedirectUri}>
+									Copy URI
+								</button>
+							</div>
+							<p class="muted" style="margin-top: 4px;">
+								Spotify rejects <code>localhost</code>. Use an <code>https://</code> domain or loopback <code>http://127.0.0.1:...</code>.
+							</p>
+						</div>
+
+						<div class="head-actions" style="margin-top: 12px;">
+							<button
+								class="btn"
+								class:active-toggle={spotifyEnabled}
+								onclick={() => (spotifyEnabled = !spotifyEnabled)}
+							>
+								Polling: {spotifyEnabled ? 'On' : 'Off'}
+							</button>
+							<button
+								class="btn"
+								disabled={savingSpotify}
+								onclick={() => saveSpotifyConfig('save')}
+							>
+								{savingSpotify ? 'Saving...' : 'Save Credentials'}
+							</button>
+							<button
+								class="btn primary"
+								disabled={connectingSpotify}
+								onclick={connectSpotifyAccount}
+							>
+								{connectingSpotify
+									? 'Redirecting...'
+									: spotifyHasRefreshToken
+										? 'Reconnect Spotify'
+										: 'Connect Spotify Account'}
+							</button>
+							{#if spotifyHasRefreshToken}
+								<button
+									class="btn danger"
+									disabled={savingSpotify}
+									onclick={() => saveSpotifyConfig('disconnect')}
+								>
+									Disconnect
+								</button>
+							{/if}
+							<button
+								class="btn"
+								type="button"
+								onclick={() => (showSpotifyManual = !showSpotifyManual)}
+							>
+								{showSpotifyManual ? 'Hide Manual Code' : 'Manual Code'}
+							</button>
+						</div>
+
+						{#if showSpotifyManual}
+							<div class="field" style="margin-top: 12px;">
+								<span>Paste Redirected Callback URL or Code</span>
+								<div class="head-actions">
+									<input
+										type="text"
+										style="flex: 1; min-width: 240px;"
+										placeholder="http://127.0.0.1:3000/api/spotify/callback?code=..."
+										bind:value={manualSpotifyCode}
+									/>
+									<button
+										class="btn primary"
+										disabled={connectingSpotify || !manualSpotifyCode.trim()}
+										onclick={submitManualSpotifyCode}
+									>
+										Complete Auth
+									</button>
+								</div>
+							</div>
+						{/if}
+					</div>
+				</div>
+			{/if}
 		</div>
 
 		<!-- Live 16:9 Embedded Broadcast Monitor -->
@@ -5202,5 +5781,24 @@
 		color: var(--ink-secondary);
 		min-width: 38px;
 		text-align: right;
+	}
+
+	.spotify-live-strip {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+	}
+
+	.spotify-track-meta {
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+		min-width: 0;
+	}
+
+	.spotify-track-meta strong {
+		font-size: 14px;
+		color: var(--ink-primary);
 	}
 </style>

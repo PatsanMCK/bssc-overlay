@@ -1,0 +1,657 @@
+// @ts-nocheck
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+const SPOTIFY_ACCOUNTS_URL = 'https://accounts.spotify.com';
+const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';
+const SPOTIFY_SCOPES = 'user-read-currently-playing user-read-playback-state';
+const POLL_INTERVAL_MS = 3000;
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+
+function getRuntime() {
+	if (!globalThis.__bsscSpotifyRuntime) {
+		globalThis.__bsscSpotifyRuntime = {
+			timer: null,
+			polling: null,
+			retryAfterUntilMs: 0,
+			oauthStates: new Map(),
+			live: {
+				configured: false,
+				connected: false,
+				enabled: false,
+				status: 'disabled',
+				error: null,
+				accountName: null,
+				track: null,
+				fetchedAtMs: 0,
+				updatedAtMs: 0
+			}
+		};
+	}
+	return globalThis.__bsscSpotifyRuntime;
+}
+
+function getConfigPath() {
+	return path.resolve(process.env.BSSC_ROOT_DIR || process.cwd(), 'spotify.config.json');
+}
+
+function maskSecret(secret) {
+	const s = String(secret || '').trim();
+	if (!s) return '';
+	if (s.length <= 10) return '••••••••';
+	return `${s.slice(0, 6)}••••${s.slice(-4)}`;
+}
+
+async function readSpotifyConfig() {
+	try {
+		const raw = await fs.readFile(getConfigPath(), 'utf8');
+		const parsed = JSON.parse(raw);
+		return {
+			found: true,
+			config: {
+				enabled: Boolean(parsed?.enabled),
+				clientId: String(parsed?.clientId || '').trim(),
+				clientSecret: String(parsed?.clientSecret || '').trim(),
+				redirectUri: String(parsed?.redirectUri || '').trim(),
+				accessToken: String(parsed?.accessToken || '').trim(),
+				refreshToken: String(parsed?.refreshToken || '').trim(),
+				expiresAtMs: Number(parsed?.expiresAtMs || 0) || 0,
+				accountName: String(parsed?.accountName || '').trim()
+			}
+		};
+	} catch {
+		return {
+			found: false,
+			config: {
+				enabled: false,
+				clientId: '',
+				clientSecret: '',
+				redirectUri: '',
+				accessToken: '',
+				refreshToken: '',
+				expiresAtMs: 0,
+				accountName: ''
+			}
+		};
+	}
+}
+
+async function writeSpotifyConfig(cfg) {
+	await fs.writeFile(getConfigPath(), JSON.stringify(cfg, null, 2), {
+		encoding: 'utf8',
+		mode: 0o600
+	});
+}
+
+function broadcastLive(live) {
+	const hub = globalThis.__bsscWsHub;
+	if (hub && typeof hub.broadcastSpotifyLive === 'function') {
+		hub.broadcastSpotifyLive(live);
+	}
+}
+
+function buildStatusSnapshot(cfg, overrides = {}) {
+	const configured = Boolean(cfg.clientId && cfg.clientSecret);
+	const connected = Boolean(configured && cfg.refreshToken);
+	const now = Date.now();
+	return {
+		configured,
+		connected,
+		enabled: Boolean(cfg.enabled),
+		status: 'disabled',
+		error: null,
+		accountName: cfg.accountName || null,
+		track: null,
+		fetchedAtMs: now,
+		updatedAtMs: now,
+		...overrides
+	};
+}
+
+export function suggestSpotifyRedirectUri(request, url) {
+	const xfProto = String(request?.headers?.get?.('x-forwarded-proto') || '')
+		.split(',')[0]
+		.trim()
+		.toLowerCase();
+	const xfHost = String(request?.headers?.get?.('x-forwarded-host') || '')
+		.split(',')[0]
+		.trim();
+	const hostHeader = String(request?.headers?.get?.('host') || '').trim();
+	const rawHost = xfHost || hostHeader || url?.host || '127.0.0.1:3000';
+	const proto = xfProto === 'https' || xfProto === 'http' ? xfProto : url?.protocol?.replace(':', '') || 'http';
+
+	// Spotify prohibits `localhost` redirect URIs and requires explicit loopback HTTP (`127.0.0.1`) or `https://` domains.
+	try {
+		const parsed = new URL(`${proto}://${rawHost}`);
+		const lowerHost = parsed.hostname.toLowerCase();
+		const isLoopback = lowerHost === 'localhost' || lowerHost === '127.0.0.1' || lowerHost === '[::1]' || lowerHost === '::1';
+		if (lowerHost === 'localhost') {
+			parsed.hostname = '127.0.0.1';
+		}
+		parsed.protocol = isLoopback ? 'http:' : 'https:';
+		parsed.pathname = '/api/spotify/callback';
+		parsed.search = '';
+		parsed.hash = '';
+		return parsed.toString();
+	} catch {
+		return 'http://127.0.0.1:3000/api/spotify/callback';
+	}
+}
+
+export function validateSpotifyRedirectUri(rawUri) {
+	const trimmed = String(rawUri || '').trim();
+	if (!trimmed) {
+		return { ok: false, error: 'Redirect URI is required.' };
+	}
+	let parsed;
+	try {
+		parsed = new URL(trimmed);
+	} catch {
+		return { ok: false, error: 'Redirect URI must be a valid URL.' };
+	}
+
+	const host = parsed.hostname.toLowerCase();
+	if (host === 'localhost') {
+		return {
+			ok: false,
+			error: 'Spotify blocks localhost redirect URIs. Use http://127.0.0.1/... or an https:// URL.'
+		};
+	}
+
+	const isLoopback = host === '127.0.0.1' || host === '[::1]' || host === '::1';
+	if (parsed.protocol === 'https:') {
+		return { ok: true, uri: parsed.toString() };
+	}
+	if (parsed.protocol === 'http:' && isLoopback) {
+		return { ok: true, uri: parsed.toString() };
+	}
+
+	return {
+		ok: false,
+		error: 'Spotify requires an https:// Redirect URI (or http://127.0.0.1 for local access).'
+	};
+}
+
+export async function getSanitizedSpotifyConfig(suggestedRedirectUri = '') {
+	const { found, config } = await readSpotifyConfig();
+	const runtime = getRuntime();
+	return {
+		found,
+		config: {
+			enabled: config.enabled,
+			clientId: config.clientId,
+			redirectUri: config.redirectUri,
+			hasClientSecret: Boolean(config.clientSecret),
+			clientSecretMasked: maskSecret(config.clientSecret),
+			hasRefreshToken: Boolean(config.refreshToken),
+			accountName: config.accountName || null,
+			suggestedRedirectUri
+		},
+		live: runtime.live
+	};
+}
+
+export async function updateSpotifyConfig(patch = {}) {
+	const { config: current } = await readSpotifyConfig();
+	const runtime = getRuntime();
+
+	const disconnect = Boolean(patch.disconnect);
+	const clearSecret = Boolean(patch.clearSecret);
+	const incomingSecret = typeof patch.clientSecret === 'string' ? patch.clientSecret.trim() : '';
+
+	const resolvedClientSecret = clearSecret
+		? ''
+		: incomingSecret || current.clientSecret;
+
+	const resolvedClientId =
+		typeof patch.clientId === 'string' ? patch.clientId.trim() : current.clientId;
+	const resolvedRedirectUri =
+		typeof patch.redirectUri === 'string' ? patch.redirectUri.trim() : current.redirectUri;
+
+	const next = {
+		enabled: typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled,
+		clientId: resolvedClientId,
+		clientSecret: resolvedClientSecret,
+		redirectUri: resolvedRedirectUri,
+		accessToken: disconnect || clearSecret ? '' : current.accessToken,
+		refreshToken: disconnect || clearSecret ? '' : current.refreshToken,
+		expiresAtMs: disconnect || clearSecret ? 0 : current.expiresAtMs,
+		accountName: disconnect || clearSecret ? '' : current.accountName
+	};
+
+	await writeSpotifyConfig(next);
+	runtime.retryAfterUntilMs = 0;
+
+	if (!next.enabled) {
+		runtime.live = buildStatusSnapshot(next, { status: 'disabled', track: null });
+		broadcastLive(runtime.live);
+	} else if (!next.clientId || !next.clientSecret || !next.refreshToken) {
+		runtime.live = buildStatusSnapshot(next, { status: 'unauthenticated', track: null });
+		broadcastLive(runtime.live);
+	} else {
+		await pollSpotifyNow(true);
+	}
+
+	return next;
+}
+
+function pruneOAuthStates(oauthStates) {
+	const now = Date.now();
+	for (const [key, entry] of oauthStates.entries()) {
+		if (!entry || now - entry.createdAtMs > OAUTH_STATE_TTL_MS) {
+			oauthStates.delete(key);
+		}
+	}
+	while (oauthStates.size >= 20) {
+		const oldest = oauthStates.keys().next().value;
+		if (!oldest) break;
+		oauthStates.delete(oldest);
+	}
+}
+
+export async function createSpotifyAuthStart(overrideRedirectUri = '') {
+	const { config } = await readSpotifyConfig();
+	if (!config.clientId || !config.clientSecret) {
+		throw new Error('Save your Spotify Client ID and Client Secret first.');
+	}
+
+	const candidateUri = String(overrideRedirectUri || config.redirectUri || '').trim();
+	const uriCheck = validateSpotifyRedirectUri(candidateUri);
+	if (!uriCheck.ok) {
+		throw new Error(uriCheck.error);
+	}
+
+	if (uriCheck.uri !== config.redirectUri) {
+		await writeSpotifyConfig({ ...config, redirectUri: uriCheck.uri });
+	}
+
+	const runtime = getRuntime();
+	pruneOAuthStates(runtime.oauthStates);
+
+	const state = crypto.randomBytes(24).toString('hex');
+	runtime.oauthStates.set(state, {
+		createdAtMs: Date.now(),
+		redirectUri: uriCheck.uri
+	});
+
+	const params = new URLSearchParams({
+		response_type: 'code',
+		client_id: config.clientId,
+		scope: SPOTIFY_SCOPES,
+		redirect_uri: uriCheck.uri,
+		state,
+		show_dialog: 'true'
+	});
+
+	return {
+		authorizeUrl: `${SPOTIFY_ACCOUNTS_URL}/authorize?${params.toString()}`,
+		redirectUri: uriCheck.uri
+	};
+}
+
+async function exchangeToken(bodyParams, clientId, clientSecret) {
+	const authHeader = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+	const res = await fetch(`${SPOTIFY_ACCOUNTS_URL}/api/token`, {
+		method: 'POST',
+		headers: {
+			Authorization: `Basic ${authHeader}`,
+			'Content-Type': 'application/x-www-form-urlencoded'
+		},
+		body: new URLSearchParams(bodyParams).toString()
+	});
+
+	const data = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		const desc = data?.error_description || data?.error || `HTTP ${res.status}`;
+		const err = new Error(`Spotify OAuth failed: ${desc}`);
+		err.oauthError = data?.error || '';
+		throw err;
+	}
+	return data;
+}
+
+async function fetchAccountProfile(accessToken) {
+	try {
+		const res = await fetch(`${SPOTIFY_API_BASE}/me`, {
+			headers: { Authorization: `Bearer ${accessToken}` }
+		});
+		if (!res.ok) return '';
+		const data = await res.json().catch(() => null);
+		return String(data?.display_name || data?.id || '').trim();
+	} catch {
+		return '';
+	}
+}
+
+async function completeAuthorizationCodeExchange(code, redirectUri) {
+	const { config } = await readSpotifyConfig();
+	if (!config.clientId || !config.clientSecret) {
+		throw new Error('Spotify Client ID and Client Secret are not configured.');
+	}
+
+	const tokenData = await exchangeToken(
+		{
+			grant_type: 'authorization_code',
+			code,
+			redirect_uri: redirectUri
+		},
+		config.clientId,
+		config.clientSecret
+	);
+
+	const accessToken = String(tokenData.access_token || '').trim();
+	const refreshToken = String(tokenData.refresh_token || config.refreshToken || '').trim();
+	const expiresInSec = Number(tokenData.expires_in || 3600);
+	const expiresAtMs = Date.now() + Math.max(60, expiresInSec) * 1000;
+	const accountName = (await fetchAccountProfile(accessToken)) || config.accountName || '';
+
+	const next = {
+		...config,
+		enabled: true,
+		redirectUri,
+		accessToken,
+		refreshToken,
+		expiresAtMs,
+		accountName
+	};
+
+	await writeSpotifyConfig(next);
+	getRuntime().retryAfterUntilMs = 0;
+	await pollSpotifyNow(true);
+	return next;
+}
+
+export async function handleSpotifyOAuthCallback({ code, state, error }) {
+	const runtime = getRuntime();
+	if (error) {
+		throw new Error(`Spotify authorization denied (${error}).`);
+	}
+	if (!state || !runtime.oauthStates.has(state)) {
+		throw new Error('Invalid or expired OAuth state. Try connecting again.');
+	}
+
+	const pending = runtime.oauthStates.get(state);
+	runtime.oauthStates.delete(state);
+
+	if (!pending || Date.now() - pending.createdAtMs > OAUTH_STATE_TTL_MS) {
+		throw new Error('OAuth state expired. Try connecting again.');
+	}
+	if (!code) {
+		throw new Error('Spotify callback did not return an authorization code.');
+	}
+
+	return completeAuthorizationCodeExchange(code, pending.redirectUri);
+}
+
+export async function exchangeSpotifyManualCode(rawInput, overrideRedirectUri = '') {
+	const trimmed = String(rawInput || '').trim();
+	if (!trimmed) {
+		throw new Error('Paste the redirected URL or authorization code.');
+	}
+
+	let code = trimmed;
+	if (trimmed.includes('://') || trimmed.includes('code=')) {
+		const asUrl = trimmed.includes('://') ? trimmed : `http://127.0.0.1/?${trimmed.replace(/^\?/, '')}`;
+		const parsed = new URL(asUrl);
+		const errParam = parsed.searchParams.get('error');
+		if (errParam) {
+			throw new Error(`Spotify authorization denied (${errParam}).`);
+		}
+		code = String(parsed.searchParams.get('code') || '').trim();
+	}
+
+	if (!code) {
+		throw new Error('Could not find an authorization code in that input.');
+	}
+
+	const { config } = await readSpotifyConfig();
+	const candidateUri = String(overrideRedirectUri || config.redirectUri || '').trim();
+	const uriCheck = validateSpotifyRedirectUri(candidateUri);
+	if (!uriCheck.ok) {
+		throw new Error(uriCheck.error);
+	}
+
+	return completeAuthorizationCodeExchange(code, uriCheck.uri);
+}
+
+async function ensureFreshAccessToken(config) {
+	if (config.accessToken && Date.now() < config.expiresAtMs - 60_000) {
+		return config;
+	}
+	if (!config.refreshToken) {
+		throw new Error('Spotify account not connected yet.');
+	}
+
+	try {
+		const tokenData = await exchangeToken(
+			{
+				grant_type: 'refresh_token',
+				refresh_token: config.refreshToken
+			},
+			config.clientId,
+			config.clientSecret
+		);
+
+		const updated = {
+			...config,
+			accessToken: String(tokenData.access_token || '').trim(),
+			refreshToken: String(tokenData.refresh_token || config.refreshToken).trim(),
+			expiresAtMs: Date.now() + Math.max(60, Number(tokenData.expires_in || 3600)) * 1000
+		};
+		await writeSpotifyConfig(updated);
+		return updated;
+	} catch (err) {
+		if (err?.oauthError === 'invalid_grant') {
+			const cleared = {
+				...config,
+				accessToken: '',
+				refreshToken: '',
+				expiresAtMs: 0
+			};
+			await writeSpotifyConfig(cleared);
+		}
+		throw err;
+	}
+}
+
+function mapCurrentlyPlayingTrack(data) {
+	const item = data?.item;
+	if (!item || typeof item !== 'object') return null;
+
+	const artists = Array.isArray(item.artists)
+		? item.artists
+				.map((a) => String(a?.name || '').trim())
+				.filter(Boolean)
+				.join(', ')
+		: String(item.show?.name || '').trim();
+
+	const albumImages = item.album?.images || item.images || [];
+	const albumArtUrl = String(albumImages[0]?.url || '').trim();
+
+	return {
+		id: String(item.id || item.uri || 'unknown'),
+		title: String(item.name || 'Unknown Track'),
+		artists: artists || 'Spotify',
+		album: String(item.album?.name || item.show?.name || ''),
+		albumArtUrl,
+		durationMs: Math.max(0, Number(item.duration_ms || 0) || 0),
+		progressMs: Math.max(0, Number(data.progress_ms || 0) || 0),
+		isPlaying: Boolean(data.is_playing),
+		url: String(item.external_urls?.spotify || '')
+	};
+}
+
+function shouldBroadcast(prev, next, force) {
+	if (force) return true;
+	if (!prev) return true;
+	if (
+		prev.status !== next.status ||
+		prev.error !== next.error ||
+		prev.connected !== next.connected ||
+		prev.enabled !== next.enabled ||
+		prev.accountName !== next.accountName
+	) {
+		return true;
+	}
+	const prevTrack = prev.track;
+	const nextTrack = next.track;
+	if (Boolean(prevTrack) !== Boolean(nextTrack)) return true;
+	if (!prevTrack || !nextTrack) return false;
+	if (
+		prevTrack.id !== nextTrack.id ||
+		prevTrack.title !== nextTrack.title ||
+		prevTrack.isPlaying !== nextTrack.isPlaying ||
+		prevTrack.durationMs !== nextTrack.durationMs
+	) {
+		return true;
+	}
+	// Re-sync clients if playback position jumped or drifted by >1.8s (e.g. scrub/loop)
+	const elapsedSincePrev = Math.max(0, next.fetchedAtMs - prev.fetchedAtMs);
+	const expectedProgress = prevTrack.isPlaying
+		? prevTrack.progressMs + elapsedSincePrev
+		: prevTrack.progressMs;
+	return Math.abs(nextTrack.progressMs - expectedProgress) > 1800;
+}
+
+export function getSpotifyLive() {
+	return getRuntime().live;
+}
+
+export async function pollSpotifyNow(force = false) {
+	const runtime = getRuntime();
+	if (runtime.polling) return runtime.polling;
+
+	runtime.polling = (async () => {
+		const prev = runtime.live;
+		const { config } = await readSpotifyConfig();
+
+		if (!config.enabled) {
+			const next = buildStatusSnapshot(config, { status: 'disabled', track: null });
+			runtime.live = next;
+			if (shouldBroadcast(prev, next, force)) broadcastLive(next);
+			return next;
+		}
+
+		if (!config.clientId || !config.clientSecret || !config.refreshToken) {
+			const next = buildStatusSnapshot(config, { status: 'unauthenticated', track: null });
+			runtime.live = next;
+			if (shouldBroadcast(prev, next, force)) broadcastLive(next);
+			return next;
+		}
+
+		if (!force && Date.now() < runtime.retryAfterUntilMs) {
+			return runtime.live;
+		}
+
+		try {
+			let activeCfg = await ensureFreshAccessToken(config);
+			let res = await fetch(
+				`${SPOTIFY_API_BASE}/me/player/currently-playing?additional_types=track,episode`,
+				{
+					headers: { Authorization: `Bearer ${activeCfg.accessToken}` }
+				}
+			);
+
+			if (res.status === 401) {
+				activeCfg = await ensureFreshAccessToken({ ...activeCfg, accessToken: '', expiresAtMs: 0 });
+				res = await fetch(
+					`${SPOTIFY_API_BASE}/me/player/currently-playing?additional_types=track,episode`,
+					{
+						headers: { Authorization: `Bearer ${activeCfg.accessToken}` }
+					}
+				);
+			}
+
+			if (res.status === 204) {
+				const next = buildStatusSnapshot(activeCfg, { status: 'idle', track: null });
+				runtime.live = next;
+				if (shouldBroadcast(prev, next, force)) broadcastLive(next);
+				return next;
+			}
+
+			if (res.status === 429) {
+				const retryAfterSec = Math.max(5, Math.min(120, Number(res.headers.get('retry-after') || 10)));
+				runtime.retryAfterUntilMs = Date.now() + retryAfterSec * 1000;
+				const next = buildStatusSnapshot(activeCfg, {
+					status: 'error',
+					error: `Spotify rate limited. Retrying in ${retryAfterSec}s.`,
+					track: prev?.track ?? null
+				});
+				runtime.live = next;
+				if (shouldBroadcast(prev, next, force)) broadcastLive(next);
+				return next;
+			}
+
+			if (res.status === 403) {
+				const next = buildStatusSnapshot(activeCfg, {
+					status: 'error',
+					error: 'Spotify returned 403. Ensure your Spotify Developer account has Premium and is allowlisted.',
+					track: null
+				});
+				runtime.live = next;
+				if (shouldBroadcast(prev, next, force)) broadcastLive(next);
+				return next;
+			}
+
+			if (!res.ok) {
+				const errBody = await res.json().catch(() => ({}));
+				const msg = errBody?.error?.message || `Spotify API HTTP ${res.status}`;
+				const next = buildStatusSnapshot(activeCfg, {
+					status: 'error',
+					error: msg,
+					track: null
+				});
+				runtime.live = next;
+				if (shouldBroadcast(prev, next, force)) broadcastLive(next);
+				return next;
+			}
+
+			const data = await res.json().catch(() => null);
+			const track = mapCurrentlyPlayingTrack(data);
+			const status = !track ? 'idle' : track.isPlaying ? 'playing' : 'paused';
+			const now = Date.now();
+			const next = buildStatusSnapshot(activeCfg, {
+				status,
+				error: null,
+				track,
+				fetchedAtMs: now,
+				updatedAtMs: now
+			});
+
+			runtime.live = next;
+			if (shouldBroadcast(prev, next, force)) broadcastLive(next);
+			return next;
+		} catch (err) {
+			const { config: latestCfg } = await readSpotifyConfig();
+			const unauth = !latestCfg.refreshToken;
+			const next = buildStatusSnapshot(latestCfg, {
+				status: unauth ? 'unauthenticated' : 'error',
+				error: unauth ? null : err instanceof Error ? err.message : 'Spotify poll failed',
+				track: null
+			});
+			runtime.live = next;
+			if (shouldBroadcast(prev, next, force)) broadcastLive(next);
+			return next;
+		}
+	})().finally(() => {
+		runtime.polling = null;
+	});
+
+	return runtime.polling;
+}
+
+export function startSpotifyPoller() {
+	const runtime = getRuntime();
+	if (runtime.timer) return;
+
+	pollSpotifyNow(true).catch(() => {
+		// Initial best-effort poll
+	});
+
+	runtime.timer = setInterval(() => {
+		pollSpotifyNow(false).catch(() => {
+			// Best-effort background poll
+		});
+	}, POLL_INTERVAL_MS);
+}

@@ -1,4 +1,5 @@
 import { WebSocketServer } from 'ws';
+import { getSpotifyLive, startSpotifyPoller } from './spotifyService.mjs';
 
 /**
  * Validate Origin / Sec-Fetch-Site on /control/ws upgrades to prevent Cross-Site WebSocket Hijacking.
@@ -54,8 +55,25 @@ export function attachOverlayWebSocket(
 	let currentState = null;
 	/** @type {Record<string, unknown> | null} */
 	let currentCastersLive = null;
+	/** @type {Record<string, unknown> | null} */
+	let currentSpotifyLive = getSpotifyLive();
 
 	const wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
+
+	/** @type {any} */ (globalThis).__bsscWsHub = {
+		/** @param {Record<string, unknown>} live */
+		broadcastSpotifyLive(live) {
+			currentSpotifyLive = live;
+			const payload = JSON.stringify({ type: 'spotify_live', live });
+			for (const client of wss.clients) {
+				if (client.readyState === 1) {
+					client.send(payload);
+				}
+			}
+		}
+	};
+
+	startSpotifyPoller();
 
 	httpServer.on(
 		'upgrade',
@@ -100,6 +118,9 @@ export function attachOverlayWebSocket(
 			}
 			if (currentCastersLive) {
 				ws.send(JSON.stringify({ type: 'casters_live', live: currentCastersLive }));
+			}
+			if (currentSpotifyLive) {
+				ws.send(JSON.stringify({ type: 'spotify_live', live: currentSpotifyLive }));
 			}
 
 			ws.on('message', (raw) => {

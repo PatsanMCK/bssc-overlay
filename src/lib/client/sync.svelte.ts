@@ -6,11 +6,17 @@ import {
 	VALID_CORNER_POSITIONS
 } from '$lib/casters';
 import { createDefaultState } from '$lib/defaultState';
+import {
+	SPOTIFY_OVERLAY_SCENES,
+	createDefaultSpotifyCornerLayouts,
+	createEmptySpotifyLive
+} from '$lib/spotify';
 import type {
 	CornerSceneLayout,
 	DiscordCastersLive,
 	OverlayState,
 	SceneId,
+	SpotifyNowPlayingLive,
 	TransitionStyle
 } from '$lib/types';
 
@@ -136,6 +142,37 @@ function normalizeState(parsed: Partial<OverlayState>): OverlayState {
 					? parsed.casters.excludedUserIds
 					: base.casters.excludedUserIds
 			};
+		})(),
+		spotify: (() => {
+			const rawCornerPos = parsed.spotify?.cornerPosition;
+			const fallbackPos =
+				rawCornerPos && VALID_CORNER_POSITIONS.includes(rawCornerPos)
+					? rawCornerPos
+					: base.spotify.cornerPosition;
+			const defaultLayouts = createDefaultSpotifyCornerLayouts(fallbackPos);
+			const normalizedLayouts: Partial<Record<SceneId, CornerSceneLayout>> = {
+				...defaultLayouts
+			};
+			for (const sc of SPOTIFY_OVERLAY_SCENES) {
+				const raw = parsed.spotify?.cornerLayouts?.[sc];
+				const def = defaultLayouts[sc]!;
+				if (raw && VALID_CORNER_POSITIONS.includes(raw.position)) {
+					normalizedLayouts[sc] = {
+						position: raw.position,
+						offsetX: Number.isFinite(raw.offsetX) ? Math.round(raw.offsetX) : def.offsetX,
+						offsetY: Number.isFinite(raw.offsetY) ? Math.round(raw.offsetY) : def.offsetY
+					};
+				}
+			}
+			return {
+				...base.spotify,
+				...(parsed.spotify ?? {}),
+				cornerPosition: fallbackPos,
+				cornerLayouts: normalizedLayouts,
+				cornerScenes: Array.isArray(parsed.spotify?.cornerScenes)
+					? parsed.spotify.cornerScenes
+					: base.spotify.cornerScenes
+			};
 		})()
 	};
 }
@@ -172,6 +209,8 @@ function stripSecrets(next: OverlayState): OverlayState {
 export function createOverlaySync(role: 'overlay' | 'control') {
 	let state = $state<OverlayState>(loadPersistedState());
 	let castersLive = $state<DiscordCastersLive>(createEmptyCastersLive());
+	let spotifyLive = $state<SpotifyNowPlayingLive>(createEmptySpotifyLive());
+	let lastSpotifyFetchedAt = 0;
 	let connected = $state(false);
 	let synced = $state(false);
 	let socket: WebSocket | null = null;
@@ -249,6 +288,8 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 					applyIncoming(ev.data.state);
 				} else if (ev.data?.type === 'casters_live' && ev.data.live) {
 					castersLive = ev.data.live as DiscordCastersLive;
+				} else if (ev.data?.type === 'spotify_live' && ev.data.live) {
+					applySpotifyLive(ev.data.live as SpotifyNowPlayingLive);
 				}
 			};
 		}
@@ -277,6 +318,8 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 					synced = true;
 				} else if (msg.type === 'casters_live' && msg.live) {
 					castersLive = msg.live as DiscordCastersLive;
+				} else if (msg.type === 'spotify_live' && msg.live) {
+					applySpotifyLive(msg.live as SpotifyNowPlayingLive);
 				} else if (msg.type === 'request_init') {
 					// Only the operator control desk seeds authoritative server state so OBS /overlay never clobbers saved match data
 					if (role === 'control') {
@@ -340,6 +383,19 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		broadcastState(fresh);
 	}
 
+	function applySpotifyLive(live: SpotifyNowPlayingLive) {
+		const fetchedAt = Number(live?.fetchedAtMs || 0);
+		const clientReceivedAtMs =
+			fetchedAt !== lastSpotifyFetchedAt || !spotifyLive.clientReceivedAtMs
+				? Date.now()
+				: spotifyLive.clientReceivedAtMs;
+		lastSpotifyFetchedAt = fetchedAt;
+		spotifyLive = {
+			...live,
+			clientReceivedAtMs
+		};
+	}
+
 	function publishCastersLive(live: DiscordCastersLive) {
 		castersLive = live;
 		if (socket && socket.readyState === WebSocket.OPEN) {
@@ -369,6 +425,9 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		get castersLive() {
 			return castersLive;
 		},
+		get spotifyLive() {
+			return spotifyLive;
+		},
 		get connected() {
 			return connected;
 		},
@@ -380,6 +439,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		setScene,
 		resetAll,
 		publishCastersLive,
+		setSpotifyLive: applySpotifyLive,
 		destroy
 	};
 }

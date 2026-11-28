@@ -12,6 +12,7 @@
 	import MatchEndScene from '$lib/components/overlay/MatchEndScene.svelte';
 	import CastersScene from '$lib/components/overlay/CastersScene.svelte';
 	import CastersCorner from '$lib/components/overlay/CastersCorner.svelte';
+	import SpotifyCorner from '$lib/components/overlay/SpotifyCorner.svelte';
 
 	const sync = createOverlaySync('overlay');
 
@@ -143,6 +144,7 @@
 		{/if}
 
 		<CastersCorner settings={sync.state.casters} live={sync.castersLive} scene={displayedScene} />
+		<SpotifyCorner settings={sync.state.spotify} live={sync.spotifyLive} scene={displayedScene} />
 
 		<SceneTransition active={transitionActive} style={transitionStyle} keySeq={transitionKey} />
 	</div>
