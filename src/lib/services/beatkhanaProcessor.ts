@@ -834,6 +834,19 @@ export function applyBeatKhanaOverlayToState(
 		draft.gameplay.p2Telemetry = emptyTelemetry();
 	}
 
+	const prevSide1Guid = draft.draftFlow.bkSide1TeamGuid ?? null;
+	const prevDecideCount = draft.draftFlow.bkDecideTeamsCount ?? 0;
+	const sideChanged = isSameMatch && incomingSide1Guid !== prevSide1Guid;
+	const decideAdded = isSameMatch && decideTeamsCount > prevDecideCount;
+
+	// When BeatKhana records a fresh Team 1 selection, clear any prior manual swap so Team 1 is always on the left (P1)
+	if ((sideChanged || decideAdded) && incomingSide1Guid) {
+		draft.beatkhana.swapSides = false;
+		if (draft.draftFlow.presetId === 'beatkhana') {
+			draft.draftFlow.flipped = false;
+		}
+	}
+
 	const swapSides = Boolean(draft.beatkhana.swapSides);
 	const side1 = swapSides ? resolved.side2 : resolved.side1;
 	const side2 = swapSides ? resolved.side1 : resolved.side2;
@@ -916,11 +929,6 @@ export function applyBeatKhanaOverlayToState(
 	const p2EnrichQuery = syncPlayerSlot('p2', side2, 2, 'Player 2');
 
 	if (isSameMatch) {
-		const prevSide1Guid = draft.draftFlow.bkSide1TeamGuid ?? null;
-		const prevDecideCount = draft.draftFlow.bkDecideTeamsCount ?? 0;
-		const sideChanged = incomingSide1Guid !== prevSide1Guid;
-		const decideAdded = decideTeamsCount > prevDecideCount;
-
 		if (sideChanged || decideAdded) {
 			draft.draftFlow.bkSide1TeamGuid = incomingSide1Guid;
 			draft.draftFlow.bkDecideTeamsCount = decideTeamsCount;

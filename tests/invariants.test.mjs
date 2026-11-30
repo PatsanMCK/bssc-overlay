@@ -246,6 +246,28 @@ describe('BeatKhana Processor invariants', () => {
 		assert.equal(state.lastSideSelectEvent?.winnerSlot, 'p1');
 		assert.equal(state.lastSideSelectEvent?.p1Name, 'PlayerB');
 		assert.equal(state.lastSideSelectEvent?.p2Name, 'PlayerA');
+
+		// Even if operator had manually swapped sides earlier, a new BeatKhana Team 1 choice puts Team 1 on the left (P1)
+		state.beatkhana.swapSides = true;
+		applyBeatKhanaOverlayToState(state, {
+			match: {
+				...baseMatch,
+				picksBans: [
+					{
+						guid: 'pb-2',
+						actionType: 'decideTeams',
+						actionerGuid: 'team-a',
+						flowOrder: 2,
+						actioner: { guid: 'team-a', name: 'PlayerA' }
+					}
+				]
+			}
+		});
+		assert.equal(state.beatkhana.swapSides, false);
+		assert.equal(state.p1.name, 'PlayerA');
+		assert.equal(state.p2.name, 'PlayerB');
+		assert.equal(state.lastSideSelectEvent?.seq, 2);
+		assert.equal(state.lastSideSelectEvent?.winnerSlot, 'p1');
 	});
 });
 
