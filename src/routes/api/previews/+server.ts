@@ -20,7 +20,7 @@ export async function GET() {
 				const stat = await fs.stat(path.join(dir, entry.name));
 				return {
 					filename: entry.name,
-					url: `/previews/${encodeURIComponent(entry.name)}`,
+					url: `/previews/${encodeURIComponent(entry.name)}?v=${stat.size}-${Math.floor(stat.mtimeMs)}`,
 					sizeBytes: stat.size
 				};
 			})

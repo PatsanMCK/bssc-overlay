@@ -10,7 +10,8 @@
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-		"test": "node --test tests/*.test.mjs"
+		"test": "node --test tests/*.test.mjs",
+		"optimize:previews": "node scripts/optimize-previews.mjs"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-node": "^5.2.12",

@@ -38,6 +38,9 @@ const {
 	extractRoller,
 	extractRollValue
 } = await import('../src/lib/server/discordRollWatcher.mjs');
+const { OPEN_ENDED_CHUNK_BYTES, parseByteRange, resolvePreviewFile } = await import(
+	'../src/lib/previewMedia.ts'
+);
 const {
 	canApplyStepToMap,
 	computeSyncedFlowStepIndex,
@@ -304,5 +307,58 @@ describe('Spotify URI, corner layout & formatting invariants', () => {
 			const spot = getFixedCasterSpot(sc);
 			assert.ok(spot.label.length > 0 && Number.isFinite(spot.offsetX) && Number.isFinite(spot.offsetY));
 		}
+	});
+});
+
+describe('Preview streaming range & matcher invariants', () => {
+	it('caps open-ended byte ranges while honoring closed and suffix ranges', () => {
+		const total = 100 * 1024 * 1024;
+		assert.deepEqual(parseByteRange(null, total), { kind: 'none' });
+		assert.deepEqual(parseByteRange('bytes=0-', total), {
+			kind: 'range',
+			start: 0,
+			end: OPEN_ENDED_CHUNK_BYTES - 1
+		});
+		assert.deepEqual(parseByteRange('bytes=0-1023', total), {
+			kind: 'range',
+			start: 0,
+			end: 1023
+		});
+		assert.deepEqual(parseByteRange('bytes=-4096', total), {
+			kind: 'range',
+			start: total - 4096,
+			end: total - 1
+		});
+		assert.deepEqual(parseByteRange(`bytes=${total}-`, total), { kind: 'unsatisfiable' });
+		assert.deepEqual(parseByteRange('bytes=500-100', total), { kind: 'unsatisfiable' });
+	});
+
+	it('resolves preview videos with manual, explicit, and key/hash/title precedence', () => {
+		const files = [
+			{ filename: '4f0fb.mp4', url: '/previews/4f0fb.mp4?v=1', sizeBytes: 1000 },
+			{ filename: 'custom.mp4', url: '/previews/custom.mp4?v=2', sizeBytes: 2000 }
+		];
+		const state = createDefaultState();
+		state.maps = [
+			{
+				...state.maps[0],
+				id: 'm1',
+				key: '4f0fb',
+				hash: 'abc123',
+				songName: 'Test Song',
+				previewFile: ''
+			}
+		];
+		state.preview.mapId = 'm1';
+		state.preview.manualFile = '';
+		state.preview.forceBlack = false;
+
+		assert.equal(resolvePreviewFile(state, files)?.filename, '4f0fb.mp4');
+		state.maps[0].previewFile = 'custom.mp4';
+		assert.equal(resolvePreviewFile(state, files)?.filename, 'custom.mp4');
+		state.preview.manualFile = '4f0fb.mp4';
+		assert.equal(resolvePreviewFile(state, files)?.filename, '4f0fb.mp4');
+		state.preview.forceBlack = true;
+		assert.equal(resolvePreviewFile(state, files), null);
 	});
 });

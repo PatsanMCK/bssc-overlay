@@ -1,16 +1,29 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { formatDuration } from '$lib/format';
+	import { resolvePreviewFile } from '$lib/previewMedia';
 	import type { OverlayState, PreviewFileInfo } from '$lib/types';
 
-	let { state: overlay, monitorMode = false }: { state: OverlayState; monitorMode?: boolean } =
-		$props();
+	let {
+		state: overlay,
+		monitorMode = false,
+		availableFiles: providedFiles,
+		filesLoaded: providedFilesLoaded
+	}: {
+		state: OverlayState;
+		monitorMode?: boolean;
+		availableFiles?: PreviewFileInfo[];
+		filesLoaded?: boolean;
+	} = $props();
 
-	let availableFiles = $state<PreviewFileInfo[]>([]);
+	let localFiles = $state<PreviewFileInfo[]>([]);
 	let videoEl = $state<HTMLVideoElement | null>(null);
 	let videoFailed = $state(false);
-	let filesLoaded = $state(false);
+	let localFilesLoaded = $state(false);
 	let elapsedPlaybackSec = $state(0);
+
+	const effectiveFiles = $derived(providedFiles ?? localFiles);
+	const effectiveFilesLoaded = $derived(providedFilesLoaded ?? localFilesLoaded);
 
 	const winsNeeded = $derived(Math.ceil(overlay.bestOf / 2));
 	const pips = $derived(Array.from({ length: winsNeeded }, (_, i) => i));
@@ -21,20 +34,21 @@
 			if (res.ok) {
 				const data = await res.json();
 				const next: PreviewFileInfo[] = Array.isArray(data.files) ? data.files : [];
-				const prevSig = availableFiles.map((f) => `${f.filename}:${f.sizeBytes}`).join('|');
-				const nextSig = next.map((f) => `${f.filename}:${f.sizeBytes}`).join('|');
+				const prevSig = localFiles.map((f) => `${f.filename}:${f.url}:${f.sizeBytes}`).join('|');
+				const nextSig = next.map((f) => `${f.filename}:${f.url}:${f.sizeBytes}`).join('|');
 				if (prevSig !== nextSig) {
-					availableFiles = next;
+					localFiles = next;
 				}
 			}
 		} catch {
 			// Preserve last known file list across transient poll errors
 		} finally {
-			filesLoaded = true;
+			localFilesLoaded = true;
 		}
 	}
 
 	onMount(() => {
+		if (providedFiles !== undefined) return;
 		refreshFiles();
 		const pollFiles = setInterval(refreshFiles, 5000);
 		return () => clearInterval(pollFiles);
@@ -59,42 +73,15 @@
 	);
 
 	// Derive primitive file metadata so unrelated state broadcasts never retrigger video effects,
-	// while file size updates (e.g. finished copying) recover cleanly
-	const resolvedFile = $derived.by((): PreviewFileInfo | null => {
-		if (overlay.preview.forceBlack) return null;
-		if (availableFiles.length === 0) return null;
-
-		if (overlay.preview.manualFile) {
-			const exact = availableFiles.find((f) => f.filename === overlay.preview.manualFile);
-			if (exact) return exact;
-		}
-
-		if (selectedMap) {
-			if (selectedMap.previewFile) {
-				const assigned = availableFiles.find((f) => f.filename === selectedMap.previewFile);
-				if (assigned) return assigned;
-			}
-			const candidates = [
-				selectedMap.key.trim().toLowerCase(),
-				selectedMap.hash.trim().toLowerCase(),
-				selectedMap.songName.trim().toLowerCase()
-			].filter((c) => c.length > 0 && c !== '—');
-			const matched = availableFiles.find((f) => {
-				const stem = f.filename.replace(/\.[^.]+$/, '').toLowerCase();
-				return candidates.includes(stem);
-			});
-			if (matched) return matched;
-		}
-
-		return null;
-	});
+	// while file size/version updates (e.g. finished copying or optimizing) recover cleanly
+	const resolvedFile = $derived(resolvePreviewFile(overlay, effectiveFiles));
 
 	const resolvedUrl = $derived(resolvedFile?.url ?? null);
 	const resolvedSig = $derived(
 		resolvedFile ? `${resolvedFile.url}:${resolvedFile.sizeBytes}` : null
 	);
 
-	const hasVideo = $derived(filesLoaded && resolvedUrl !== null && !videoFailed);
+	const hasVideo = $derived(effectiveFilesLoaded && resolvedUrl !== null && !videoFailed);
 
 	let lastSig: string | null = null;
 	let lastRestartToken: number | null = null;
@@ -194,6 +181,7 @@
 			class="preview-video"
 			class:blurred={isBlurredShowcase}
 			src={resolvedUrl}
+			preload="auto"
 			playsinline
 			loop={overlay.preview.loop}
 			muted={monitorMode || overlay.preview.muted}

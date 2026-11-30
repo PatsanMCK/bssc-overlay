@@ -2,7 +2,8 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { createOverlaySync } from '$lib/client/sync.svelte';
-	import type { SceneId, TransitionStyle } from '$lib/types';
+	import { resolvePreviewFile } from '$lib/previewMedia';
+	import type { PreviewFileInfo, SceneId, TransitionStyle } from '$lib/types';
 	import SceneTransition from '$lib/components/overlay/SceneTransition.svelte';
 	import WaitingScene from '$lib/components/overlay/WaitingScene.svelte';
 	import PicksBansScene from '$lib/components/overlay/PicksBansScene.svelte';
@@ -40,6 +41,35 @@
 
 	let swapTimer: ReturnType<typeof setTimeout> | null = null;
 	let endTimer: ReturnType<typeof setTimeout> | null = null;
+
+	// Hoisted preview file list so PreviewScene has zero fetch delay on switch
+	// and the upcoming map preview can warm in browser cache ahead of time
+	let availablePreviews = $state<PreviewFileInfo[]>([]);
+	let previewsLoaded = $state(false);
+
+	async function refreshPreviews() {
+		try {
+			const res = await fetch('/api/previews');
+			if (res.ok) {
+				const data = await res.json();
+				const next: PreviewFileInfo[] = Array.isArray(data.files) ? data.files : [];
+				const prevSig = availablePreviews.map((f) => `${f.filename}:${f.url}:${f.sizeBytes}`).join('|');
+				const nextSig = next.map((f) => `${f.filename}:${f.url}:${f.sizeBytes}`).join('|');
+				if (prevSig !== nextSig) {
+					availablePreviews = next;
+				}
+			}
+		} catch {
+			// Preserve last known file list across transient poll errors
+		} finally {
+			previewsLoaded = true;
+		}
+	}
+
+	const preloadPreviewUrl = $derived.by(() => {
+		if (isMonitor || displayedScene === 'preview') return null;
+		return resolvePreviewFile(sync.state, availablePreviews)?.url ?? null;
+	});
 
 	// Viewport auto-scaling for non-1080p browser previews (native 1:1 with no transform inside 1920x1080 OBS source)
 	let scale = $state(1);
@@ -116,8 +146,11 @@
 		sync.connect();
 		updateScale();
 		window.addEventListener('resize', updateScale);
+		refreshPreviews();
+		const pollPreviews = setInterval(refreshPreviews, 8000);
 
 		return () => {
+			clearInterval(pollPreviews);
 			window.removeEventListener('resize', updateScale);
 			if (swapTimer) clearTimeout(swapTimer);
 			if (endTimer) clearTimeout(endTimer);
@@ -133,7 +166,12 @@
 		{:else if displayedScene === 'picksbans'}
 			<PicksBansScene state={sync.state} />
 		{:else if displayedScene === 'preview'}
-			<PreviewScene state={sync.state} monitorMode={isMonitor} />
+			<PreviewScene
+				state={sync.state}
+				monitorMode={isMonitor}
+				availableFiles={availablePreviews}
+				filesLoaded={previewsLoaded}
+			/>
 		{:else if displayedScene === 'gameplay'}
 			<GameplayScene state={sync.state} monitorMode={isMonitor} />
 		{:else if displayedScene === 'mapend'}
@@ -142,6 +180,17 @@
 			<MatchEndScene state={sync.state} />
 		{:else if displayedScene === 'casters'}
 			<CastersScene state={sync.state} live={sync.castersLive} />
+		{/if}
+
+		{#if preloadPreviewUrl}
+			<video
+				class="preview-preloader"
+				src={preloadPreviewUrl}
+				preload="auto"
+				muted
+				playsinline
+				aria-hidden="true"
+			></video>
 		{/if}
 
 		<CastersCorner settings={sync.state.casters} live={sync.castersLive} scene={displayedScene} />
@@ -171,5 +220,14 @@
 		background: #000000;
 		transform-origin: center center;
 		flex-shrink: 0;
+	}
+
+	.preview-preloader {
+		position: absolute;
+		left: -9999px;
+		width: 1px;
+		height: 1px;
+		opacity: 0;
+		pointer-events: none;
 	}
 </style>
