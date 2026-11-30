@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
+	import { formatDuration } from '$lib/format';
 	import type { OverlayState, PreviewFileInfo } from '$lib/types';
 
 	let { state: overlay, monitorMode = false }: { state: OverlayState; monitorMode?: boolean } =
@@ -36,24 +37,18 @@
 	onMount(() => {
 		refreshFiles();
 		const pollFiles = setInterval(refreshFiles, 5000);
-		// Accumulate active preview playback time cleanly only while video frames are actually playing
+		return () => clearInterval(pollFiles);
+	});
+
+	// Accumulate active preview playback time only while video is playing and before showcase blur activates
+	$effect(() => {
+		if (!hasVideo || !overlay.preview.playing || videoFailed || isBlurredShowcase) return;
 		const tick = setInterval(() => {
-			if (
-				hasVideo &&
-				overlay.preview.playing &&
-				!videoFailed &&
-				videoEl &&
-				!videoEl.paused &&
-				!videoEl.ended &&
-				videoEl.readyState >= 2
-			) {
+			if (videoEl && !videoEl.paused && !videoEl.ended && videoEl.readyState >= 2) {
 				elapsedPlaybackSec += 0.25;
 			}
 		}, 250);
-		return () => {
-			clearInterval(pollFiles);
-			clearInterval(tick);
-		};
+		return () => clearInterval(tick);
 	});
 
 	const selectedMap = $derived(
@@ -190,13 +185,6 @@
 		const p = selectedMap.protectedBy === 'p1' ? overlay.p1 : overlay.p2;
 		return `Protected by ${p.name}`;
 	});
-
-	function formatDuration(sec: number) {
-		const total = Math.max(0, Math.round(Number.isFinite(sec) ? sec : 0));
-		const m = Math.floor(total / 60);
-		const s = total % 60;
-		return `${m}:${String(s).padStart(2, '0')}`;
-	}
 </script>
 
 <section class="preview-scene">
@@ -941,10 +929,8 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.lower-third,
-		.preview-bug,
-		.preview-video {
+		.preview-bug {
 			animation: none;
-			transition: none;
 		}
 	}
 </style>

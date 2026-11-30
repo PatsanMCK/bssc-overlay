@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { resolveProjectPath } from '$lib/server/security';
 import type { RequestHandler } from './$types';
 
@@ -10,41 +11,6 @@ const MIME_BY_EXT: Record<string, string> = {
 	'.webm': 'video/webm',
 	'.mov': 'video/quicktime'
 };
-
-function toWebReadable(stream: fs.ReadStream): ReadableStream<Uint8Array> {
-	return new ReadableStream<Uint8Array>({
-		start(controller) {
-			stream.on('data', (chunk) => {
-				try {
-					controller.enqueue(
-						typeof chunk === 'string'
-							? new TextEncoder().encode(chunk)
-							: new Uint8Array(chunk)
-					);
-				} catch {
-					stream.destroy();
-				}
-			});
-			stream.on('end', () => {
-				try {
-					controller.close();
-				} catch {
-					// Already closed
-				}
-			});
-			stream.on('error', (err) => {
-				try {
-					controller.error(err);
-				} catch {
-					// Already errored/closed
-				}
-			});
-		},
-		cancel() {
-			stream.destroy();
-		}
-	});
-}
 
 export const GET: RequestHandler = async ({ params, request }) => {
 	const rawName = params.filename ?? '';
@@ -112,7 +78,7 @@ export const GET: RequestHandler = async ({ params, request }) => {
 			}
 			const chunkSize = end - start + 1;
 			const stream = fs.createReadStream(filePath, { start, end });
-			return new Response(toWebReadable(stream), {
+			return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
 				status: 206,
 				headers: {
 					'Content-Type': contentType,
@@ -126,7 +92,7 @@ export const GET: RequestHandler = async ({ params, request }) => {
 	}
 
 	const stream = fs.createReadStream(filePath);
-	return new Response(toWebReadable(stream), {
+	return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
 		status: 200,
 		headers: {
 			'Content-Type': contentType,

@@ -1,4 +1,8 @@
-import { VALID_CORNER_POSITIONS } from './casters';
+import {
+	createDefaultCornerLayoutsForScenes,
+	getDefaultCornerLayoutForScene,
+	resolveCornerLayoutForScene
+} from './cornerLayout';
 import type {
 	CornerPosition,
 	CornerSceneLayout,
@@ -22,58 +26,20 @@ export function getDefaultSpotifyCornerLayout(
 	scene: SceneId,
 	position: CornerPosition = 'bottom-right'
 ): CornerSceneLayout {
-	const isTop = position.startsWith('top-');
-	const isCenter = position.endsWith('-center');
-	const offsetX = isCenter ? 0 : 28;
-	let offsetY = 24;
-
-	if (isTop) {
-		offsetY =
-			scene === 'picksbans' ||
-			scene === 'gameplay' ||
-			scene === 'mapend' ||
-			scene === 'matchend'
-				? 142
-				: scene === 'casters'
-					? 128
-					: 24;
-	} else {
-		if (scene === 'picksbans') offsetY = 80;
-		else if (scene === 'gameplay') offsetY = 58;
-		else if (scene === 'waiting') offsetY = 84;
-		else offsetY = 24;
-	}
-
-	return { position, offsetX, offsetY };
+	return getDefaultCornerLayoutForScene(scene, position, 128);
 }
 
 export function createDefaultSpotifyCornerLayouts(
 	position: CornerPosition = 'bottom-right'
 ): Partial<Record<SceneId, CornerSceneLayout>> {
-	const layouts: Partial<Record<SceneId, CornerSceneLayout>> = {};
-	for (const sc of SPOTIFY_OVERLAY_SCENES) {
-		layouts[sc] = getDefaultSpotifyCornerLayout(sc, position);
-	}
-	return layouts;
+	return createDefaultCornerLayoutsForScenes(SPOTIFY_OVERLAY_SCENES, position, 128);
 }
 
 export function resolveSpotifyCornerLayout(
 	settings: SpotifyOverlaySettings,
 	scene: SceneId
 ): CornerSceneLayout {
-	const fallbackPos = VALID_CORNER_POSITIONS.includes(settings.cornerPosition)
-		? settings.cornerPosition
-		: 'bottom-right';
-	const fallback = getDefaultSpotifyCornerLayout(scene, fallbackPos);
-	const raw = settings.cornerLayouts?.[scene];
-	if (raw && VALID_CORNER_POSITIONS.includes(raw.position)) {
-		return {
-			position: raw.position,
-			offsetX: Number.isFinite(raw.offsetX) ? Math.round(raw.offsetX) : fallback.offsetX,
-			offsetY: Number.isFinite(raw.offsetY) ? Math.round(raw.offsetY) : fallback.offsetY
-		};
-	}
-	return fallback;
+	return resolveCornerLayoutForScene(settings, scene, 'bottom-right', 128);
 }
 
 export function createEmptySpotifyLive(): SpotifyNowPlayingLive {

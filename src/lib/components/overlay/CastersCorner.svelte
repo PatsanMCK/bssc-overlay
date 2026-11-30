@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getCornerCasters, resolveCornerLayout } from '$lib/casters';
+	import { getCornerAlignMode, getCornerPositionStyle } from '$lib/cornerLayout';
 	import type { CastersOverlaySettings, DiscordCastersLive, SceneId } from '$lib/types';
 
 	let {
@@ -23,27 +24,8 @@
 	);
 
 	const layout = $derived(resolveCornerLayout(settings, scene));
-	const alignMode = $derived(
-		layout.position.endsWith('-center')
-			? 'center'
-			: layout.position.endsWith('-right')
-				? 'right'
-				: 'left'
-	);
-
-	const positionStyle = $derived.by(() => {
-		const isTop = layout.position.startsWith('top-');
-		const vProp = isTop ? `top: ${layout.offsetY}px;` : `bottom: ${layout.offsetY}px;`;
-		let hProp = '';
-		if (alignMode === 'center') {
-			hProp = `left: 50%; transform: translateX(calc(-50% + ${layout.offsetX}px));`;
-		} else if (alignMode === 'right') {
-			hProp = `right: ${layout.offsetX}px;`;
-		} else {
-			hProp = `left: ${layout.offsetX}px;`;
-		}
-		return `${vProp} ${hProp}`;
-	});
+	const alignMode = $derived(getCornerAlignMode(layout.position));
+	const positionStyle = $derived(getCornerPositionStyle(layout));
 </script>
 
 {#if visible}
@@ -164,13 +146,5 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		letter-spacing: -0.01em;
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.corner-caster,
-		.speak-edge,
-		.corner-pfp {
-			transition: none;
-		}
 	}
 </style>

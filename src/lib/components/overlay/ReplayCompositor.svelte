@@ -1,34 +1,12 @@
 <script lang="ts" module>
-	export const syncOptions = [
-		{ value: "slow", label: "Gradual time adjustment" },
-		{ value: "wait-for-all", label: "Wait for every player, black until all found" },
-	] as const;
+	import type {
+		ReplayLightMode,
+		ReplaySaberModel,
+		ReplaySyncKind,
+		ReplayTrailStyle
+	} from '$lib/replayOptions';
 
-	export const saberOptions = [
-		{ value: "default", label: "Default" },
-		{ value: "beatkhana", label: "BeatKhana" },
-		{ value: "cg5", label: "CG5" },
-		{ value: "cube-community-new", label: "Cube Community, this is incomplete" },
-		{ value: "cube-community-v1", label: "Cube Community V1, this is incomplete" },
-		{ value: "euc", label: "European Championship" },
-		{ value: "spider-slider-sticks", label: "Spider Slider Sticks" },
-	] as const;
-
-	export const lightOptions = [
-		{ value: "full", label: "Full lighting" },
-		{ value: "static", label: "Static lighting" },
-		{ value: "none", label: "Lighting off" },
-	] as const;
-
-	export const trailOptions = [
-		{ value: "flag", label: "Flag" },
-		{ value: "rectangle", label: "Rectangle" },
-	] as const;
-
-	export type ReplaySyncKind = (typeof syncOptions)[number]["value"];
-	export type ReplaySaberModel = (typeof saberOptions)[number]["value"];
-	export type ReplayLightMode = (typeof lightOptions)[number]["value"];
-	export type ReplayTrailStyle = (typeof trailOptions)[number]["value"];
+	export type { ReplayLightMode, ReplaySaberModel, ReplaySyncKind, ReplayTrailStyle };
 	export type ReplayPlayerStatus = "connecting" | "waiting" | "loading" | "buffering" | "watching" | "paused" | "reconnecting" | "error";
 
 	export interface ReplayPosition {
@@ -285,11 +263,39 @@
 		scores: { rateHz: syncScores ? clamp(Math.round(scoreRateHz), 0, 0, 60) : 0 },
 	});
 
+	const SCORE_KEYS = [
+		"songPosition",
+		"score",
+		"scoreWithModifiers",
+		"maxScore",
+		"maxScoreWithModifiers",
+		"accuracy",
+		"combo",
+		"maxCombo",
+		"notesMissed",
+		"badCuts",
+		"bombHits",
+		"wallHits",
+		"playerHealth",
+	] as const satisfies readonly (keyof ReplayScore)[];
+	const STATE_NUM_KEYS = ["time", "beat", "duration"] as const;
+	const VALID_STATUSES = new Set([
+		"connecting",
+		"waiting",
+		"loading",
+		"buffering",
+		"watching",
+		"paused",
+		"reconnecting",
+		"error",
+	]);
+
 	function send(force = false, flush = false) {
 		if (!ready || !frame?.contentWindow) return;
-		const nextSignature = JSON.stringify(message);
+		const snapshot = $state.snapshot(message);
+		const nextSignature = JSON.stringify(snapshot);
 		if (!force && signature === nextSignature) return;
-		const nextLayout = JSON.stringify([message.scores, configs.map(({ score, ...config }) => config)]);
+		const nextLayout = JSON.stringify([snapshot.scores, snapshot.players.map(({ score, ...config }) => config)]);
 		if (!force && !flush && layoutSignature === nextLayout) {
 			configTimer ??= setTimeout(() => {
 				configTimer = undefined;
@@ -301,7 +307,7 @@
 		configTimer = undefined;
 		signature = nextSignature;
 		layoutSignature = nextLayout;
-		frame.contentWindow.postMessage(JSON.parse(nextSignature), viewerOrigin);
+		frame.contentWindow.postMessage(snapshot, viewerOrigin);
 	}
 
 	function isRecord(value: unknown): value is Record<string, unknown> {
@@ -309,22 +315,7 @@
 	}
 
 	function isScore(value: unknown): value is ReplayScore {
-		const keys = [
-			"songPosition",
-			"score",
-			"scoreWithModifiers",
-			"maxScore",
-			"maxScoreWithModifiers",
-			"accuracy",
-			"combo",
-			"maxCombo",
-			"notesMissed",
-			"badCuts",
-			"bombHits",
-			"wallHits",
-			"playerHealth",
-		] as const satisfies readonly (keyof ReplayScore)[];
-		return isRecord(value) && keys.every((key) => value[key] === undefined || (typeof value[key] === "number" && Number.isFinite(value[key])));
+		return isRecord(value) && SCORE_KEYS.every((key) => value[key] === undefined || (typeof value[key] === "number" && Number.isFinite(value[key])));
 	}
 
 	function isPlayerScore(value: unknown): value is ReplayPlayerScore {
@@ -342,17 +333,17 @@
 
 	function isState(value: Record<string, unknown>): value is Record<string, unknown> & ReplayCompositorState {
 		return (
-			["time", "beat", "duration"].every((key) => typeof value[key] === "number" && Number.isFinite(value[key])) &&
+			STATE_NUM_KEYS.every((key) => typeof value[key] === "number" && Number.isFinite(value[key])) &&
 			typeof value.playing === "boolean" &&
 			(value.mapHash === null || typeof value.mapHash === "string") &&
-			(value.map === null || (isRecord(value.map) && [value.map.title, value.map.subtitle, value.map.author, value.map.mapper].every((entry) => typeof entry === "string"))) &&
+			(value.map === null || (isRecord(value.map) && typeof value.map.title === "string" && typeof value.map.subtitle === "string" && typeof value.map.author === "string" && typeof value.map.mapper === "string")) &&
 			Array.isArray(value.players) &&
 			value.players.every(
 				(player: unknown) =>
 					isPlayerScore(player) &&
 					"status" in player &&
 					typeof player.status === "string" &&
-					["connecting", "waiting", "loading", "buffering", "watching", "paused", "reconnecting", "error"].includes(player.status),
+					VALID_STATUSES.has(player.status),
 			)
 		);
 	}

@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import BroadcastTopBar from './BroadcastTopBar.svelte';
 	import type { OverlayState } from '$lib/types';
 
@@ -7,7 +6,9 @@
 
 	let nowMs = $state(Date.now());
 
-	onMount(() => {
+	$effect(() => {
+		if (!overlay.waiting.countdown.running) return;
+		nowMs = Date.now();
 		const timer = setInterval(() => {
 			nowMs = Date.now();
 		}, 250);

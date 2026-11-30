@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
+	import { prefersReducedMotion } from '$lib/format';
 	import type { PlayerSlot, SideSelectEvent } from '$lib/types';
 
 	let { event }: { event: SideSelectEvent | null } = $props();
@@ -32,9 +33,7 @@
 
 		const snapshot: SideSelectEvent = { ...event };
 		const oppositeSlot: PlayerSlot = snapshot.winnerSlot === 'p1' ? 'p2' : 'p1';
-		const reducedMotion =
-			typeof window !== 'undefined' &&
-			window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const reducedMotion = prefersReducedMotion();
 
 		activeEvent = snapshot;
 
@@ -130,83 +129,52 @@
 				</div>
 			</header>
 
-			<div class="ss-arena">
-				<!-- Player 1 -->
+			{#snippet playerSlot(slot: PlayerSlot, name: string, avatar: string | undefined, displayRoll: number | null)}
 				<div
-					class="ss-slot p1"
-					class:active={highlightSlot === 'p1'}
-					class:winner={phase === 'locked' && winner === 'p1'}
-					class:loser={phase === 'locked' && winner !== 'p1'}
+					class="ss-slot {slot}"
+					class:active={highlightSlot === slot}
+					class:winner={phase === 'locked' && winner === slot}
+					class:loser={phase === 'locked' && winner !== slot}
 				>
 					<div class="ss-slot-edge"></div>
 					<div class="ss-slot-body">
 						<div class="ss-avatar-wrap">
-							<img src={activeEvent.p1Avatar || '/saba-mark-white.png'} alt="" class="ss-avatar" />
+							<img src={avatar || '/saba-mark-white.png'} alt="" class="ss-avatar" />
 						</div>
-						<div class="ss-name display">{activeEvent.p1Name}</div>
+						<div class="ss-name display">{name}</div>
 						{#if hasRolls}
 							<div
 								class="ss-roll-chip tabular"
-								class:roll-win={phase === 'locked' && rollWin === 'p1'}
+								class:roll-win={phase === 'locked' && rollWin === slot}
 							>
 								<span class="ss-roll-lbl">d100 ROLL</span>
-								<strong class="ss-roll-val display">{displayP1Roll ?? '—'}</strong>
+								<strong class="ss-roll-val display">{displayRoll ?? '—'}</strong>
 							</div>
 						{/if}
-						<div class="ss-role display" class:roll-choice={phase === 'locked' && rollWin === 'p1' && winner !== 'p1'}>
+						<div class="ss-role display" class:roll-choice={phase === 'locked' && rollWin === slot && winner !== slot}>
 							{#if phase === 'locked'}
-								{#if winner === 'p1'}
-									{rollWin === 'p1' ? 'WON ROLL / CHOSE TEAM 1' : 'TEAM 1'}
+								{#if winner === slot}
+									{rollWin === slot ? 'WON ROLL / CHOSE TEAM 1' : 'TEAM 1'}
 								{:else}
-									{rollWin === 'p1' ? 'WON ROLL / CHOSE TEAM 2' : 'TEAM 2'}
+									{rollWin === slot ? 'WON ROLL / CHOSE TEAM 2' : 'TEAM 2'}
 								{/if}
 							{:else}
-								{highlightSlot === 'p1' ? 'CANDIDATE' : 'STANDBY'}
+								{highlightSlot === slot ? 'CANDIDATE' : 'STANDBY'}
 							{/if}
 						</div>
 					</div>
 				</div>
+			{/snippet}
+
+			<div class="ss-arena">
+				{@render playerSlot('p1', activeEvent.p1Name, activeEvent.p1Avatar, displayP1Roll)}
 
 				<!-- Center Divider -->
 				<div class="ss-vs-col">
 					<span class="ss-vs display">VS</span>
 				</div>
 
-				<!-- Player 2 -->
-				<div
-					class="ss-slot p2"
-					class:active={highlightSlot === 'p2'}
-					class:winner={phase === 'locked' && winner === 'p2'}
-					class:loser={phase === 'locked' && winner !== 'p2'}
-				>
-					<div class="ss-slot-edge"></div>
-					<div class="ss-slot-body">
-						<div class="ss-avatar-wrap">
-							<img src={activeEvent.p2Avatar || '/saba-mark-white.png'} alt="" class="ss-avatar" />
-						</div>
-						<div class="ss-name display">{activeEvent.p2Name}</div>
-						{#if hasRolls}
-							<div
-								class="ss-roll-chip tabular"
-								class:roll-win={phase === 'locked' && rollWin === 'p2'}
-							>
-								<span class="ss-roll-lbl">d100 ROLL</span>
-								<strong class="ss-roll-val display">{displayP2Roll ?? '—'}</strong>
-							</div>
-						{/if}
-						<div class="ss-role display" class:roll-choice={phase === 'locked' && rollWin === 'p2' && winner !== 'p2'}>
-							{#if phase === 'locked'}
-								{#if winner === 'p2'}
-									{rollWin === 'p2' ? 'WON ROLL / CHOSE TEAM 1' : 'TEAM 1'}
-								{:else}
-									{rollWin === 'p2' ? 'WON ROLL / CHOSE TEAM 2' : 'TEAM 2'}
-								{/if}
-							{:else}
-								{highlightSlot === 'p2' ? 'CANDIDATE' : 'STANDBY'}
-							{/if}
-						</div>
-					</div>
-				</div>
+				{@render playerSlot('p2', activeEvent.p2Name, activeEvent.p2Avatar, displayP2Roll)}
 			</div>
 
 			{#if phase === 'locked' && rollWin && winRollVal != null && loseRollVal != null}
@@ -583,22 +551,6 @@
 		}
 		to {
 			transform: scaleX(0);
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.ss-backdrop,
-		.ss-backdrop.exiting,
-		.ss-card,
-		.ss-slot.winner,
-		.ss-timer-fill {
-			animation: none;
-		}
-
-		.ss-slot,
-		.ss-slot-edge,
-		.ss-avatar-wrap {
-			transition: none;
 		}
 	}
 </style>

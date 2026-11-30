@@ -1,5 +1,6 @@
 <script lang="ts">
-	import type { OverlayState } from '$lib/types';
+	import { formatDifficulty } from '$lib/format';
+	import type { MapPlayerResult, OverlayState, PlayerInfo } from '$lib/types';
 	import MatchHeader from './MatchHeader.svelte';
 
 	let { state: overlay }: { state: OverlayState } = $props();
@@ -79,7 +80,7 @@
 		</div>
 		<div class="banner-info">
 			<div class="banner-tags">
-				<span class="tag-invert">{res.difficulty === 'ExpertPlus' ? 'Expert+' : res.difficulty}</span>
+				<span class="tag-invert">{formatDifficulty(res.difficulty)}</span>
 				{#if res.modifiers && res.modifiers.length > 0}
 					<span class="tag-mod tabular">{res.modifiers.join(' + ')}</span>
 				{/if}
@@ -98,60 +99,116 @@
 		</div>
 	</div>
 
-	<!-- Head-to-Head Result Arena -->
-	<main class="result-arena">
-		<!-- P1 Result Card -->
-		<article class="result-card p1" class:winner={isP1Winner} class:loser={isP2Winner}>
-			<div class="card-edge p1-edge"></div>
+	{#snippet resultCard(
+		slot: 'p1' | 'p2',
+		player: PlayerInfo,
+		stats: MapPlayerResult,
+		otherStats: MapPlayerResult,
+		isWinner: boolean,
+		isLoser: boolean
+	)}
+		{@const isRight = slot === 'p2'}
+		<article class="result-card {slot}" class:winner={isWinner} class:loser={isLoser}>
+			{#if !isRight}<div class="card-edge p1-edge"></div>{/if}
 			<div class="card-content">
-				<div class="result-head">
-					<div class="player-id">
-						<img src={overlay.p1.avatarUrl} alt={overlay.p1.name} class="res-avatar" />
-						<div>
-							<div class="res-name display">{overlay.p1.name}</div>
-							<div class="res-sub tabular">Seed #{overlay.p1.seed} / {overlay.p1.country}</div>
+				<div class="result-head" class:right={isRight}>
+					{#if isRight}
+						{#if isWinner}
+							<div class="winner-stamp display">Map Winner</div>
+						{:else if res.winner === 'draw'}
+							<div class="draw-stamp display">Draw</div>
+						{/if}
+					{/if}
+					<div class="player-id" class:right={isRight}>
+						{#if !isRight}
+							<img src={player.avatarUrl} alt={player.name} class="res-avatar" />
+						{/if}
+						<div class:right-text={isRight}>
+							<div class="res-name display">{player.name}</div>
+							<div class="res-sub tabular">
+								{isRight ? `${player.country} / Seed #${player.seed}` : `Seed #${player.seed} / ${player.country}`}
+							</div>
 						</div>
+						{#if isRight}
+							<img src={player.avatarUrl} alt={player.name} class="res-avatar" />
+						{/if}
 					</div>
-					{#if isP1Winner}
-						<div class="winner-stamp display">Map Winner</div>
-					{:else if res.winner === 'draw'}
-						<div class="draw-stamp display">Draw</div>
+					{#if !isRight}
+						{#if isWinner}
+							<div class="winner-stamp display">Map Winner</div>
+						{:else if res.winner === 'draw'}
+							<div class="draw-stamp display">Draw</div>
+						{/if}
 					{/if}
 				</div>
 
-				<div class="acc-hero">
-					<span class="acc-big display tabular">{res.p1.accuracy.toFixed(2)}%</span>
-					{#if res.p1.accuracy !== res.p2.accuracy}
-						<span class="delta-pill tabular" class:positive={res.p1.accuracy > res.p2.accuracy}>
-							{res.p1.accuracy > res.p2.accuracy ? '+' : '-'}{accDiff.toFixed(2)}%
+				<div class="acc-hero" class:right={isRight}>
+					{#if isRight && stats.accuracy !== otherStats.accuracy}
+						<span class="delta-pill tabular" class:positive={stats.accuracy > otherStats.accuracy}>
+							{stats.accuracy > otherStats.accuracy ? '+' : '-'}{accDiff.toFixed(2)}%
+						</span>
+					{/if}
+					<span class="acc-big display tabular">{stats.accuracy.toFixed(2)}%</span>
+					{#if !isRight && stats.accuracy !== otherStats.accuracy}
+						<span class="delta-pill tabular" class:positive={stats.accuracy > otherStats.accuracy}>
+							{stats.accuracy > otherStats.accuracy ? '+' : '-'}{accDiff.toFixed(2)}%
 						</span>
 					{/if}
 				</div>
 
 				<div class="breakdown-grid tabular">
-					<div class="stat-cell">
-						<span class="stat-val display">{res.p1.score.toLocaleString()}</span>
-						<span class="stat-lbl">Score</span>
-					</div>
-					<div class="stat-cell">
-						<span class="stat-val display">{res.p1.misses}</span>
-						<span class="stat-lbl">{res.p1.misses === 1 ? 'Miss' : 'Misses'}</span>
-					</div>
-					<div class="stat-cell">
-						<span class="stat-val display">{res.p1.badCuts}</span>
-						<span class="stat-lbl">{res.p1.badCuts === 1 ? 'Bad Cut' : 'Bad Cuts'}</span>
-					</div>
-					<div class="stat-cell fc-cell">
-						{#if res.p1.fullCombo}
-							<span class="fc-badge display">FC</span>
-						{:else}
-							<span class="fc-muted">—</span>
-						{/if}
-						<span class="stat-lbl">Combo</span>
-					</div>
+					{#if !isRight}
+						<div class="stat-cell">
+							<span class="stat-val display">{stats.score.toLocaleString()}</span>
+							<span class="stat-lbl">Score</span>
+						</div>
+						<div class="stat-cell">
+							<span class="stat-val display">{stats.misses}</span>
+							<span class="stat-lbl">{stats.misses === 1 ? 'Miss' : 'Misses'}</span>
+						</div>
+						<div class="stat-cell">
+							<span class="stat-val display">{stats.badCuts}</span>
+							<span class="stat-lbl">{stats.badCuts === 1 ? 'Bad Cut' : 'Bad Cuts'}</span>
+						</div>
+						<div class="stat-cell">
+							{#if stats.fullCombo}
+								<span class="fc-badge display">FC</span>
+							{:else}
+								<span class="fc-muted">—</span>
+							{/if}
+							<span class="stat-lbl">Combo</span>
+						</div>
+					{:else}
+						<div class="stat-cell">
+							{#if stats.fullCombo}
+								<span class="fc-badge display">FC</span>
+							{:else}
+								<span class="fc-muted">—</span>
+							{/if}
+							<span class="stat-lbl">Combo</span>
+						</div>
+						<div class="stat-cell">
+							<span class="stat-val display">{stats.badCuts}</span>
+							<span class="stat-lbl">{stats.badCuts === 1 ? 'Bad Cut' : 'Bad Cuts'}</span>
+						</div>
+						<div class="stat-cell">
+							<span class="stat-val display">{stats.misses}</span>
+							<span class="stat-lbl">{stats.misses === 1 ? 'Miss' : 'Misses'}</span>
+						</div>
+						<div class="stat-cell right-align">
+							<span class="stat-val display">{stats.score.toLocaleString()}</span>
+							<span class="stat-lbl">Score</span>
+						</div>
+					{/if}
 				</div>
 			</div>
+			{#if isRight}<div class="card-edge p2-edge"></div>{/if}
 		</article>
+	{/snippet}
+
+	<!-- Head-to-Head Result Arena -->
+	<main class="result-arena">
+		{@render resultCard('p1', overlay.p1, res.p1, res.p2, isP1Winner, isP2Winner)}
 
 		<!-- Center Margin Column -->
 		<div class="margin-col">
@@ -162,58 +219,7 @@
 			</div>
 		</div>
 
-		<!-- P2 Result Card -->
-		<article class="result-card p2" class:winner={isP2Winner} class:loser={isP1Winner}>
-			<div class="card-content">
-				<div class="result-head right">
-					{#if isP2Winner}
-						<div class="winner-stamp display">Map Winner</div>
-					{:else if res.winner === 'draw'}
-						<div class="draw-stamp display">Draw</div>
-					{/if}
-					<div class="player-id right">
-						<div class="right-text">
-							<div class="res-name display">{overlay.p2.name}</div>
-							<div class="res-sub tabular">{overlay.p2.country} / Seed #{overlay.p2.seed}</div>
-						</div>
-						<img src={overlay.p2.avatarUrl} alt={overlay.p2.name} class="res-avatar" />
-					</div>
-				</div>
-
-				<div class="acc-hero right">
-					{#if res.p1.accuracy !== res.p2.accuracy}
-						<span class="delta-pill tabular" class:positive={res.p2.accuracy > res.p1.accuracy}>
-							{res.p2.accuracy > res.p1.accuracy ? '+' : '-'}{accDiff.toFixed(2)}%
-						</span>
-					{/if}
-					<span class="acc-big display tabular">{res.p2.accuracy.toFixed(2)}%</span>
-				</div>
-
-				<div class="breakdown-grid tabular">
-					<div class="stat-cell fc-cell">
-						{#if res.p2.fullCombo}
-							<span class="fc-badge display">FC</span>
-						{:else}
-							<span class="fc-muted">—</span>
-						{/if}
-						<span class="stat-lbl">Combo</span>
-					</div>
-					<div class="stat-cell">
-						<span class="stat-val display">{res.p2.badCuts}</span>
-						<span class="stat-lbl">{res.p2.badCuts === 1 ? 'Bad Cut' : 'Bad Cuts'}</span>
-					</div>
-					<div class="stat-cell">
-						<span class="stat-val display">{res.p2.misses}</span>
-						<span class="stat-lbl">{res.p2.misses === 1 ? 'Miss' : 'Misses'}</span>
-					</div>
-					<div class="stat-cell right-align">
-						<span class="stat-val display">{res.p2.score.toLocaleString()}</span>
-						<span class="stat-lbl">Score</span>
-					</div>
-				</div>
-			</div>
-			<div class="card-edge p2-edge"></div>
-		</article>
+		{@render resultCard('p2', overlay.p2, res.p2, res.p1, isP2Winner, isP1Winner)}
 	</main>
 
 	<!-- Bottom Series Map Strip -->
@@ -416,10 +422,6 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 16px;
-	}
-
-	.result-head.right {
-		justify-content: space-between;
 	}
 
 	.player-id {

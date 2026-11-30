@@ -10,7 +10,6 @@
 	--ink-muted: #8c8c8c;
 	--ink-on-invert: #000000;
 	--ink-protect: #f2cf7e;
-	--ink-danger: #f08e8e;
 
 	--line-strong: #ffffff;
 	--line-bold: rgba(255, 255, 255, 0.45);
@@ -64,12 +63,6 @@ body {
 .stroke-text-white {
 	color: transparent;
 	-webkit-text-stroke: 2px #ffffff;
-}
-
-.stroke-text-black {
-	color: #ffffff;
-	-webkit-text-stroke: 3px #000000;
-	paint-order: stroke fill;
 }
 
 @media (prefers-reduced-motion: reduce) {

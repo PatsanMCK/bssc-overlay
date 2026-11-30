@@ -36,11 +36,13 @@
 		type ReplayLightMode,
 		type ReplaySaberModel,
 		type ReplaySyncKind
-	} from '$lib/components/overlay/ReplayCompositor.svelte';
+	} from '$lib/replayOptions';
+	import { formatDurationMs as formatSpotifyMs } from '$lib/format';
 	import { createBeatKhanaBridge } from '$lib/services/beatkhanaClient.svelte';
 	import {
 		DEFAULT_FALLBACK_AVATAR,
 		applyBeatKhanaOverlayToState,
+		emptyTelemetry,
 		normalizeDiff,
 		parseMatchStartTimeMs,
 		resolveMatchSides
@@ -78,18 +80,6 @@
 	let bkCredsSavedAt = $state<string | null>(null);
 
 	const enrichSeq: Record<PlayerSlot, number> = { p1: 0, p2: 0 };
-
-	function emptyTelemetry(): LivePlayerTelemetry {
-		return {
-			accuracy: 0,
-			score: 0,
-			combo: 0,
-			notesMissed: 0,
-			badCuts: 0,
-			wallHits: 0,
-			bombHits: 0
-		};
-	}
 
 	// Enrich BeatKhana player rank/PP/country via ScoreSaber (BeatLeader fallback)
 	async function enrichPlayerStats(slot: PlayerSlot, query: string, expectedName?: string) {
@@ -158,17 +148,31 @@
 		const batch = pendingTelemetry;
 		pendingTelemetry = null;
 		lastTelemetryPushMs = performance.now();
+		const needsP1Id =
+			Boolean(batch.p1PlatformId && /^\d+$/.test(batch.p1PlatformId)) &&
+			(sync.state.p1.platformIds?.[0] !== batch.p1PlatformId ||
+				!/^\d+$/.test(String(sync.state.p1.scoresaberId ?? '').trim()));
+		const needsP2Id =
+			Boolean(batch.p2PlatformId && /^\d+$/.test(batch.p2PlatformId)) &&
+			(sync.state.p2.platformIds?.[0] !== batch.p2PlatformId ||
+				!/^\d+$/.test(String(sync.state.p2.scoresaberId ?? '').trim()));
+
+		if (!needsP1Id && !needsP2Id) {
+			sync.updateTelemetry(batch.p1, batch.p2);
+			return;
+		}
+
 		sync.update((d) => {
 			if (batch.p1) d.gameplay.p1Telemetry = batch.p1;
 			if (batch.p2) d.gameplay.p2Telemetry = batch.p2;
-			if (batch.p1PlatformId && /^\d+$/.test(batch.p1PlatformId)) {
+			if (needsP1Id && batch.p1PlatformId) {
 				if (!/^\d+$/.test(String(d.p1.scoresaberId ?? '').trim())) {
 					d.p1.scoresaberId = batch.p1PlatformId;
 				}
 				const rest = (d.p1.platformIds ?? []).filter((id) => id !== batch.p1PlatformId);
 				d.p1.platformIds = [batch.p1PlatformId, ...rest];
 			}
-			if (batch.p2PlatformId && /^\d+$/.test(batch.p2PlatformId)) {
+			if (needsP2Id && batch.p2PlatformId) {
 				if (!/^\d+$/.test(String(d.p2.scoresaberId ?? '').trim())) {
 					d.p2.scoresaberId = batch.p2PlatformId;
 				}
@@ -1860,71 +1864,43 @@
 		{ id: 'bottom-right', label: 'Bottom-Right' }
 	];
 
-	function setCornerScenePosition(sceneId: SceneId, position: CornerPosition) {
+	type CornerTarget = 'casters' | 'spotify';
+
+	function getCornerDefaultPos(target: CornerTarget): CornerPosition {
+		return target === 'spotify' ? 'bottom-right' : 'bottom-left';
+	}
+
+	function resolveTargetCornerLayout(target: CornerTarget, sceneId: SceneId) {
+		return target === 'spotify'
+			? resolveSpotifyCornerLayout(sync.state.spotify, sceneId)
+			: resolveCornerLayout(sync.state.casters, sceneId);
+	}
+
+	function toggleCornerOverlayScene(target: CornerTarget, sceneId: SceneId) {
 		sync.update((d) => {
-			d.casters.cornerLayouts = {
-				...(d.casters.cornerLayouts ?? {}),
-				[sceneId]: getDefaultCornerLayout(sceneId, position)
-			};
+			const cur = d[target].cornerScenes ?? [];
+			d[target].cornerScenes = cur.includes(sceneId)
+				? cur.filter((s) => s !== sceneId)
+				: [...cur, sceneId];
 		});
 	}
 
-	function setCornerSceneOffset(sceneId: SceneId, axis: 'offsetX' | 'offsetY', rawValue: string) {
-		const parsed = Number.parseInt(rawValue, 10);
-		if (Number.isNaN(parsed)) return;
-		const clamped =
-			axis === 'offsetX'
-				? Math.max(-960, Math.min(1920, parsed))
-				: Math.max(-540, Math.min(1080, parsed));
+	function setCornerOverlayPosition(
+		target: CornerTarget,
+		sceneId: SceneId,
+		position: CornerPosition
+	) {
+		const nextLayout =
+			target === 'spotify'
+				? getDefaultSpotifyCornerLayout(sceneId, position)
+				: getDefaultCornerLayout(sceneId, position);
 		sync.update((d) => {
-			const current = resolveCornerLayout(d.casters, sceneId);
-			d.casters.cornerLayouts = {
-				...(d.casters.cornerLayouts ?? {}),
-				[sceneId]: {
-					...current,
-					[axis]: clamped
-				}
-			};
+			d[target].cornerLayouts = { ...(d[target].cornerLayouts ?? {}), [sceneId]: nextLayout };
 		});
 	}
 
-	function resetCornerSceneLayout(sceneId: SceneId) {
-		sync.update((d) => {
-			d.casters.cornerLayouts = {
-				...(d.casters.cornerLayouts ?? {}),
-				[sceneId]: getDefaultCornerLayout(sceneId, 'bottom-left')
-			};
-		});
-	}
-
-	function resetAllCornerLayouts() {
-		sync.update((d) => {
-			d.casters.cornerPosition = 'bottom-left';
-			d.casters.cornerLayouts = createDefaultCornerLayouts('bottom-left');
-		});
-	}
-
-	function toggleSpotifyCornerScene(sceneId: SceneId) {
-		sync.update((d) => {
-			const cur = d.spotify.cornerScenes ?? [];
-			if (cur.includes(sceneId)) {
-				d.spotify.cornerScenes = cur.filter((s) => s !== sceneId);
-			} else {
-				d.spotify.cornerScenes = [...cur, sceneId];
-			}
-		});
-	}
-
-	function setSpotifyCornerScenePosition(sceneId: SceneId, position: CornerPosition) {
-		sync.update((d) => {
-			d.spotify.cornerLayouts = {
-				...(d.spotify.cornerLayouts ?? {}),
-				[sceneId]: getDefaultSpotifyCornerLayout(sceneId, position)
-			};
-		});
-	}
-
-	function setSpotifyCornerSceneOffset(
+	function setCornerOverlayOffset(
+		target: CornerTarget,
 		sceneId: SceneId,
 		axis: 'offsetX' | 'offsetY',
 		rawValue: string
@@ -1936,30 +1912,29 @@
 				? Math.max(-960, Math.min(1920, parsed))
 				: Math.max(-540, Math.min(1080, parsed));
 		sync.update((d) => {
-			const current = resolveSpotifyCornerLayout(d.spotify, sceneId);
-			d.spotify.cornerLayouts = {
-				...(d.spotify.cornerLayouts ?? {}),
-				[sceneId]: {
-					...current,
-					[axis]: clamped
-				}
+			const current =
+				target === 'spotify'
+					? resolveSpotifyCornerLayout(d.spotify, sceneId)
+					: resolveCornerLayout(d.casters, sceneId);
+			d[target].cornerLayouts = {
+				...(d[target].cornerLayouts ?? {}),
+				[sceneId]: { ...current, [axis]: clamped }
 			};
 		});
 	}
 
-	function resetSpotifyCornerSceneLayout(sceneId: SceneId) {
-		sync.update((d) => {
-			d.spotify.cornerLayouts = {
-				...(d.spotify.cornerLayouts ?? {}),
-				[sceneId]: getDefaultSpotifyCornerLayout(sceneId, 'bottom-right')
-			};
-		});
+	function resetCornerOverlayScene(target: CornerTarget, sceneId: SceneId) {
+		setCornerOverlayPosition(target, sceneId, getCornerDefaultPos(target));
 	}
 
-	function resetAllSpotifyCornerLayouts() {
+	function resetAllCornerOverlayLayouts(target: CornerTarget) {
+		const pos = getCornerDefaultPos(target);
 		sync.update((d) => {
-			d.spotify.cornerPosition = 'bottom-right';
-			d.spotify.cornerLayouts = createDefaultSpotifyCornerLayouts('bottom-right');
+			d[target].cornerPosition = pos;
+			d[target].cornerLayouts =
+				target === 'spotify'
+					? createDefaultSpotifyCornerLayouts(pos)
+					: createDefaultCornerLayouts(pos);
 		});
 	}
 
@@ -2100,13 +2075,6 @@
 		} catch {
 			notify('Could not copy Redirect URI automatically');
 		}
-	}
-
-	function formatSpotifyMs(ms: number): string {
-		const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-		const mins = Math.floor(totalSeconds / 60);
-		const secs = totalSeconds % 60;
-		return `${mins}:${String(secs).padStart(2, '0')}`;
 	}
 
 	async function loadDiscordConfig(verify = false) {
@@ -2261,17 +2229,6 @@
 		}
 	}
 
-	function toggleCornerScene(sceneId: SceneId) {
-		sync.update((d) => {
-			const cur = d.casters.cornerScenes ?? [];
-			if (cur.includes(sceneId)) {
-				d.casters.cornerScenes = cur.filter((s) => s !== sceneId);
-			} else {
-				d.casters.cornerScenes = [...cur, sceneId];
-			}
-		});
-	}
-
 	function toggleExcludeCaster(userId: string) {
 		sync.update((d) => {
 			const cur = d.casters.excludedUserIds ?? [];
@@ -2353,6 +2310,93 @@
 		};
 	});
 </script>
+
+{#snippet cornerSceneList(target: CornerTarget, scenes: typeof SCENES)}
+	<div class="corner-scene-list">
+		{#each scenes as sc (sc.id)}
+			{@const isShown = sync.state[target].cornerScenes.includes(sc.id)}
+			{@const isLive = sync.state.scene === sc.id}
+			{@const layout = resolveTargetCornerLayout(target, sc.id)}
+			<div class="corner-scene-row" class:is-live={isLive} class:is-hidden={!isShown}>
+				<button
+					class="act-btn"
+					class:selected={isShown}
+					onclick={() => toggleCornerOverlayScene(target, sc.id)}
+				>
+					{isShown ? 'On' : 'Off'}
+				</button>
+
+				<div class="corner-scene-name">
+					<strong>{sc.label}</strong>
+					{#if isLive}
+						<span class="mini-tag pick">Live</span>
+					{/if}
+				</div>
+
+				<div class="corner-scene-controls">
+					<select
+						class="corner-select"
+						aria-label={`${sc.label} ${target} anchor`}
+						value={layout.position}
+						onchange={(e) =>
+							setCornerOverlayPosition(
+								target,
+								sc.id,
+								(e.target as HTMLSelectElement).value as CornerPosition
+							)}
+					>
+						{#each CORNER_POSITIONS as pos}
+							<option value={pos.id}>{pos.label}</option>
+						{/each}
+					</select>
+
+					<label class="corner-offset">
+						<span>X</span>
+						<input
+							type="number"
+							step="4"
+							min="-960"
+							max="1920"
+							value={layout.offsetX}
+							oninput={(e) =>
+								setCornerOverlayOffset(
+									target,
+									sc.id,
+									'offsetX',
+									(e.target as HTMLInputElement).value
+								)}
+						/>
+					</label>
+
+					<label class="corner-offset">
+						<span>Y</span>
+						<input
+							type="number"
+							step="4"
+							min="-540"
+							max="1080"
+							value={layout.offsetY}
+							oninput={(e) =>
+								setCornerOverlayOffset(
+									target,
+									sc.id,
+									'offsetY',
+									(e.target as HTMLInputElement).value
+								)}
+						/>
+					</label>
+
+					<button
+						class="act-btn"
+						onclick={() => resetCornerOverlayScene(target, sc.id)}
+					>
+						Reset
+					</button>
+				</div>
+			</div>
+		{/each}
+	</div>
+{/snippet}
 
 <div class="desk">
 	<!-- Top Operator Bar -->
@@ -3046,195 +3090,110 @@
 					</div>
 
 					<div class="players-grid">
-						<!-- Player 1 Box -->
-						<div class="player-editor p1">
-							<div class="pe-head">
-								<img src={sync.state.p1.avatarUrl} alt="" class="pe-avatar" />
-								<div class="pe-title">
-									<div class="pe-meta-line">
-										<span class="pe-side p1-label">Player 1 (Left)</span>
-										<span class="mini-tag">
-											{sync.state.p1.source === 'beatleader' ? 'BeatLeader' : 'ScoreSaber'}
-										</span>
+						{#each (['p1', 'p2'] as const) as slot}
+							{@const player = sync.state[slot]}
+							{@const isP1 = slot === 'p1'}
+							<div class="player-editor {slot}">
+								<div class="pe-head">
+									<img src={player.avatarUrl} alt="" class="pe-avatar" />
+									<div class="pe-title">
+										<div class="pe-meta-line">
+											<span class="pe-side {slot}-label">
+												{isP1 ? 'Player 1 (Left)' : 'Player 2 (Right)'}
+											</span>
+											<span class="mini-tag">
+												{player.source === 'beatleader' ? 'BeatLeader' : 'ScoreSaber'}
+											</span>
+										</div>
+										<strong class="display">{player.name}</strong>
 									</div>
-									<strong class="display">{sync.state.p1.name}</strong>
+									<div class="score-stepper">
+										<button class="btn" onclick={() => adjustScore(slot, -1)}>−</button>
+										<span class="step-val display tabular">{player.score}</span>
+										<button class="btn primary" onclick={() => adjustScore(slot, 1)}>+</button>
+									</div>
 								</div>
-								<div class="score-stepper">
-									<button class="btn" onclick={() => adjustScore('p1', -1)}>−</button>
-									<span class="step-val display tabular">{sync.state.p1.score}</span>
-									<button class="btn primary" onclick={() => adjustScore('p1', 1)}>+</button>
-								</div>
-							</div>
 
-							<div class="lookup-row">
-								<input
-									type="text"
-									placeholder="ScoreSaber / BeatLeader URL, ID, or name..."
-									bind:value={p1Query}
-									onkeydown={(e) => e.key === 'Enter' && lookupPlayer('p1')}
-								/>
-								<button
-									class="btn"
-									disabled={fetchingPlayer === 'p1'}
-									onclick={() => lookupPlayer('p1')}
-								>
-									{fetchingPlayer === 'p1' ? 'Fetching...' : 'Fetch Player'}
-								</button>
-							</div>
-
-							<div class="grid-2">
-								<label class="field">
-									<span>Display Name</span>
-									<input
-										type="text"
-										value={sync.state.p1.name}
-										oninput={(e) => {
-											const v = (e.target as HTMLInputElement).value;
-											sync.update((d) => {
-												d.p1.name = v;
-											});
-										}}
-									/>
-								</label>
-								<label class="field">
-									<span>Seed #</span>
-									<input
-										type="number"
-										min="0"
-										value={sync.state.p1.seed}
-										oninput={(e) => {
-											const parsed = parseInt((e.target as HTMLInputElement).value, 10);
-											if (Number.isFinite(parsed) && parsed >= 0) {
-												sync.update((d) => {
-													d.p1.seed = parsed;
-												});
-											}
-										}}
-									/>
-								</label>
-							</div>
-
-							<div class="field">
-								<span>Profile Picture (URL or local upload)</span>
 								<div class="lookup-row">
 									<input
 										type="text"
-										placeholder="https://... or upload an image"
-										value={sync.state.p1.avatarUrl.startsWith('data:') || sync.state.p1.avatarUrl === DEFAULT_FALLBACK_AVATAR ? '' : sync.state.p1.avatarUrl}
-										oninput={(e) => {
-											const v = (e.target as HTMLInputElement).value.trim();
-											sync.update((d) => {
-												d.p1.avatarUrl = v || DEFAULT_FALLBACK_AVATAR;
-											});
-										}}
-									/>
-									<label class="btn file-btn">
-										Upload PFP
-										<input
-											type="file"
-											accept="image/*"
-											onchange={(e) => handlePfpUpload('p1', e)}
-											hidden
-										/>
-									</label>
-								</div>
-							</div>
-						</div>
-
-						<!-- Player 2 Box -->
-						<div class="player-editor p2">
-							<div class="pe-head">
-								<img src={sync.state.p2.avatarUrl} alt="" class="pe-avatar" />
-								<div class="pe-title">
-									<div class="pe-meta-line">
-										<span class="pe-side p2-label">Player 2 (Right)</span>
-										<span class="mini-tag">
-											{sync.state.p2.source === 'beatleader' ? 'BeatLeader' : 'ScoreSaber'}
-										</span>
-									</div>
-									<strong class="display">{sync.state.p2.name}</strong>
-								</div>
-								<div class="score-stepper">
-									<button class="btn" onclick={() => adjustScore('p2', -1)}>−</button>
-									<span class="step-val display tabular">{sync.state.p2.score}</span>
-									<button class="btn primary" onclick={() => adjustScore('p2', 1)}>+</button>
-								</div>
-							</div>
-
-							<div class="lookup-row">
-								<input
-									type="text"
-									placeholder="ScoreSaber / BeatLeader URL, ID, or name..."
-									bind:value={p2Query}
-									onkeydown={(e) => e.key === 'Enter' && lookupPlayer('p2')}
-								/>
-								<button
-									class="btn"
-									disabled={fetchingPlayer === 'p2'}
-									onclick={() => lookupPlayer('p2')}
-								>
-									{fetchingPlayer === 'p2' ? 'Fetching...' : 'Fetch Player'}
-								</button>
-							</div>
-
-							<div class="grid-2">
-								<label class="field">
-									<span>Display Name</span>
-									<input
-										type="text"
-										value={sync.state.p2.name}
+										placeholder="ScoreSaber / BeatLeader URL, ID, or name..."
+										value={isP1 ? p1Query : p2Query}
 										oninput={(e) => {
 											const v = (e.target as HTMLInputElement).value;
-											sync.update((d) => {
-												d.p2.name = v;
-											});
+											if (isP1) p1Query = v;
+											else p2Query = v;
 										}}
+										onkeydown={(e) => e.key === 'Enter' && lookupPlayer(slot)}
 									/>
-								</label>
-								<label class="field">
-									<span>Seed #</span>
-									<input
-										type="number"
-										min="0"
-										value={sync.state.p2.seed}
-										oninput={(e) => {
-											const parsed = parseInt((e.target as HTMLInputElement).value, 10);
-											if (Number.isFinite(parsed) && parsed >= 0) {
-												sync.update((d) => {
-													d.p2.seed = parsed;
-												});
-											}
-										}}
-									/>
-								</label>
-							</div>
+									<button
+										class="btn"
+										disabled={fetchingPlayer === slot}
+										onclick={() => lookupPlayer(slot)}
+									>
+										{fetchingPlayer === slot ? 'Fetching...' : 'Fetch Player'}
+									</button>
+								</div>
 
-							<div class="field">
-								<span>Profile Picture (URL or local upload)</span>
-								<div class="lookup-row">
-									<input
-										type="text"
-										placeholder="https://... or upload an image"
-										value={sync.state.p2.avatarUrl.startsWith('data:') || sync.state.p2.avatarUrl === DEFAULT_FALLBACK_AVATAR ? '' : sync.state.p2.avatarUrl}
-										oninput={(e) => {
-											const v = (e.target as HTMLInputElement).value.trim();
-											sync.update((d) => {
-												d.p2.avatarUrl = v || DEFAULT_FALLBACK_AVATAR;
-											});
-										}}
-									/>
-									<label class="btn file-btn">
-										Upload PFP
+								<div class="grid-2">
+									<label class="field">
+										<span>Display Name</span>
 										<input
-											type="file"
-											accept="image/*"
-											onchange={(e) => handlePfpUpload('p2', e)}
-											hidden
+											type="text"
+											value={player.name}
+											oninput={(e) => {
+												const v = (e.target as HTMLInputElement).value;
+												sync.update((d) => {
+													d[slot].name = v;
+												});
+											}}
+										/>
+									</label>
+									<label class="field">
+										<span>Seed #</span>
+										<input
+											type="number"
+											min="0"
+											value={player.seed}
+											oninput={(e) => {
+												const parsed = parseInt((e.target as HTMLInputElement).value, 10);
+												if (Number.isFinite(parsed) && parsed >= 0) {
+													sync.update((d) => {
+														d[slot].seed = parsed;
+													});
+												}
+											}}
 										/>
 									</label>
 								</div>
+
+								<div class="field">
+									<span>Profile Picture (URL or local upload)</span>
+									<div class="lookup-row">
+										<input
+											type="text"
+											placeholder="https://... or upload an image"
+											value={player.avatarUrl.startsWith('data:') || player.avatarUrl === DEFAULT_FALLBACK_AVATAR ? '' : player.avatarUrl}
+											oninput={(e) => {
+												const v = (e.target as HTMLInputElement).value.trim();
+												sync.update((d) => {
+													d[slot].avatarUrl = v || DEFAULT_FALLBACK_AVATAR;
+												});
+											}}
+										/>
+										<label class="btn file-btn">
+											Upload PFP
+											<input
+												type="file"
+												accept="image/*"
+												onchange={(e) => handlePfpUpload(slot, e)}
+												hidden
+											/>
+										</label>
+									</div>
+								</div>
 							</div>
-						</div>
+						{/each}
 					</div>
 				</div>
 			{/if}
@@ -3840,43 +3799,26 @@
 						</div>
 
 						<div class="grid-2">
-							<label class="field">
-								<span>{sync.state.p1.name} Numeric Platform ID (P1)</span>
-								<input
-									type="text"
-									placeholder="e.g. 76561199105171243"
-									value={sync.state.p1.scoresaberId}
-									oninput={(e) => {
-										const v = (e.target as HTMLInputElement).value.trim();
-										sync.update((d) => {
-											d.p1.scoresaberId = v;
-											if (/^\d+$/.test(v)) {
-												const rest = (d.p1.platformIds ?? []).filter((id) => id !== v);
-												d.p1.platformIds = [v, ...rest];
-											}
-										});
-									}}
-								/>
-							</label>
-
-							<label class="field">
-								<span>{sync.state.p2.name} Numeric Platform ID (P2)</span>
-								<input
-									type="text"
-									placeholder="e.g. 76561198873815741"
-									value={sync.state.p2.scoresaberId}
-									oninput={(e) => {
-										const v = (e.target as HTMLInputElement).value.trim();
-										sync.update((d) => {
-											d.p2.scoresaberId = v;
-											if (/^\d+$/.test(v)) {
-												const rest = (d.p2.platformIds ?? []).filter((id) => id !== v);
-												d.p2.platformIds = [v, ...rest];
-											}
-										});
-									}}
-								/>
-							</label>
+							{#each (['p1', 'p2'] as const) as slot}
+								<label class="field">
+									<span>{sync.state[slot].name} Numeric Platform ID ({slot.toUpperCase()})</span>
+									<input
+										type="text"
+										placeholder={slot === 'p1' ? 'e.g. 76561199105171243' : 'e.g. 76561198873815741'}
+										value={sync.state[slot].scoresaberId}
+										oninput={(e) => {
+											const v = (e.target as HTMLInputElement).value.trim();
+											sync.update((d) => {
+												d[slot].scoresaberId = v;
+												if (/^\d+$/.test(v)) {
+													const rest = (d[slot].platformIds ?? []).filter((id) => id !== v);
+													d[slot].platformIds = [v, ...rest];
+												}
+											});
+										}}
+									/>
+								</label>
+							{/each}
 						</div>
 
 						<div class="playback-bar">
@@ -4238,93 +4180,13 @@
 									Corner Overlay: {sync.state.casters.cornerEnabled ? 'On' : 'Off'}
 								</button>
 
-								<button class="btn" onclick={resetAllCornerLayouts}>
+								<button class="btn" onclick={() => resetAllCornerOverlayLayouts('casters')}>
 									Reset All Positions
 								</button>
 							</div>
 						</div>
 
-						<div class="corner-scene-list">
-							{#each SCENES.filter((s) => s.id !== 'casters') as sc (sc.id)}
-								{@const isShown = sync.state.casters.cornerScenes.includes(sc.id)}
-								{@const isLive = sync.state.scene === sc.id}
-								{@const layout = resolveCornerLayout(sync.state.casters, sc.id)}
-								<div class="corner-scene-row" class:is-live={isLive} class:is-hidden={!isShown}>
-									<button
-										class="act-btn"
-										class:selected={isShown}
-										onclick={() => toggleCornerScene(sc.id)}
-									>
-										{isShown ? 'On' : 'Off'}
-									</button>
-
-									<div class="corner-scene-name">
-										<strong>{sc.label}</strong>
-										{#if isLive}
-											<span class="mini-tag pick">Live</span>
-										{/if}
-									</div>
-
-									<div class="corner-scene-controls">
-										<select
-											class="corner-select"
-											aria-label={`${sc.label} anchor`}
-											value={layout.position}
-											onchange={(e) =>
-												setCornerScenePosition(
-													sc.id,
-													(e.target as HTMLSelectElement).value as CornerPosition
-												)}
-										>
-											{#each CORNER_POSITIONS as pos}
-												<option value={pos.id}>{pos.label}</option>
-											{/each}
-										</select>
-
-										<label class="corner-offset">
-											<span>X</span>
-											<input
-												type="number"
-												step="4"
-												min="-960"
-												max="1920"
-												value={layout.offsetX}
-												oninput={(e) =>
-													setCornerSceneOffset(
-														sc.id,
-														'offsetX',
-														(e.target as HTMLInputElement).value
-													)}
-											/>
-										</label>
-
-										<label class="corner-offset">
-											<span>Y</span>
-											<input
-												type="number"
-												step="4"
-												min="-540"
-												max="1080"
-												value={layout.offsetY}
-												oninput={(e) =>
-													setCornerSceneOffset(
-														sc.id,
-														'offsetY',
-														(e.target as HTMLInputElement).value
-													)}
-											/>
-										</label>
-
-										<button
-											class="act-btn"
-											onclick={() => resetCornerSceneLayout(sc.id)}
-										>
-											Reset
-										</button>
-									</div>
-								</div>
-							{/each}
-						</div>
+						{@render cornerSceneList('casters', SCENES.filter((s) => s.id !== 'casters'))}
 
 						<p class="muted">
 							Each scene stores its own anchor and pixel offsets on the 1920×1080 stage (X/Y are edge margins, or horizontal nudge from center for Center anchors).
@@ -4664,93 +4526,13 @@
 									Preview Sample Track: {sync.state.spotify.previewSample ? 'On' : 'Off'}
 								</button>
 
-								<button class="btn" onclick={resetAllSpotifyCornerLayouts}>
+								<button class="btn" onclick={() => resetAllCornerOverlayLayouts('spotify')}>
 									Reset All Positions
 								</button>
 							</div>
 						</div>
 
-						<div class="corner-scene-list">
-							{#each SCENES as sc (sc.id)}
-								{@const isShown = sync.state.spotify.cornerScenes.includes(sc.id)}
-								{@const isLive = sync.state.scene === sc.id}
-								{@const layout = resolveSpotifyCornerLayout(sync.state.spotify, sc.id)}
-								<div class="corner-scene-row" class:is-live={isLive} class:is-hidden={!isShown}>
-									<button
-										class="act-btn"
-										class:selected={isShown}
-										onclick={() => toggleSpotifyCornerScene(sc.id)}
-									>
-										{isShown ? 'On' : 'Off'}
-									</button>
-
-									<div class="corner-scene-name">
-										<strong>{sc.label}</strong>
-										{#if isLive}
-											<span class="mini-tag pick">Live</span>
-										{/if}
-									</div>
-
-									<div class="corner-scene-controls">
-										<select
-											class="corner-select"
-											aria-label={`${sc.label} Spotify anchor`}
-											value={layout.position}
-											onchange={(e) =>
-												setSpotifyCornerScenePosition(
-													sc.id,
-													(e.target as HTMLSelectElement).value as CornerPosition
-												)}
-										>
-											{#each CORNER_POSITIONS as pos}
-												<option value={pos.id}>{pos.label}</option>
-											{/each}
-										</select>
-
-										<label class="corner-offset">
-											<span>X</span>
-											<input
-												type="number"
-												step="4"
-												min="-960"
-												max="1920"
-												value={layout.offsetX}
-												oninput={(e) =>
-													setSpotifyCornerSceneOffset(
-														sc.id,
-														'offsetX',
-														(e.target as HTMLInputElement).value
-													)}
-											/>
-										</label>
-
-										<label class="corner-offset">
-											<span>Y</span>
-											<input
-												type="number"
-												step="4"
-												min="-540"
-												max="1080"
-												value={layout.offsetY}
-												oninput={(e) =>
-													setSpotifyCornerSceneOffset(
-														sc.id,
-														'offsetY',
-														(e.target as HTMLInputElement).value
-													)}
-											/>
-										</label>
-
-										<button
-											class="act-btn"
-											onclick={() => resetSpotifyCornerSceneLayout(sc.id)}
-										>
-											Reset
-										</button>
-									</div>
-								</div>
-							{/each}
-						</div>
+						{@render cornerSceneList('spotify', SCENES)}
 
 						<p class="muted">
 							Each scene stores its own anchor and pixel offsets on the 1920×1080 stage (X/Y are edge margins, or horizontal nudge from center for Center anchors).
@@ -5987,11 +5769,6 @@
 		filter: grayscale(0%) brightness(1);
 	}
 
-	.caster-audio-bar {
-		padding-top: 10px;
-		border-top: 1px solid rgba(255, 255, 255, 0.14);
-	}
-
 	.corner-scene-list {
 		display: flex;
 		flex-direction: column;
@@ -6070,29 +5847,6 @@
 		font-family: inherit;
 		font-variant-numeric: tabular-nums;
 		outline: none;
-	}
-
-	.caster-vol-field {
-		min-width: 210px;
-	}
-
-	.caster-mix-inline {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-	}
-
-	.caster-slider {
-		width: 84px;
-		accent-color: #ffffff;
-		cursor: pointer;
-	}
-
-	.caster-vol-pct {
-		font-size: 12px;
-		color: var(--ink-secondary);
-		min-width: 38px;
-		text-align: right;
 	}
 
 	.spotify-live-strip {

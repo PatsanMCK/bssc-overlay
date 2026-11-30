@@ -71,26 +71,37 @@ export function attachOverlayWebSocket(
 
 	const wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
 
+	/**
+	 * @param {Record<string, unknown>} message
+	 * @param {import('ws').WebSocket | null} [except]
+	 */
+	function broadcast(message, except = null) {
+		let hasRecipient = false;
+		for (const client of wss.clients) {
+			if (client !== except && client.readyState === 1) {
+				hasRecipient = true;
+				break;
+			}
+		}
+		if (!hasRecipient) return;
+		const payload = JSON.stringify(message);
+		for (const client of wss.clients) {
+			if (client !== except && client.readyState === 1) {
+				client.send(payload);
+			}
+		}
+	}
+
 	/** @type {any} */ (globalThis).__bsscWsHub = {
 		/** @param {Record<string, unknown>} live */
 		broadcastSpotifyLive(live) {
 			currentSpotifyLive = live;
-			const payload = JSON.stringify({ type: 'spotify_live', live });
-			for (const client of wss.clients) {
-				if (client.readyState === 1) {
-					client.send(payload);
-				}
-			}
+			broadcast({ type: 'spotify_live', live });
 		},
 		/** @param {Record<string, unknown>} rolls */
 		broadcastDiscordRolls(rolls) {
 			currentDiscordRolls = rolls;
-			const payload = JSON.stringify({ type: 'discord_rolls', rolls });
-			for (const client of wss.clients) {
-				if (client.readyState === 1) {
-					client.send(payload);
-				}
-			}
+			broadcast({ type: 'discord_rolls', rolls });
 		}
 	};
 
@@ -151,42 +162,30 @@ export function attachOverlayWebSocket(
 			ws.on('message', (raw) => {
 				try {
 					const msg = JSON.parse(raw.toString());
-					if (msg.type === 'ping') {
-						ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
-						return;
-					}
 
 					// Only /control/ws clients may mutate or seed overlay state
 					if (!isControl) return;
 
-					if (msg.type === 'set_state' && msg.state) {
+					if (msg.type === 'set_telemetry') {
+						const gp = /** @type {any} */ (currentState)?.gameplay;
+						if (gp) {
+							if (msg.p1) gp.p1Telemetry = msg.p1;
+							if (msg.p2) gp.p2Telemetry = msg.p2;
+						}
+						broadcast({ type: 'telemetry', p1: msg.p1 ?? null, p2: msg.p2 ?? null }, ws);
+					} else if (msg.type === 'set_state' && msg.state) {
 						const prevState = currentState;
 						currentState = msg.state;
-						const payload = JSON.stringify({ type: 'state', state: currentState });
-						for (const client of wss.clients) {
-							if (client !== ws && client.readyState === 1) {
-								client.send(payload);
-							}
-						}
+						broadcast({ type: 'state', state: currentState }, ws);
 						handleOverlayStateForSpotify(currentState, prevState);
 						handleOverlayStateForDiscordRolls(currentState, prevState);
 					} else if (msg.type === 'init_state' && msg.state && !currentState) {
 						currentState = msg.state;
-						const payload = JSON.stringify({ type: 'state', state: currentState });
-						for (const client of wss.clients) {
-							if (client !== ws && client.readyState === 1) {
-								client.send(payload);
-							}
-						}
+						broadcast({ type: 'state', state: currentState }, ws);
 						handleOverlayStateForDiscordRolls(currentState, null);
 					} else if (msg.type === 'set_casters_live' && msg.live) {
 						currentCastersLive = msg.live;
-						const payload = JSON.stringify({ type: 'casters_live', live: currentCastersLive });
-						for (const client of wss.clients) {
-							if (client !== ws && client.readyState === 1) {
-								client.send(payload);
-							}
-						}
+						broadcast({ type: 'casters_live', live: currentCastersLive }, ws);
 					}
 				} catch (err) {
 					console.error('[BSSC WS] Invalid message:', err);

@@ -12,17 +12,20 @@ export async function GET() {
 
 	try {
 		const entries = await fs.readdir(dir, { withFileTypes: true });
-		for (const entry of entries) {
-			if (!entry.isFile()) continue;
-			const ext = path.extname(entry.name).toLowerCase();
-			if (!VIDEO_EXTS.has(ext)) continue;
-			const stat = await fs.stat(path.join(dir, entry.name));
-			files.push({
-				filename: entry.name,
-				url: `/previews/${encodeURIComponent(entry.name)}`,
-				sizeBytes: stat.size
-			});
-		}
+		const videoEntries = entries.filter(
+			(e) => e.isFile() && VIDEO_EXTS.has(path.extname(e.name).toLowerCase())
+		);
+		const stats = await Promise.all(
+			videoEntries.map(async (entry) => {
+				const stat = await fs.stat(path.join(dir, entry.name));
+				return {
+					filename: entry.name,
+					url: `/previews/${encodeURIComponent(entry.name)}`,
+					sizeBytes: stat.size
+				};
+			})
+		);
+		files.push(...stats);
 		files.sort((a, b) => a.filename.localeCompare(b.filename));
 	} catch {
 		// Directory missing or empty — return empty list cleanly

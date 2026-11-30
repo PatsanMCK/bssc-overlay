@@ -39,16 +39,26 @@ function getRuntime() {
 	return globalThis.__bsscDiscordRollRuntime;
 }
 
+let discordCfgCache = { mtimeMs: -1, value: null };
+
 async function readDiscordConfig() {
 	try {
-		const raw = await fs.readFile(getConfigPath(), 'utf8');
+		const cfgPath = getConfigPath();
+		const stat = await fs.stat(cfgPath);
+		if (discordCfgCache.value && discordCfgCache.mtimeMs === stat.mtimeMs) {
+			return discordCfgCache.value;
+		}
+		const raw = await fs.readFile(cfgPath, 'utf8');
 		const parsed = JSON.parse(raw);
-		return {
+		const value = {
 			enabled: Boolean(parsed?.enabled),
 			botToken: String(parsed?.botToken || '').trim(),
 			announceChannelId: String(parsed?.announceChannelId || '').trim()
 		};
+		discordCfgCache = { mtimeMs: stat.mtimeMs, value };
+		return value;
 	} catch {
+		discordCfgCache = { mtimeMs: -1, value: null };
 		return {
 			enabled: false,
 			botToken: '',
@@ -337,7 +347,7 @@ export function handleOverlayStateForDiscordRolls(nextState, prevState) {
 	}
 }
 
-export async function pollDiscordRollsNow(force = false) {
+export async function pollDiscordRollsNow() {
 	const runtime = getRuntime();
 	if (runtime.polling) return runtime.polling;
 
@@ -378,10 +388,6 @@ export async function pollDiscordRollsNow(force = false) {
 			if (runtime.initializedChannelId !== cfg.announceChannelId) {
 				runtime.initializedChannelId = cfg.announceChannelId;
 				runtime.baselineMessageId = messages[0]?.id ? String(messages[0].id) : '0';
-				if (!force) {
-					return recomputeLive(runtime.getState?.(), cfg, null);
-				}
-				// Even when forced, still only establish baseline to avoid counting hours-old rolls
 				return recomputeLive(runtime.getState?.(), cfg, null);
 			}
 
@@ -390,6 +396,11 @@ export async function pollDiscordRollsNow(force = false) {
 				.filter((m) => m?.id && BigInt(String(m.id)) > baseline)
 				.sort((a, b) => (BigInt(String(a.id)) < BigInt(String(b.id)) ? -1 : 1));
 
+			if (unseen.length === 0 && !runtime.live.error) {
+				return runtime.live;
+			}
+
+			let matchedAny = false;
 			for (const msg of unseen) {
 				if (BigInt(String(msg.id)) > BigInt(runtime.baselineMessageId || '0')) {
 					runtime.baselineMessageId = String(msg.id);
@@ -410,6 +421,7 @@ export async function pollDiscordRollsNow(force = false) {
 				const roller = extractRoller(msg);
 				if (value === null || !roller) continue;
 
+				matchedAny = true;
 				runtime.missingContentIntent = false;
 				const ts = msg.timestamp ? Date.parse(msg.timestamp) : Date.now();
 				runtime.rawEntriesByUser.set(roller.userId, {
@@ -420,6 +432,10 @@ export async function pollDiscordRollsNow(force = false) {
 					value,
 					timestampMs: Number.isFinite(ts) ? ts : Date.now()
 				});
+			}
+
+			if (!matchedAny && !runtime.live.error) {
+				return runtime.live;
 			}
 
 			return recomputeLive(runtime.getState?.(), cfg, null);
@@ -441,8 +457,8 @@ export function startDiscordRollWatcher(getStateFn) {
 	}
 	if (runtime.timer) return;
 
-	pollDiscordRollsNow(false).catch(() => {});
+	pollDiscordRollsNow().catch(() => {});
 	runtime.timer = setInterval(() => {
-		pollDiscordRollsNow(false).catch(() => {});
+		pollDiscordRollsNow().catch(() => {});
 	}, POLL_INTERVAL_MS);
 }

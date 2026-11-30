@@ -20,7 +20,6 @@ export interface ResolvedTeamSlot {
 	teamGuid: string | null;
 	team: any;
 	points: number | null;
-	replaysRemaining: number | null;
 	userGuids: string[];
 	platformId: string | null;
 	platformIds: string[];
@@ -233,7 +232,7 @@ function extractPlatformIdentityFromTeam(
 	};
 }
 
-function emptyTelemetry() {
+export function emptyTelemetry() {
 	return {
 		accuracy: 0,
 		score: 0,
@@ -263,6 +262,28 @@ export function resolveMatchSides(
 
 	const side1Guid = side1Override ?? match.side1TeamGuid ?? null;
 
+	const buildSlot = (
+		team: any,
+		teamGuid: string | null,
+		points: number | null
+	): ResolvedTeamSlot | null => {
+		if (!team) return null;
+		const userGuids = extractUserGuidsFromTeamObj(team);
+		const ident = extractPlatformIdentityFromTeam(team, userGuids, ctx);
+		const discordIdent = extractDiscordIdentityFromTeam(team);
+		return {
+			teamGuid,
+			team,
+			points,
+			userGuids,
+			platformId: ident.id,
+			platformIds: ident.allIds,
+			platformSource: ident.source,
+			discordIds: discordIdent.discordIds,
+			discordNames: discordIdent.discordNames
+		};
+	};
+
 	// 2026 schema: match.teams = [{ teamGuid, teamIndex, points, replaysRemaining, team: { ... } }, ...]
 	if (Array.isArray(match.teams) && match.teams.length > 0) {
 		const sorted = [...match.teams].sort(
@@ -285,35 +306,18 @@ export function resolveMatchSides(
 			}
 		}
 
-		const toSlot = (
-			entry: any,
-			fallbackScoreKey: 'team1Score' | 'team2Score'
-		): ResolvedTeamSlot | null => {
-			if (!entry) return null;
-			const team = entry.team ?? entry;
-			const userGuids = extractUserGuidsFromTeamObj(team);
-			const ident = extractPlatformIdentityFromTeam(team, userGuids, ctx);
-			const points =
-				typeof entry.points === 'number'
-					? entry.points
-					: typeof match.results?.[fallbackScoreKey] === 'number'
-						? match.results[fallbackScoreKey]
-						: null;
-			const discordIdent = extractDiscordIdentityFromTeam(team);
-			return {
-				teamGuid: String(entry.teamGuid ?? team?.guid ?? '') || null,
-				team,
-				points,
-				replaysRemaining:
-					typeof entry.replaysRemaining === 'number' ? entry.replaysRemaining : null,
-				userGuids,
-				platformId: ident.id,
-				platformIds: ident.allIds,
-				platformSource: ident.source,
-				discordIds: discordIdent.discordIds,
-				discordNames: discordIdent.discordNames
-			};
-		};
+		const toSlot = (entry: any, fallbackScoreKey: 'team1Score' | 'team2Score') =>
+			entry
+				? buildSlot(
+						entry.team ?? entry,
+						String(entry.teamGuid ?? entry.team?.guid ?? entry.guid ?? '') || null,
+						typeof entry.points === 'number'
+							? entry.points
+							: typeof match.results?.[fallbackScoreKey] === 'number'
+								? match.results[fallbackScoreKey]
+								: null
+					)
+				: null;
 
 		return {
 			side1: toSlot(first, swapped ? 'team2Score' : 'team1Score'),
@@ -333,25 +337,12 @@ export function resolveMatchSides(
 			swapped = true;
 		}
 
-		const toLegacy = (team: any, scoreKey: 'team1Score' | 'team2Score'): ResolvedTeamSlot | null => {
-			if (!team) return null;
-			const userGuids = extractUserGuidsFromTeamObj(team);
-			const ident = extractPlatformIdentityFromTeam(team, userGuids, ctx);
-			const discordIdent = extractDiscordIdentityFromTeam(team);
-			return {
-				teamGuid: team?.guid ? String(team.guid) : null,
+		const toLegacy = (team: any, scoreKey: 'team1Score' | 'team2Score') =>
+			buildSlot(
 				team,
-				points:
-					typeof match.results?.[scoreKey] === 'number' ? match.results[scoreKey] : null,
-				replaysRemaining: null,
-				userGuids,
-				platformId: ident.id,
-				platformIds: ident.allIds,
-				platformSource: ident.source,
-				discordIds: discordIdent.discordIds,
-				discordNames: discordIdent.discordNames
-			};
-		};
+				team?.guid ? String(team.guid) : null,
+				typeof match.results?.[scoreKey] === 'number' ? match.results[scoreKey] : null
+			);
 
 		return {
 			side1: toLegacy(t1, swapped ? 'team2Score' : 'team1Score'),
@@ -447,7 +438,8 @@ function groupScoreRounds(entries: any[], windowMs = 10_000): any[][] {
 export function detectBeatKhanaReplay(
 	match: any,
 	side1Override?: string | null,
-	swapSides = false
+	swapSides = false,
+	preResolved?: ReturnType<typeof resolveMatchSides>
 ): ReplayDetection {
 	const none: ReplayDetection = {
 		isReplay: false,
@@ -459,7 +451,7 @@ export function detectBeatKhanaReplay(
 	const rawScores: any[] = match?.results?.scores ?? match?.scores ?? [];
 	if (!Array.isArray(rawScores) || rawScores.length === 0) return none;
 
-	const resolved = resolveMatchSides(match, side1Override);
+	const resolved = preResolved ?? resolveMatchSides(match, side1Override);
 	const side1 = swapSides ? resolved.side2 : resolved.side1;
 	const side2 = swapSides ? resolved.side1 : resolved.side2;
 
@@ -534,12 +526,13 @@ export function buildPlayedResultsFromBeatKhana(
 	match: any,
 	poolMaps: PoolMap[],
 	side1Override?: string | null,
-	swapSides = false
+	swapSides = false,
+	preResolved?: ReturnType<typeof resolveMatchSides>
 ): PlayedMapResult[] {
 	const rawScores: any[] = match?.results?.scores ?? match?.scores ?? [];
 	if (!Array.isArray(rawScores) || rawScores.length === 0) return [];
 
-	const resolved = resolveMatchSides(match, side1Override);
+	const resolved = preResolved ?? resolveMatchSides(match, side1Override);
 	const side1 = swapSides ? resolved.side2 : resolved.side1;
 	const side2 = swapSides ? resolved.side1 : resolved.side2;
 	const grouped = new Map<string, any[]>();
@@ -836,106 +829,57 @@ export function applyBeatKhanaOverlayToState(
 		draft.waiting.countdown.scheduledMatchTimeMs = null;
 	}
 
-	let p1EnrichQuery: string | null = null;
-	let p2EnrichQuery: string | null = null;
-
-	// Player 1 (Side 1)
-	if (side1?.team) {
-		const prevName = draft.p1.name;
-		const prevId = draft.p1.scoresaberId;
-		const team = side1.team;
-		const nextName = getTeamDisplayName(team, isSameMatch ? draft.p1.name : 'Player 1');
+	const syncPlayerSlot = (
+		slot: 'p1' | 'p2',
+		side: ResolvedTeamSlot | null,
+		defaultSeed: number,
+		fallbackName: string
+	): string | null => {
+		if (!side?.team) return null;
+		const player = draft[slot];
+		const prevName = player.name;
+		const prevId = player.scoresaberId;
+		const team = side.team;
+		const nextName = getTeamDisplayName(team, isSameMatch ? prevName : fallbackName);
 		const changedPlayer =
 			!isSameMatch ||
 			nextName.toLowerCase() !== prevName.toLowerCase() ||
-			(side1.platformId !== null && side1.platformId !== prevId);
+			(side.platformId !== null && side.platformId !== prevId);
 
-		draft.p1.name = nextName;
+		player.name = nextName;
 		const teamAvatar = getTeamAvatarUrl(team, '');
-		if (teamAvatar) {
-			draft.p1.avatarUrl = teamAvatar;
+		if (teamAvatar) player.avatarUrl = teamAvatar;
+		else if (changedPlayer) player.avatarUrl = DEFAULT_FALLBACK_AVATAR;
+
+		player.country = getTeamCountry(team, changedPlayer ? 'XX' : player.country);
+		if (typeof team.seed === 'number') player.seed = team.seed;
+		else if (!isSameMatch) player.seed = defaultSeed;
+
+		if (side.points !== null) player.score = side.points;
+		else if (!isSameMatch) player.score = 0;
+
+		player.discordIds = side.discordIds;
+		player.discordNames = side.discordNames;
+
+		if (side.platformId) {
+			player.scoresaberId = side.platformId;
+			player.platformIds = side.platformIds;
+			player.source = side.platformSource;
 		} else if (changedPlayer) {
-			draft.p1.avatarUrl = DEFAULT_FALLBACK_AVATAR;
-		}
-		draft.p1.country = getTeamCountry(team, changedPlayer ? 'XX' : draft.p1.country);
-		if (typeof team.seed === 'number') draft.p1.seed = team.seed;
-		else if (!isSameMatch) draft.p1.seed = 1;
-
-		if (side1.points !== null) {
-			draft.p1.score = side1.points;
-		} else if (!isSameMatch) {
-			draft.p1.score = 0;
+			player.scoresaberId = '';
+			player.platformIds = [];
 		}
 
-		draft.p1.discordIds = side1.discordIds;
-		draft.p1.discordNames = side1.discordNames;
+		if (!changedPlayer) return null;
+		player.globalRank = 0;
+		player.countryRank = 0;
+		player.pp = 0;
+		draft.gameplay[slot === 'p1' ? 'p1Telemetry' : 'p2Telemetry'] = emptyTelemetry();
+		return side.platformId || nextName;
+	};
 
-		if (side1.platformId) {
-			draft.p1.scoresaberId = side1.platformId;
-			draft.p1.platformIds = side1.platformIds;
-			draft.p1.source = side1.platformSource;
-		} else if (changedPlayer) {
-			draft.p1.scoresaberId = '';
-			draft.p1.platformIds = [];
-		}
-
-		if (changedPlayer) {
-			draft.p1.globalRank = 0;
-			draft.p1.countryRank = 0;
-			draft.p1.pp = 0;
-			draft.gameplay.p1Telemetry = emptyTelemetry();
-			p1EnrichQuery = side1.platformId || nextName;
-		}
-	}
-
-	// Player 2 (Side 2)
-	if (side2?.team) {
-		const prevName = draft.p2.name;
-		const prevId = draft.p2.scoresaberId;
-		const team = side2.team;
-		const nextName = getTeamDisplayName(team, isSameMatch ? draft.p2.name : 'Player 2');
-		const changedPlayer =
-			!isSameMatch ||
-			nextName.toLowerCase() !== prevName.toLowerCase() ||
-			(side2.platformId !== null && side2.platformId !== prevId);
-
-		draft.p2.name = nextName;
-		const teamAvatar = getTeamAvatarUrl(team, '');
-		if (teamAvatar) {
-			draft.p2.avatarUrl = teamAvatar;
-		} else if (changedPlayer) {
-			draft.p2.avatarUrl = DEFAULT_FALLBACK_AVATAR;
-		}
-		draft.p2.country = getTeamCountry(team, changedPlayer ? 'XX' : draft.p2.country);
-		if (typeof team.seed === 'number') draft.p2.seed = team.seed;
-		else if (!isSameMatch) draft.p2.seed = 2;
-
-		if (side2.points !== null) {
-			draft.p2.score = side2.points;
-		} else if (!isSameMatch) {
-			draft.p2.score = 0;
-		}
-
-		draft.p2.discordIds = side2.discordIds;
-		draft.p2.discordNames = side2.discordNames;
-
-		if (side2.platformId) {
-			draft.p2.scoresaberId = side2.platformId;
-			draft.p2.platformIds = side2.platformIds;
-			draft.p2.source = side2.platformSource;
-		} else if (changedPlayer) {
-			draft.p2.scoresaberId = '';
-			draft.p2.platformIds = [];
-		}
-
-		if (changedPlayer) {
-			draft.p2.globalRank = 0;
-			draft.p2.countryRank = 0;
-			draft.p2.pp = 0;
-			draft.gameplay.p2Telemetry = emptyTelemetry();
-			p2EnrichQuery = side2.platformId || nextName;
-		}
-	}
+	const p1EnrichQuery = syncPlayerSlot('p1', side1, 1, 'Player 1');
+	const p2EnrichQuery = syncPlayerSlot('p2', side2, 2, 'Player 2');
 
 	if (isSameMatch) {
 		const prevSide1Guid = draft.draftFlow.bkSide1TeamGuid ?? null;
@@ -1204,14 +1148,20 @@ export function applyBeatKhanaOverlayToState(
 		}
 	}
 
-	// Replay & Per-Map Scores (pass side1Override & swapSides so Side 1/2 swaps are respected everywhere)
-	const replay = detectBeatKhanaReplay(match, side1Override, swapSides);
+	// Replay & Per-Map Scores (pass pre-resolved sides & swapSides so Side 1/2 swaps are respected everywhere)
+	const replay = detectBeatKhanaReplay(match, side1Override, swapSides, resolved);
 	draft.gameplay.isReplay = replay.isReplay;
 	draft.gameplay.replaySide = replay.replaySide;
 	draft.gameplay.toBeatAccuracy = replay.toBeatAccuracy;
 	draft.gameplay.toBeatScore = replay.toBeatScore;
 
-	const playedResults = buildPlayedResultsFromBeatKhana(match, draft.maps, side1Override, swapSides);
+	const playedResults = buildPlayedResultsFromBeatKhana(
+		match,
+		draft.maps,
+		side1Override,
+		swapSides,
+		resolved
+	);
 	draft.mapEnd.history = playedResults;
 	for (const pm of draft.maps) {
 		pm.winner = null;

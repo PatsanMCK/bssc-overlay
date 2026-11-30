@@ -34,7 +34,7 @@ export const POST: RequestHandler = async ({ request, url }) => {
 			return json({ ok: true, rolls: assignDiscordRoll(userId, slot, playerName) });
 		}
 
-		const rolls = await pollDiscordRollsNow(true);
+		const rolls = await pollDiscordRollsNow();
 		return json({ ok: true, rolls });
 	} catch (err) {
 		return json(

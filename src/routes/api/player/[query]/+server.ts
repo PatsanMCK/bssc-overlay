@@ -32,36 +32,53 @@ function collectNumericIds(...candidates: unknown[]): string[] {
 	return out;
 }
 
+function toScoreSaberPlayer(p: any): LookupPlayer {
+	const idStr = String(p.id);
+	return {
+		scoresaberId: idStr,
+		platformIds: collectNumericIds(idStr),
+		source: 'scoresaber',
+		name: p.name,
+		avatarUrl: p.profilePicture,
+		country: p.country || 'XX',
+		globalRank: p.rank ?? 0,
+		countryRank: p.countryRank ?? 0,
+		pp: Math.round((p.pp ?? 0) * 100) / 100
+	};
+}
+
+function toBeatLeaderPlayer(p: any): LookupPlayer {
+	const ids = collectNumericIds(
+		p.id,
+		p.linkedIds?.steamId,
+		p.linkedIds?.oculusPCId,
+		p.linkedIds?.questId
+	);
+	return {
+		scoresaberId: ids[0] ?? String(p.id),
+		platformIds: ids,
+		source: 'beatleader',
+		name: p.name,
+		avatarUrl: p.avatar,
+		country: p.country || 'XX',
+		globalRank: p.rank ?? 0,
+		countryRank: p.countryRank ?? 0,
+		pp: Math.round((p.pp ?? 0) * 100) / 100
+	};
+}
+
 async function fetchScoreSaber(
 	cleaned: string,
 	fetcher: typeof fetch
 ): Promise<{ player: LookupPlayer; exact: boolean } | null> {
-	// 1. Direct numeric ScoreSaber ID lookup
 	if (/^\d{10,}$/.test(cleaned)) {
 		const res = await fetcher(`https://scoresaber.com/api/player/${cleaned}/basic`);
 		if (res.ok) {
 			const p = await res.json();
-			if (p?.id) {
-				const idStr = String(p.id);
-				return {
-					exact: true,
-					player: {
-						scoresaberId: idStr,
-						platformIds: collectNumericIds(idStr),
-						source: 'scoresaber',
-						name: p.name,
-						avatarUrl: p.profilePicture,
-						country: p.country || 'XX',
-						globalRank: p.rank ?? 0,
-						countryRank: p.countryRank ?? 0,
-						pp: Math.round((p.pp ?? 0) * 100) / 100
-					}
-				};
-			}
+			if (p?.id) return { exact: true, player: toScoreSaberPlayer(p) };
 		}
 	}
 
-	// 2. Search ScoreSaber by username
 	const searchRes = await fetcher(
 		`https://scoresaber.com/api/players?search=${encodeURIComponent(cleaned)}`
 	);
@@ -74,60 +91,21 @@ async function fetchScoreSaber(
 	const exactMatch = list.find(
 		(p) => String(p.name ?? '').toLowerCase() === cleaned.toLowerCase()
 	);
-	const chosen = exactMatch ?? list[0];
-	const idStr = String(chosen.id);
-
-	return {
-		exact: Boolean(exactMatch),
-		player: {
-			scoresaberId: idStr,
-			platformIds: collectNumericIds(idStr),
-			source: 'scoresaber',
-			name: chosen.name,
-			avatarUrl: chosen.profilePicture,
-			country: chosen.country || 'XX',
-			globalRank: chosen.rank ?? 0,
-			countryRank: chosen.countryRank ?? 0,
-			pp: Math.round((chosen.pp ?? 0) * 100) / 100
-		}
-	};
+	return { exact: Boolean(exactMatch), player: toScoreSaberPlayer(exactMatch ?? list[0]) };
 }
 
 async function fetchBeatLeader(
 	cleaned: string,
 	fetcher: typeof fetch
 ): Promise<{ player: LookupPlayer; exact: boolean } | null> {
-	// 1. Direct BeatLeader ID or custom alias lookup (e.g. "mrswicked61905" or "316566")
 	const directRes = await fetcher(
 		`https://api.beatleader.com/player/${encodeURIComponent(cleaned)}?stats=false`
 	);
 	if (directRes.ok) {
 		const p = await directRes.json();
-		if (p?.id) {
-			const ids = collectNumericIds(
-				p.id,
-				p.linkedIds?.steamId,
-				p.linkedIds?.oculusPCId,
-				p.linkedIds?.questId
-			);
-			return {
-				exact: true,
-				player: {
-					scoresaberId: ids[0] ?? String(p.id),
-					platformIds: ids,
-					source: 'beatleader',
-					name: p.name,
-					avatarUrl: p.avatar,
-					country: p.country || 'XX',
-					globalRank: p.rank ?? 0,
-					countryRank: p.countryRank ?? 0,
-					pp: Math.round((p.pp ?? 0) * 100) / 100
-				}
-			};
-		}
+		if (p?.id) return { exact: true, player: toBeatLeaderPlayer(p) };
 	}
 
-	// 2. Search BeatLeader by username
 	const searchRes = await fetcher(
 		`https://api.beatleader.com/players?search=${encodeURIComponent(cleaned)}&count=10`
 	);
@@ -143,28 +121,29 @@ async function fetchBeatLeader(
 			String(p.name ?? '').toLowerCase() === lower ||
 			String(p.alias ?? '').toLowerCase() === lower
 	);
-	const chosen = exactMatch ?? list[0];
-	const ids = collectNumericIds(
-		chosen.id,
-		chosen.linkedIds?.steamId,
-		chosen.linkedIds?.oculusPCId,
-		chosen.linkedIds?.questId
-	);
+	return { exact: Boolean(exactMatch), player: toBeatLeaderPlayer(exactMatch ?? list[0]) };
+}
 
-	return {
-		exact: Boolean(exactMatch),
-		player: {
-			scoresaberId: ids[0] ?? String(chosen.id),
-			platformIds: ids,
-			source: 'beatleader',
-			name: chosen.name,
-			avatarUrl: chosen.avatar,
-			country: chosen.country || 'XX',
-			globalRank: chosen.rank ?? 0,
-			countryRank: chosen.countryRank ?? 0,
-			pp: Math.round((chosen.pp ?? 0) * 100) / 100
-		}
-	};
+const PLAYER_CACHE_TTL_MS = 5 * 60 * 1000;
+const PLAYER_CACHE_MAX = 200;
+const playerCache = new Map<string, { player: LookupPlayer; expiresAt: number }>();
+
+function getCachedPlayer(key: string): LookupPlayer | null {
+	const hit = playerCache.get(key);
+	if (!hit) return null;
+	if (Date.now() > hit.expiresAt) {
+		playerCache.delete(key);
+		return null;
+	}
+	return hit.player;
+}
+
+function setCachedPlayer(key: string, player: LookupPlayer) {
+	if (playerCache.size >= PLAYER_CACHE_MAX) {
+		const oldest = playerCache.keys().next().value;
+		if (oldest !== undefined) playerCache.delete(oldest);
+	}
+	playerCache.set(key, { player, expiresAt: Date.now() + PLAYER_CACHE_TTL_MS });
 }
 
 export const GET: RequestHandler = async ({ params, fetch }) => {
@@ -172,6 +151,12 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 	const raw = (params.query ?? '').trim();
 	if (!raw) {
 		return json({ error: 'Missing query' }, { status: 400 });
+	}
+
+	const cacheKey = raw.toLowerCase();
+	const cached = getCachedPlayer(cacheKey);
+	if (cached) {
+		return json({ player: cached });
 	}
 
 	// Detect explicit BeatLeader or ScoreSaber profile URLs
@@ -183,29 +168,31 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 		if (blUrlMatch) {
 			const handle = safeDecode(blUrlMatch[1]);
 			const bl = await fetchBeatLeader(handle, fetch);
-			if (bl) return json({ player: bl.player });
+			if (bl) {
+				setCachedPlayer(cacheKey, bl.player);
+				return json({ player: bl.player });
+			}
 			const ss = await fetchScoreSaber(handle, fetch);
-			if (ss) return json({ player: ss.player });
+			if (ss) {
+				setCachedPlayer(cacheKey, ss.player);
+				return json({ player: ss.player });
+			}
 			return json({ error: 'Player not found on BeatLeader or ScoreSaber' }, { status: 404 });
 		}
 
 		const cleaned = ssUrlMatch ? safeDecode(ssUrlMatch[1]) : raw;
 
-		// Default priority: ScoreSaber first, BeatLeader fallback
-		const ss = await fetchScoreSaber(cleaned, fetch);
-		if (ss?.exact) {
-			return json({ player: ss.player });
-		}
+		// Query ScoreSaber & BeatLeader concurrently while honoring ScoreSaber exact > BeatLeader exact > ScoreSaber > BeatLeader
+		const [ss, bl] = await Promise.all([
+			fetchScoreSaber(cleaned, fetch),
+			fetchBeatLeader(cleaned, fetch)
+		]);
 
-		// Check BeatLeader if ScoreSaber had no match or only a loose fuzzy match
-		const bl = await fetchBeatLeader(cleaned, fetch);
-		if (bl?.exact) {
-			return json({ player: bl.player });
+		const chosen = ss?.exact ? ss.player : bl?.exact ? bl.player : ss?.player ?? bl?.player ?? null;
+		if (chosen) {
+			setCachedPlayer(cacheKey, chosen);
+			return json({ player: chosen });
 		}
-
-		// If neither had an exact match, still honor ScoreSaber priority over BeatLeader
-		if (ss) return json({ player: ss.player });
-		if (bl) return json({ player: bl.player });
 
 		return json({ error: 'Player not found on ScoreSaber or BeatLeader' }, { status: 404 });
 	} catch (err) {

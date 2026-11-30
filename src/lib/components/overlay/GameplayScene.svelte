@@ -1,5 +1,6 @@
 <script lang="ts">
-	import type { LivePlayerTelemetry, OverlayState } from '$lib/types';
+	import { formatDifficulty, formatDuration as formatSongTime } from '$lib/format';
+	import type { LivePlayerTelemetry, OverlayState, PlayerInfo } from '$lib/types';
 	import MatchHeader from './MatchHeader.svelte';
 	import ReplayCompositor, {
 		type ReplayCompositorState,
@@ -172,21 +173,51 @@
 		compositorState?.players.find((p) => p.id === 'p2')?.status ?? null
 	);
 
+	const STATUS_LABELS: Record<ReplayPlayerStatus, string> = {
+		connecting: 'CONNECTING',
+		waiting: 'WAITING',
+		loading: 'LOADING',
+		buffering: 'BUFFERING',
+		watching: '',
+		paused: 'PAUSED',
+		reconnecting: 'RECONNECTING',
+		error: 'STREAM ERROR'
+	};
+
+	const SIM_P1_TEL: LivePlayerTelemetry = {
+		accuracy: 96.42,
+		score: 548210,
+		combo: 312,
+		notesMissed: 0,
+		badCuts: 0,
+		wallHits: 0,
+		bombHits: 0
+	};
+
+	const SIM_P2_TEL: LivePlayerTelemetry = {
+		accuracy: 95.88,
+		score: 541090,
+		combo: 184,
+		notesMissed: 1,
+		badCuts: 0,
+		wallHits: 0,
+		bombHits: 0
+	};
+
 	function formatStatusBadge(status: ReplayPlayerStatus | null, ready: boolean): string | null {
 		if (!ready) return 'CONNECTING';
 		if (!status) return 'WAITING';
-		if (status === 'watching') return null;
-		const labels: Record<ReplayPlayerStatus, string> = {
-			connecting: 'CONNECTING',
-			waiting: 'WAITING',
-			loading: 'LOADING',
-			buffering: 'BUFFERING',
-			watching: '',
-			paused: 'PAUSED',
-			reconnecting: 'RECONNECTING',
-			error: 'STREAM ERROR'
-		};
-		return labels[status] || null;
+		return status === 'watching' ? null : STATUS_LABELS[status] || null;
+	}
+
+	function resolveTelemetry(
+		sim: LivePlayerTelemetry,
+		entry: ReplayPlayerScore | null,
+		fallback: LivePlayerTelemetry
+	): LivePlayerTelemetry {
+		if (overlay.gameplay.simulateLive) return sim;
+		if (entry?.score) return fromReplayScore(entry.score);
+		return fallback;
 	}
 
 	const p1StatusBadge = $derived(hasP1Feed ? formatStatusBadge(p1Status, compositorReady) : null);
@@ -225,41 +256,8 @@
 			(overlay.beatkhana.enabled && hasRealtimeTelemetry)
 	);
 
-	const p1Tel = $derived.by<LivePlayerTelemetry>(() => {
-		if (overlay.gameplay.simulateLive) {
-			return {
-				accuracy: 96.42,
-				score: 548210,
-				combo: 312,
-				notesMissed: 0,
-				badCuts: 0,
-				wallHits: 0,
-				bombHits: 0
-			};
-		}
-		if (p1CompositorEntry?.score) {
-			return fromReplayScore(p1CompositorEntry.score);
-		}
-		return overlay.gameplay.p1Telemetry;
-	});
-
-	const p2Tel = $derived.by<LivePlayerTelemetry>(() => {
-		if (overlay.gameplay.simulateLive) {
-			return {
-				accuracy: 95.88,
-				score: 541090,
-				combo: 184,
-				notesMissed: 1,
-				badCuts: 0,
-				wallHits: 0,
-				bombHits: 0
-			};
-		}
-		if (p2CompositorEntry?.score) {
-			return fromReplayScore(p2CompositorEntry.score);
-		}
-		return overlay.gameplay.p2Telemetry;
-	});
+	const p1Tel = $derived(resolveTelemetry(SIM_P1_TEL, p1CompositorEntry, overlay.gameplay.p1Telemetry));
+	const p2Tel = $derived(resolveTelemetry(SIM_P2_TEL, p2CompositorEntry, overlay.gameplay.p2Telemetry));
 
 	const p1TotalMisses = $derived(
 		p1Tel.notesMissed + p1Tel.badCuts + p1Tel.wallHits + p1Tel.bombHits
@@ -283,13 +281,6 @@
 	const p2Leading = $derived(p2Tel.accuracy > p1Tel.accuracy);
 	const towP1Width = $derived(p1Leading ? towExtent : 0);
 	const towP2Width = $derived(p2Leading ? towExtent : 0);
-
-	function formatSongTime(sec: number): string {
-		const total = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
-		const m = Math.floor(total / 60);
-		const s = total % 60;
-		return `${m}:${String(s).padStart(2, '0')}`;
-	}
 
 	const songDuration = $derived.by(() => {
 		if (
@@ -383,143 +374,97 @@
 				</div>
 			{/if}
 
+			{#snippet povFrame(
+				slot: 'p1' | 'p2',
+				player: PlayerInfo,
+				ids: string[],
+				hasFeed: boolean,
+				leading: boolean,
+				status: ReplayPlayerStatus | null,
+				statusBadge: string | null,
+				tel: LivePlayerTelemetry,
+				totalMisses: number
+			)}
+				{@const isRight = slot === 'p2'}
+				{@const side = isRight ? 'right' : 'left'}
+				{@const pillPos = isRight ? 'left-top' : 'right-top'}
+				<div class="pov-frame {slot}" class:has-feed={hasFeed} class:leading={isLiveMode && leading}>
+					{#if !hasFeed}
+						<div class="pov-corner tl"></div>
+						<div class="pov-corner br"></div>
+						<div class="pov-placeholder">
+							<img src="/saba-mark-white.png" alt="" class="ghost-mark" />
+							<span class="placeholder-title display">
+								{overlay.gameplay.simulateLive
+									? 'Simulated POV Feed'
+									: monitorMode && replayCfg.enabled && ids.length > 0
+										? 'Replay Compositor Live'
+										: !replayCfg.enabled
+											? 'Replay Compositor Paused'
+											: 'Missing Platform ID'}
+							</span>
+							<span class="placeholder-sub">
+								{overlay.gameplay.simulateLive
+									? 'Live HUD preview active'
+									: monitorMode && replayCfg.enabled && ids.length > 0
+										? `Active on OBS /overlay — ID ${ids[0]}`
+										: !replayCfg.enabled
+											? 'Enable Replay Compositor in Control Desk'
+											: `Set a numeric ScoreSaber / Steam ID for Player ${isRight ? 2 : 1}`}
+							</span>
+						</div>
+					{/if}
+
+					<div class="pov-label" class:right={isRight}>
+						{#if !isRight}<span class="slot-bar p1-bar"></span>{/if}
+						<span class="display">{player.name}</span>
+						{#if isRight}<span class="slot-bar p2-bar"></span>{/if}
+					</div>
+
+					{#if overlay.gameplay.isReplay && overlay.gameplay.replaySide === side}
+						<div class="replay-pill {pillPos} display">REPLAY</div>
+					{:else if statusBadge}
+						<div class="status-pill {pillPos}" class:is-error={status === 'error'}>
+							{statusBadge}
+						</div>
+					{/if}
+
+					{#if isLiveMode}
+						<div class="pov-bottom-hud" class:right={isRight}>
+							{#if !isRight}
+								<div class="combo-chip tabular">
+									<span class="combo-val display">{tel.combo}x</span>
+									<span class="combo-lbl">Combo</span>
+								</div>
+							{/if}
+							<div class="miss-chip tabular" class:has-miss={totalMisses > 0}>
+								{#if totalMisses === 0}
+									<span class="fc-tag display">FC</span>
+								{:else}
+									<span>{tel.notesMissed} miss</span>
+									{#if tel.badCuts > 0}
+										<span>/ {tel.badCuts} bad</span>
+									{/if}
+									{#if tel.wallHits + tel.bombHits > 0}
+										<span>/ {tel.wallHits + tel.bombHits} obst</span>
+									{/if}
+								{/if}
+							</div>
+							{#if isRight}
+								<div class="combo-chip tabular">
+									<span class="combo-val display">{tel.combo}x</span>
+									<span class="combo-lbl">Combo</span>
+								</div>
+							{/if}
+						</div>
+					{/if}
+				</div>
+			{/snippet}
+
 			<!-- Pixel-aligned HUD & Frame Overlay -->
 			<div class="frames-layer">
-				<!-- Player 1 POV Frame -->
-				<div
-					class="pov-frame p1"
-					class:has-feed={hasP1Feed}
-					class:leading={isLiveMode && p1Leading}
-				>
-					{#if !hasP1Feed}
-						<div class="pov-corner tl"></div>
-						<div class="pov-corner br"></div>
-						<div class="pov-placeholder">
-							<img src="/saba-mark-white.png" alt="" class="ghost-mark" />
-							<span class="placeholder-title display">
-								{overlay.gameplay.simulateLive
-									? 'Simulated POV Feed'
-									: monitorMode && replayCfg.enabled && p1Ids.length > 0
-										? 'Replay Compositor Live'
-										: !replayCfg.enabled
-											? 'Replay Compositor Paused'
-											: 'Missing Platform ID'}
-							</span>
-							<span class="placeholder-sub">
-								{overlay.gameplay.simulateLive
-									? 'Live HUD preview active'
-									: monitorMode && replayCfg.enabled && p1Ids.length > 0
-										? `Active on OBS /overlay — ID ${p1Ids[0]}`
-										: !replayCfg.enabled
-											? 'Enable Replay Compositor in Control Desk'
-											: 'Set a numeric ScoreSaber / Steam ID for Player 1'}
-							</span>
-						</div>
-					{/if}
-
-					<div class="pov-label">
-						<span class="slot-bar p1-bar"></span>
-						<span class="display">{overlay.p1.name}</span>
-					</div>
-
-					{#if overlay.gameplay.isReplay && overlay.gameplay.replaySide === 'left'}
-						<div class="replay-pill right-top display">REPLAY</div>
-					{:else if p1StatusBadge}
-						<div class="status-pill right-top" class:is-error={p1Status === 'error'}>
-							{p1StatusBadge}
-						</div>
-					{/if}
-
-					{#if isLiveMode}
-						<div class="pov-bottom-hud">
-							<div class="combo-chip tabular">
-								<span class="combo-val display">{p1Tel.combo}x</span>
-								<span class="combo-lbl">Combo</span>
-							</div>
-							<div class="miss-chip tabular" class:has-miss={p1TotalMisses > 0}>
-								{#if p1TotalMisses === 0}
-									<span class="fc-tag display">FC</span>
-								{:else}
-									<span>{p1Tel.notesMissed} miss</span>
-									{#if p1Tel.badCuts > 0}
-										<span>/ {p1Tel.badCuts} bad</span>
-									{/if}
-									{#if p1Tel.wallHits + p1Tel.bombHits > 0}
-										<span>/ {p1Tel.wallHits + p1Tel.bombHits} obst</span>
-									{/if}
-								{/if}
-							</div>
-						</div>
-					{/if}
-				</div>
-
-				<!-- Player 2 POV Frame -->
-				<div
-					class="pov-frame p2"
-					class:has-feed={hasP2Feed}
-					class:leading={isLiveMode && p2Leading}
-				>
-					{#if !hasP2Feed}
-						<div class="pov-corner tl"></div>
-						<div class="pov-corner br"></div>
-						<div class="pov-placeholder">
-							<img src="/saba-mark-white.png" alt="" class="ghost-mark" />
-							<span class="placeholder-title display">
-								{overlay.gameplay.simulateLive
-									? 'Simulated POV Feed'
-									: monitorMode && replayCfg.enabled && p2Ids.length > 0
-										? 'Replay Compositor Live'
-										: !replayCfg.enabled
-											? 'Replay Compositor Paused'
-											: 'Missing Platform ID'}
-							</span>
-							<span class="placeholder-sub">
-								{overlay.gameplay.simulateLive
-									? 'Live HUD preview active'
-									: monitorMode && replayCfg.enabled && p2Ids.length > 0
-										? `Active on OBS /overlay — ID ${p2Ids[0]}`
-										: !replayCfg.enabled
-											? 'Enable Replay Compositor in Control Desk'
-											: 'Set a numeric ScoreSaber / Steam ID for Player 2'}
-							</span>
-						</div>
-					{/if}
-
-					<div class="pov-label right">
-						<span class="display">{overlay.p2.name}</span>
-						<span class="slot-bar p2-bar"></span>
-					</div>
-
-					{#if overlay.gameplay.isReplay && overlay.gameplay.replaySide === 'right'}
-						<div class="replay-pill left-top display">REPLAY</div>
-					{:else if p2StatusBadge}
-						<div class="status-pill left-top" class:is-error={p2Status === 'error'}>
-							{p2StatusBadge}
-						</div>
-					{/if}
-
-					{#if isLiveMode}
-						<div class="pov-bottom-hud right">
-							<div class="miss-chip tabular" class:has-miss={p2TotalMisses > 0}>
-								{#if p2TotalMisses === 0}
-									<span class="fc-tag display">FC</span>
-								{:else}
-									<span>{p2Tel.notesMissed} miss</span>
-									{#if p2Tel.badCuts > 0}
-										<span>/ {p2Tel.badCuts} bad</span>
-									{/if}
-									{#if p2Tel.wallHits + p2Tel.bombHits > 0}
-										<span>/ {p2Tel.wallHits + p2Tel.bombHits} obst</span>
-									{/if}
-								{/if}
-							</div>
-							<div class="combo-chip tabular">
-								<span class="combo-val display">{p2Tel.combo}x</span>
-								<span class="combo-lbl">Combo</span>
-							</div>
-						</div>
-					{/if}
-				</div>
+				{@render povFrame('p1', overlay.p1, p1Ids, hasP1Feed, p1Leading, p1Status, p1StatusBadge, p1Tel, p1TotalMisses)}
+				{@render povFrame('p2', overlay.p2, p2Ids, hasP2Feed, p2Leading, p2Status, p2StatusBadge, p2Tel, p2TotalMisses)}
 			</div>
 		</div>
 	</main>
@@ -527,35 +472,42 @@
 	<!-- Center-Anchored Expanding Tug-of-War Accuracy Bar -->
 	<div class="tow-strip">
 		<div class="tow-bar">
-			<div class="tow-fill p1" style="width: {towP1Width}%;"></div>
-			<div class="tow-fill p2" style="width: {towP2Width}%;"></div>
+			<div class="tow-fill p1" style:transform={`scaleX(${towP1Width / 50})`}></div>
+			<div class="tow-fill p2" style:transform={`scaleX(${towP2Width / 50})`}></div>
 			<div class="tow-center-tick"></div>
 		</div>
 	</div>
 
-	<!-- Bottom Live Score & Active Map HUD -->
-	<footer class="gameplay-hud">
-		<div class="hud-score left tabular">
-			<div class="hud-acc-row">
-				<span class="hud-acc display" class:live={isLiveMode} class:lead={isLiveMode && p1Leading}>
-					{isLiveMode ? `${p1Tel.accuracy.toFixed(2)}%` : '--.--%'}
+	{#snippet hudScore(side: 'left' | 'right', tel: LivePlayerTelemetry, leading: boolean)}
+		<div class="hud-score {side} tabular">
+			<div class="hud-acc-row" class:right={side === 'right'}>
+				{#if side === 'right' && isLiveMode && leading && accDiff > 0}
+					<span class="lead-delta">+{accDiff.toFixed(2)}%</span>
+				{/if}
+				<span class="hud-acc display" class:live={isLiveMode} class:lead={isLiveMode && leading}>
+					{isLiveMode ? `${tel.accuracy.toFixed(2)}%` : '--.--%'}
 				</span>
-				{#if isLiveMode && p1Leading && accDiff > 0}
+				{#if side === 'left' && isLiveMode && leading && accDiff > 0}
 					<span class="lead-delta">+{accDiff.toFixed(2)}%</span>
 				{/if}
 			</div>
 			<div class="hud-meta">
-				{#if overlay.gameplay.isReplay && overlay.gameplay.replaySide === 'left' && overlay.gameplay.toBeatAccuracy > 0}
+				{#if overlay.gameplay.isReplay && overlay.gameplay.replaySide === side && overlay.gameplay.toBeatAccuracy > 0}
 					<span class="to-beat">
 						To Beat: {overlay.gameplay.toBeatAccuracy.toFixed(2)}% ({overlay.gameplay.toBeatScore.toLocaleString()})
 					</span>
 				{:else if isLiveMode}
-					<span>{p1Tel.score.toLocaleString()} pts</span>
+					<span>{tel.score.toLocaleString()} pts</span>
 				{:else}
 					<span>0 misses / 0x combo</span>
 				{/if}
 			</div>
 		</div>
+	{/snippet}
+
+	<!-- Bottom Live Score & Active Map HUD -->
+	<footer class="gameplay-hud">
+		{@render hudScore('left', p1Tel, p1Leading)}
 
 		{#if activeMap}
 			<div class="now-playing">
@@ -570,36 +522,14 @@
 					{#if activeMap.modifiers && activeMap.modifiers.length > 0}
 						<div class="np-mod tabular">{activeMap.modifiers.join(' + ')}</div>
 					{/if}
-					<div class="np-badge tabular">
-						{activeMap.difficulty === 'ExpertPlus' ? 'Expert+' : activeMap.difficulty}
-					</div>
+					<div class="np-badge tabular">{formatDifficulty(activeMap.difficulty)}</div>
 				</div>
 			</div>
 		{:else}
 			<div class="now-playing empty">No active map selected</div>
 		{/if}
 
-		<div class="hud-score right tabular">
-			<div class="hud-acc-row right">
-				{#if isLiveMode && p2Leading && accDiff > 0}
-					<span class="lead-delta">+{accDiff.toFixed(2)}%</span>
-				{/if}
-				<span class="hud-acc display" class:live={isLiveMode} class:lead={isLiveMode && p2Leading}>
-					{isLiveMode ? `${p2Tel.accuracy.toFixed(2)}%` : '--.--%'}
-				</span>
-			</div>
-			<div class="hud-meta">
-				{#if overlay.gameplay.isReplay && overlay.gameplay.replaySide === 'right' && overlay.gameplay.toBeatAccuracy > 0}
-					<span class="to-beat">
-						To Beat: {overlay.gameplay.toBeatAccuracy.toFixed(2)}% ({overlay.gameplay.toBeatScore.toLocaleString()})
-					</span>
-				{:else if isLiveMode}
-					<span>{p2Tel.score.toLocaleString()} pts</span>
-				{:else}
-					<span>0 misses / 0x combo</span>
-				{/if}
-			</div>
-		</div>
+		{@render hudScore('right', p2Tel, p2Leading)}
 	</footer>
 
 	<!-- Bottom Song Progress Bar -->
@@ -608,7 +538,7 @@
 			{formatSongTime(songElapsed)}
 		</span>
 		<div class="progress-track">
-			<div class="progress-fill" style="width: {songProgressPercent}%;"></div>
+			<div class="progress-fill" style:transform={`scaleX(${songProgressPercent / 100})`}></div>
 		</div>
 		<span class="progress-time total">
 			{songDuration > 0 ? formatSongTime(songDuration) : '--:--'}
@@ -891,16 +821,19 @@
 		position: absolute;
 		top: 0;
 		bottom: 0;
-		transition: width 180ms linear;
+		width: 50%;
+		transition: transform 180ms linear;
 	}
 
 	.tow-fill.p1 {
 		right: 50%;
+		transform-origin: right center;
 		background: var(--accent-p1);
 	}
 
 	.tow-fill.p2 {
 		left: 50%;
+		transform-origin: left center;
 		background: var(--accent-p2);
 	}
 
@@ -1072,9 +1005,11 @@
 	}
 
 	.progress-fill {
+		width: 100%;
 		height: 100%;
+		transform-origin: left center;
 		background: #ffffff;
-		transition: width 180ms linear;
+		transition: transform 180ms linear;
 	}
 
 	.progress-time {
@@ -1090,13 +1025,5 @@
 
 	.progress-time.total {
 		text-align: right;
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.tow-fill,
-		.progress-fill,
-		.pov-frame {
-			transition: none;
-		}
 	}
 </style>

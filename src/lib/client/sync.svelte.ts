@@ -1,18 +1,9 @@
 import { browser } from '$app/environment';
-import {
-	CORNER_OVERLAY_SCENES,
-	createDefaultCornerLayouts,
-	createEmptyCastersLive,
-	VALID_CORNER_POSITIONS
-} from '$lib/casters';
+import { CORNER_OVERLAY_SCENES, createEmptyCastersLive } from '$lib/casters';
+import { VALID_CORNER_POSITIONS, normalizeCornerLayouts } from '$lib/cornerLayout';
 import { createDefaultState } from '$lib/defaultState';
-import {
-	SPOTIFY_OVERLAY_SCENES,
-	createDefaultSpotifyCornerLayouts,
-	createEmptySpotifyLive
-} from '$lib/spotify';
+import { SPOTIFY_OVERLAY_SCENES, createEmptySpotifyLive } from '$lib/spotify';
 import type {
-	CornerSceneLayout,
 	DiscordCastersLive,
 	DiscordRollsLive,
 	OverlayState,
@@ -131,26 +122,15 @@ function normalizeState(parsed: Partial<OverlayState>): OverlayState {
 				rawCornerPos && VALID_CORNER_POSITIONS.includes(rawCornerPos)
 					? rawCornerPos
 					: base.casters.cornerPosition;
-			const defaultLayouts = createDefaultCornerLayouts(fallbackPos);
-			const normalizedLayouts: Partial<Record<SceneId, CornerSceneLayout>> = {
-				...defaultLayouts
-			};
-			for (const sc of CORNER_OVERLAY_SCENES) {
-				const raw = parsed.casters?.cornerLayouts?.[sc];
-				const def = defaultLayouts[sc]!;
-				if (raw && VALID_CORNER_POSITIONS.includes(raw.position)) {
-					normalizedLayouts[sc] = {
-						position: raw.position,
-						offsetX: Number.isFinite(raw.offsetX) ? Math.round(raw.offsetX) : def.offsetX,
-						offsetY: Number.isFinite(raw.offsetY) ? Math.round(raw.offsetY) : def.offsetY
-					};
-				}
-			}
 			return {
 				...base.casters,
 				...(parsed.casters ?? {}),
 				cornerPosition: fallbackPos,
-				cornerLayouts: normalizedLayouts,
+				cornerLayouts: normalizeCornerLayouts(
+					parsed.casters?.cornerLayouts,
+					CORNER_OVERLAY_SCENES,
+					fallbackPos
+				),
 				cornerScenes: Array.isArray(parsed.casters?.cornerScenes)
 					? parsed.casters.cornerScenes
 					: base.casters.cornerScenes,
@@ -165,26 +145,16 @@ function normalizeState(parsed: Partial<OverlayState>): OverlayState {
 				rawCornerPos && VALID_CORNER_POSITIONS.includes(rawCornerPos)
 					? rawCornerPos
 					: base.spotify.cornerPosition;
-			const defaultLayouts = createDefaultSpotifyCornerLayouts(fallbackPos);
-			const normalizedLayouts: Partial<Record<SceneId, CornerSceneLayout>> = {
-				...defaultLayouts
-			};
-			for (const sc of SPOTIFY_OVERLAY_SCENES) {
-				const raw = parsed.spotify?.cornerLayouts?.[sc];
-				const def = defaultLayouts[sc]!;
-				if (raw && VALID_CORNER_POSITIONS.includes(raw.position)) {
-					normalizedLayouts[sc] = {
-						position: raw.position,
-						offsetX: Number.isFinite(raw.offsetX) ? Math.round(raw.offsetX) : def.offsetX,
-						offsetY: Number.isFinite(raw.offsetY) ? Math.round(raw.offsetY) : def.offsetY
-					};
-				}
-			}
 			return {
 				...base.spotify,
 				...(parsed.spotify ?? {}),
 				cornerPosition: fallbackPos,
-				cornerLayouts: normalizedLayouts,
+				cornerLayouts: normalizeCornerLayouts(
+					parsed.spotify?.cornerLayouts,
+					SPOTIFY_OVERLAY_SCENES,
+					fallbackPos,
+					128
+				),
 				cornerScenes: Array.isArray(parsed.spotify?.cornerScenes)
 					? parsed.spotify.cornerScenes
 					: base.spotify.cornerScenes,
@@ -297,8 +267,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		persistState(wireState);
 		if (socket && socket.readyState === WebSocket.OPEN) {
 			socket.send(JSON.stringify({ type: 'set_state', state: wireState }));
-		}
-		if (channel) {
+		} else if (channel) {
 			try {
 				channel.postMessage({ type: 'state', state: wireState });
 			} catch {
@@ -307,22 +276,36 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		}
 	}
 
+	function handleIncomingMessage(msg: any, fromSocket: boolean) {
+		if (!msg) return;
+		if (msg.type === 'telemetry') {
+			if (msg.p1) state.gameplay.p1Telemetry = msg.p1;
+			if (msg.p2) state.gameplay.p2Telemetry = msg.p2;
+		} else if (msg.type === 'state' && msg.state) {
+			applyIncoming(msg.state);
+			if (fromSocket) synced = true;
+		} else if (msg.type === 'casters_live' && msg.live) {
+			castersLive = msg.live as DiscordCastersLive;
+		} else if (msg.type === 'spotify_live' && msg.live) {
+			applySpotifyLive(msg.live as SpotifyNowPlayingLive);
+		} else if (msg.type === 'discord_rolls' && msg.rolls) {
+			discordRolls = msg.rolls as DiscordRollsLive;
+		} else if (fromSocket && msg.type === 'request_init') {
+			// Only the operator control desk seeds authoritative server state so OBS /overlay never clobbers saved match data
+			if (role === 'control') {
+				const initial = stripSecrets($state.snapshot(state));
+				socket?.send(JSON.stringify({ type: 'init_state', state: initial }));
+			}
+			synced = true;
+		}
+	}
+
 	function connect() {
 		if (!browser || disposed) return;
 
 		if (!channel && typeof BroadcastChannel !== 'undefined') {
 			channel = new BroadcastChannel(CHANNEL_NAME);
-			channel.onmessage = (ev) => {
-				if (ev.data?.type === 'state' && ev.data.state) {
-					applyIncoming(ev.data.state);
-				} else if (ev.data?.type === 'casters_live' && ev.data.live) {
-					castersLive = ev.data.live as DiscordCastersLive;
-				} else if (ev.data?.type === 'spotify_live' && ev.data.live) {
-					applySpotifyLive(ev.data.live as SpotifyNowPlayingLive);
-				} else if (ev.data?.type === 'discord_rolls' && ev.data.rolls) {
-					discordRolls = ev.data.rolls as DiscordRollsLive;
-				}
-			};
+			channel.onmessage = (ev) => handleIncomingMessage(ev.data, false);
 		}
 
 		const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -343,24 +326,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 
 		socket.onmessage = (event) => {
 			try {
-				const msg = JSON.parse(event.data);
-				if (msg.type === 'state' && msg.state) {
-					applyIncoming(msg.state);
-					synced = true;
-				} else if (msg.type === 'casters_live' && msg.live) {
-					castersLive = msg.live as DiscordCastersLive;
-				} else if (msg.type === 'spotify_live' && msg.live) {
-					applySpotifyLive(msg.live as SpotifyNowPlayingLive);
-				} else if (msg.type === 'discord_rolls' && msg.rolls) {
-					discordRolls = msg.rolls as DiscordRollsLive;
-				} else if (msg.type === 'request_init') {
-					// Only the operator control desk seeds authoritative server state so OBS /overlay never clobbers saved match data
-					if (role === 'control') {
-						const initial = stripSecrets($state.snapshot(state));
-						socket?.send(JSON.stringify({ type: 'init_state', state: initial }));
-					}
-					synced = true;
-				}
+				handleIncomingMessage(JSON.parse(event.data), true);
 			} catch {
 				// Ignore malformed payloads
 			}
@@ -392,6 +358,23 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		mutator(clone);
 		state = clone;
 		broadcastState(clone);
+	}
+
+	function updateTelemetry(
+		p1?: OverlayState['gameplay']['p1Telemetry'],
+		p2?: OverlayState['gameplay']['p2Telemetry']
+	) {
+		if (p1) state.gameplay.p1Telemetry = p1;
+		if (p2) state.gameplay.p2Telemetry = p2;
+		if (socket && socket.readyState === WebSocket.OPEN) {
+			socket.send(JSON.stringify({ type: 'set_telemetry', p1: p1 ?? null, p2: p2 ?? null }));
+		} else if (channel) {
+			try {
+				channel.postMessage({ type: 'telemetry', p1: p1 ?? null, p2: p2 ?? null });
+			} catch {
+				// Ignore channel errors
+			}
+		}
 	}
 
 	function setScene(scene: SceneId, transitionOverride?: TransitionStyle) {
@@ -433,8 +416,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		castersLive = live;
 		if (socket && socket.readyState === WebSocket.OPEN) {
 			socket.send(JSON.stringify({ type: 'set_casters_live', live }));
-		}
-		if (channel) {
+		} else if (channel) {
 			try {
 				channel.postMessage({ type: 'casters_live', live });
 			} catch {
@@ -472,6 +454,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		},
 		connect,
 		update,
+		updateTelemetry,
 		setScene,
 		resetAll,
 		publishCastersLive,

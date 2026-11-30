@@ -48,11 +48,18 @@ function maskSecret(secret) {
 	return `${s.slice(0, 6)}••••${s.slice(-4)}`;
 }
 
+let spotifyCfgCache = { mtimeMs: -1, result: null };
+
 async function readSpotifyConfig() {
 	try {
-		const raw = await fs.readFile(getConfigPath(), 'utf8');
+		const cfgPath = getConfigPath();
+		const stat = await fs.stat(cfgPath);
+		if (spotifyCfgCache.result && spotifyCfgCache.mtimeMs === stat.mtimeMs) {
+			return spotifyCfgCache.result;
+		}
+		const raw = await fs.readFile(cfgPath, 'utf8');
 		const parsed = JSON.parse(raw);
-		return {
+		const result = {
 			found: true,
 			config: {
 				enabled: Boolean(parsed?.enabled),
@@ -66,7 +73,10 @@ async function readSpotifyConfig() {
 				grantedScopes: String(parsed?.grantedScopes || '').trim()
 			}
 		};
+		spotifyCfgCache = { mtimeMs: stat.mtimeMs, result };
+		return result;
 	} catch {
+		spotifyCfgCache = { mtimeMs: -1, result: null };
 		return {
 			found: false,
 			config: {
@@ -85,6 +95,7 @@ async function readSpotifyConfig() {
 }
 
 async function writeSpotifyConfig(cfg) {
+	spotifyCfgCache = { mtimeMs: -1, result: null };
 	await fs.writeFile(getConfigPath(), JSON.stringify(cfg, null, 2), {
 		encoding: 'utf8',
 		mode: 0o600
@@ -541,6 +552,21 @@ export function getSpotifyLive() {
 	return getRuntime().live;
 }
 
+async function spotifyFetchWithRefresh(config, endpoint, method = 'GET') {
+	let activeCfg = await ensureFreshAccessToken(config);
+	const run = (token) =>
+		fetch(`${SPOTIFY_API_BASE}${endpoint}`, {
+			method,
+			headers: { Authorization: `Bearer ${token}` }
+		});
+	let res = await run(activeCfg.accessToken);
+	if (res.status === 401) {
+		activeCfg = await ensureFreshAccessToken({ ...activeCfg, accessToken: '', expiresAtMs: 0 });
+		res = await run(activeCfg.accessToken);
+	}
+	return { res, activeCfg };
+}
+
 export async function pollSpotifyNow(force = false) {
 	const runtime = getRuntime();
 	if (runtime.polling) return runtime.polling;
@@ -548,86 +574,52 @@ export async function pollSpotifyNow(force = false) {
 	runtime.polling = (async () => {
 		const prev = runtime.live;
 		const { config } = await readSpotifyConfig();
-
-		if (!config.enabled) {
-			const next = buildStatusSnapshot(config, { status: 'disabled', track: null });
+		const commit = (cfg, patch) => {
+			const next = buildStatusSnapshot(cfg, patch);
 			runtime.live = next;
 			if (shouldBroadcast(prev, next, force)) broadcastLive(next);
 			return next;
-		}
+		};
 
+		if (!config.enabled) return commit(config, { status: 'disabled', track: null });
 		if (!config.clientId || !config.clientSecret || !config.refreshToken) {
-			const next = buildStatusSnapshot(config, { status: 'unauthenticated', track: null });
-			runtime.live = next;
-			if (shouldBroadcast(prev, next, force)) broadcastLive(next);
-			return next;
+			return commit(config, { status: 'unauthenticated', track: null });
 		}
-
-		if (!force && Date.now() < runtime.retryAfterUntilMs) {
-			return runtime.live;
-		}
+		if (!force && Date.now() < runtime.retryAfterUntilMs) return runtime.live;
 
 		try {
-			let activeCfg = await ensureFreshAccessToken(config);
-			let res = await fetch(
-				`${SPOTIFY_API_BASE}/me/player/currently-playing?additional_types=track,episode`,
-				{
-					headers: { Authorization: `Bearer ${activeCfg.accessToken}` }
-				}
+			const { res, activeCfg } = await spotifyFetchWithRefresh(
+				config,
+				'/me/player/currently-playing?additional_types=track,episode'
 			);
 
-			if (res.status === 401) {
-				activeCfg = await ensureFreshAccessToken({ ...activeCfg, accessToken: '', expiresAtMs: 0 });
-				res = await fetch(
-					`${SPOTIFY_API_BASE}/me/player/currently-playing?additional_types=track,episode`,
-					{
-						headers: { Authorization: `Bearer ${activeCfg.accessToken}` }
-					}
-				);
-			}
-
-			if (res.status === 204) {
-				const next = buildStatusSnapshot(activeCfg, { status: 'idle', track: null });
-				runtime.live = next;
-				if (shouldBroadcast(prev, next, force)) broadcastLive(next);
-				return next;
-			}
+			if (res.status === 204) return commit(activeCfg, { status: 'idle', track: null });
 
 			if (res.status === 429) {
 				const retryAfterSec = Math.max(5, Math.min(120, Number(res.headers.get('retry-after') || 10)));
 				runtime.retryAfterUntilMs = Date.now() + retryAfterSec * 1000;
-				const next = buildStatusSnapshot(activeCfg, {
+				return commit(activeCfg, {
 					status: 'error',
 					error: `Spotify rate limited. Retrying in ${retryAfterSec}s.`,
 					track: prev?.track ?? null
 				});
-				runtime.live = next;
-				if (shouldBroadcast(prev, next, force)) broadcastLive(next);
-				return next;
 			}
 
 			if (res.status === 403) {
-				const next = buildStatusSnapshot(activeCfg, {
+				return commit(activeCfg, {
 					status: 'error',
 					error: 'Spotify returned 403. Ensure your Spotify Developer account has Premium and is allowlisted.',
 					track: null
 				});
-				runtime.live = next;
-				if (shouldBroadcast(prev, next, force)) broadcastLive(next);
-				return next;
 			}
 
 			if (!res.ok) {
 				const errBody = await res.json().catch(() => ({}));
-				const msg = errBody?.error?.message || `Spotify API HTTP ${res.status}`;
-				const next = buildStatusSnapshot(activeCfg, {
+				return commit(activeCfg, {
 					status: 'error',
-					error: msg,
+					error: errBody?.error?.message || `Spotify API HTTP ${res.status}`,
 					track: null
 				});
-				runtime.live = next;
-				if (shouldBroadcast(prev, next, force)) broadcastLive(next);
-				return next;
 			}
 
 			const data = await res.json().catch(() => null);
@@ -635,30 +627,22 @@ export async function pollSpotifyNow(force = false) {
 			if (track?.isPlaying && runtime.autoPausedByOverlay && Date.now() - runtime.autoPausedAtMs > 2500) {
 				runtime.autoPausedByOverlay = false;
 			}
-			const status = !track ? 'idle' : track.isPlaying ? 'playing' : 'paused';
 			const now = Date.now();
-			const next = buildStatusSnapshot(activeCfg, {
-				status,
+			return commit(activeCfg, {
+				status: !track ? 'idle' : track.isPlaying ? 'playing' : 'paused',
 				error: null,
 				track,
 				fetchedAtMs: now,
 				updatedAtMs: now
 			});
-
-			runtime.live = next;
-			if (shouldBroadcast(prev, next, force)) broadcastLive(next);
-			return next;
 		} catch (err) {
 			const { config: latestCfg } = await readSpotifyConfig();
 			const unauth = !latestCfg.refreshToken;
-			const next = buildStatusSnapshot(latestCfg, {
+			return commit(latestCfg, {
 				status: unauth ? 'unauthenticated' : 'error',
 				error: unauth ? null : err instanceof Error ? err.message : 'Spotify poll failed',
 				track: null
 			});
-			runtime.live = next;
-			if (shouldBroadcast(prev, next, force)) broadcastLive(next);
-			return next;
 		}
 	})().finally(() => {
 		runtime.polling = null;
@@ -688,28 +672,14 @@ async function sendSpotifyPlaybackCommand(action) {
 		return { ok: false, scopeError: false };
 	}
 
-	let activeCfg = await ensureFreshAccessToken(config);
-	let res = await fetch(`${SPOTIFY_API_BASE}/me/player/${action}`, {
-		method: 'PUT',
-		headers: { Authorization: `Bearer ${activeCfg.accessToken}` }
-	});
-
-	if (res.status === 401) {
-		activeCfg = await ensureFreshAccessToken({ ...activeCfg, accessToken: '', expiresAtMs: 0 });
-		res = await fetch(`${SPOTIFY_API_BASE}/me/player/${action}`, {
-			method: 'PUT',
-			headers: { Authorization: `Bearer ${activeCfg.accessToken}` }
-		});
-	}
-
+	const { res, activeCfg } = await spotifyFetchWithRefresh(config, `/me/player/${action}`, 'PUT');
 	if (res.status === 200 || res.status === 204) {
 		return { ok: true, scopeError: false, config: activeCfg };
 	}
 
 	const errBody = await res.json().catch(() => ({}));
 	const msg = String(errBody?.error?.message || '').toLowerCase();
-	const scopeError = res.status === 403 && msg.includes('scope');
-	return { ok: false, scopeError, config: activeCfg };
+	return { ok: false, scopeError: res.status === 403 && msg.includes('scope'), config: activeCfg };
 }
 
 function getTransitionActionDelay(transition, mode) {

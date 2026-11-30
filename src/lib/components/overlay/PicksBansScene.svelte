@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { formatActionVerb, getCurrentStep, getEffectiveSteps } from '$lib/draftFlows';
+	import { formatDifficulty, formatDuration } from '$lib/format';
 	import type { DraftActionType, OverlayState, PlayerSlot, PoolMap } from '$lib/types';
 	import MatchHeader from './MatchHeader.svelte';
 
@@ -71,17 +72,6 @@
 		return null;
 	}
 
-	function formatDifficulty(diff: PoolMap['difficulty']) {
-		return diff === 'ExpertPlus' ? 'Expert+' : diff;
-	}
-
-	function formatDuration(sec: number) {
-		const total = Math.max(0, Math.round(Number.isFinite(sec) ? sec : 0));
-		const m = Math.floor(total / 60);
-		const s = total % 60;
-		return `${m}:${String(s).padStart(2, '0')}`;
-	}
-
 	const flowSteps = $derived(getEffectiveSteps(overlay.draftFlow));
 	const currentStep = $derived(getCurrentStep(overlay.draftFlow));
 	const isDraftComplete = $derived(
@@ -111,11 +101,16 @@
 		return `${prefix} ${tag}`;
 	}
 
-	const stats = $derived({
-		protected: overlay.maps.filter((m) => m.protectedBy !== null).length,
-		banned: overlay.maps.filter((m) => m.status === 'banned').length,
-		picked: overlay.maps.filter((m) => m.status === 'picked').length,
-		open: overlay.maps.filter((m) => m.status === 'available').length
+	const stats = $derived.by(() => {
+		let protectedCount = 0;
+		let banned = 0;
+		let picked = 0;
+		for (const m of overlay.maps) {
+			if (m.protectedBy !== null) protectedCount += 1;
+			if (m.status === 'banned') banned += 1;
+			else if (m.status === 'picked') picked += 1;
+		}
+		return { protected: protectedCount, banned, picked };
 	});
 
 	// Layout sizing adapts cleanly for 5 maps (3+2) vs 6–9+ maps
@@ -482,11 +477,6 @@
 		color: #ffffff;
 	}
 
-	.turn-banner.tiebreaker .turn-verb {
-		background: #000000;
-		color: #ffffff;
-	}
-
 	.turn-complete {
 		font-size: 16px;
 		font-weight: 900;
@@ -783,11 +773,6 @@
 		border: 2px solid #000000;
 	}
 
-	.tb-stamp {
-		background: #ffffff;
-		color: #000000;
-	}
-
 	.cover-bottom-tags {
 		position: absolute;
 		bottom: 10px;
@@ -896,10 +881,6 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
-	}
-
-	.dot {
-		color: rgba(255, 255, 255, 0.25);
 	}
 
 	/* Status Badges */
@@ -1353,7 +1334,6 @@
 		.ta-protect-corner,
 		.ta-timer-fill {
 			animation: none;
-			transition: none;
 		}
 	}
 </style>

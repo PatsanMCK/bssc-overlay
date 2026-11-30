@@ -1,6 +1,6 @@
 import type { PoolMap } from './types';
 
-export interface BeatSaberModifier {
+interface BeatSaberModifier {
 	code: string;
 	label: string;
 	/** Mutually exclusive group (e.g. speed or arrows); selecting one replaces another in the same group */
@@ -44,9 +44,4 @@ export function toggleModifierList(current: string[] | undefined, code: string):
 			})
 		: list;
 	return [...filtered, code];
-}
-
-export function formatModifiers(mods: string[] | undefined): string {
-	if (!mods || mods.length === 0) return '';
-	return mods.join(' + ');
 }

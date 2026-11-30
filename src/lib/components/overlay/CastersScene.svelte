@@ -375,13 +375,6 @@
 	@media (prefers-reduced-motion: reduce) {
 		.caster-card {
 			animation: none;
-			transition: none;
-		}
-		.avatar-box img,
-		.caster-name,
-		.caster-handle,
-		.card-edge {
-			transition: none;
 		}
 	}
 </style>

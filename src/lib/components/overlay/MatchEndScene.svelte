@@ -22,23 +22,29 @@
 
 	const aggregates = $derived.by(() => {
 		const list = overviewMaps;
-		if (list.length === 0) {
-			return {
-				p1AvgAcc: 0,
-				p2AvgAcc: 0,
-				p1TotalMisses: 0,
-				p2TotalMisses: 0,
-				p1Fcs: 0,
-				p2Fcs: 0
-			};
+		let p1Acc = 0;
+		let p2Acc = 0;
+		let p1TotalMisses = 0;
+		let p2TotalMisses = 0;
+		let p1Fcs = 0;
+		let p2Fcs = 0;
+		for (const m of list) {
+			p1Acc += m.p1.accuracy;
+			p2Acc += m.p2.accuracy;
+			p1TotalMisses += m.p1.misses;
+			p2TotalMisses += m.p2.misses;
+			if (m.p1.fullCombo) p1Fcs += 1;
+			if (m.p2.fullCombo) p2Fcs += 1;
 		}
-		const p1AvgAcc = list.reduce((s, m) => s + m.p1.accuracy, 0) / list.length;
-		const p2AvgAcc = list.reduce((s, m) => s + m.p2.accuracy, 0) / list.length;
-		const p1TotalMisses = list.reduce((s, m) => s + m.p1.misses, 0);
-		const p2TotalMisses = list.reduce((s, m) => s + m.p2.misses, 0);
-		const p1Fcs = list.filter((m) => m.p1.fullCombo).length;
-		const p2Fcs = list.filter((m) => m.p2.fullCombo).length;
-		return { p1AvgAcc, p2AvgAcc, p1TotalMisses, p2TotalMisses, p1Fcs, p2Fcs };
+		const n = list.length || 1;
+		return {
+			p1AvgAcc: list.length ? p1Acc / n : 0,
+			p2AvgAcc: list.length ? p2Acc / n : 0,
+			p1TotalMisses,
+			p2TotalMisses,
+			p1Fcs,
+			p2Fcs
+		};
 	});
 
 	const compactRows = $derived(overviewMaps.length >= 5);
