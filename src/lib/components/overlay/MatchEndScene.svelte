@@ -74,8 +74,6 @@
 				<div class="hero-status-row">
 					{#if seriesWinner === 'p1'}
 						<span class="champion-badge display">Match Winner</span>
-					{:else if seriesWinner === 'p2'}
-						<span class="runner-badge">Finalist</span>
 					{/if}
 					<span class="country-chip">{overlay.p1.country}</span>
 				</div>
@@ -123,8 +121,6 @@
 					<span class="country-chip">{overlay.p2.country}</span>
 					{#if seriesWinner === 'p2'}
 						<span class="champion-badge display">Match Winner</span>
-					{:else if seriesWinner === 'p1'}
-						<span class="runner-badge">Finalist</span>
 					{/if}
 				</div>
 				<h1 class="hero-name display right">{overlay.p2.name}</h1>
@@ -368,14 +364,6 @@
 		font-weight: 900;
 		padding: 5px 12px;
 		letter-spacing: 0.04em;
-	}
-
-	.runner-badge {
-		border: 1.5px solid rgba(255, 255, 255, 0.35);
-		color: var(--ink-secondary);
-		font-size: 13px;
-		font-weight: 600;
-		padding: 4px 10px;
 	}
 
 	.country-chip {
