@@ -94,9 +94,7 @@
 				<span>Mapped by {res.levelAuthorName}</span>
 			</div>
 		</div>
-		<div class="banner-mark">
-			<img src="/saba-mark-white.png" alt="" />
-		</div>
+		<div class="banner-casters-bay" aria-hidden="true"></div>
 	</div>
 
 	{#snippet resultCard(
@@ -272,10 +270,15 @@
 		padding: 0 56px;
 		border-bottom: 1.5px solid rgba(255, 255, 255, 0.25);
 		display: grid;
-		grid-template-columns: 124px 1fr 110px;
+		grid-template-columns: 124px 1fr 360px;
 		align-items: center;
 		gap: 28px;
 		background: #080808;
+	}
+
+	.banner-casters-bay {
+		width: 360px;
+		height: 1px;
 	}
 
 	.banner-cover {
@@ -356,17 +359,6 @@
 
 	.sep {
 		color: rgba(255, 255, 255, 0.3);
-	}
-
-	.banner-mark {
-		display: flex;
-		justify-content: flex-end;
-	}
-
-	.banner-mark img {
-		width: 78px;
-		height: auto;
-		opacity: 0.22;
 	}
 
 	/* === RESULT ARENA === */

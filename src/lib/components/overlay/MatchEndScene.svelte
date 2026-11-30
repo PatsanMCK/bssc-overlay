@@ -245,10 +245,7 @@
 			</div>
 		</div>
 
-		<div class="agg-center">
-			<img src="/saba-mark-white.png" alt="BSSC" class="agg-mark" />
-			<span class="display">{overlay.tournamentName}</span>
-		</div>
+		<div class="agg-casters-bay" aria-hidden="true"></div>
 
 		<div class="agg-group right">
 			<div class="agg-item right">
@@ -759,9 +756,15 @@
 		border-top: 2px solid #ffffff;
 		padding: 0 56px;
 		display: grid;
-		grid-template-columns: 1fr auto 1fr;
+		grid-template-columns: 1fr 360px 1fr;
 		align-items: center;
+		gap: 24px;
 		background: #000000;
+	}
+
+	.agg-casters-bay {
+		width: 360px;
+		height: 1px;
 	}
 
 	.agg-group {
@@ -793,19 +796,4 @@
 		font-size: 13px;
 		color: var(--ink-muted);
 	}
-
-	.agg-center {
-		display: flex;
-		align-items: center;
-		gap: 14px;
-		font-size: 16px;
-		font-weight: 700;
-		color: var(--ink-secondary);
-	}
-
-	.agg-mark {
-		height: 34px;
-		width: auto;
-	}
-
 </style>

@@ -404,7 +404,7 @@
 
 	/* === DRAFT STRIP === */
 	.draft-strip {
-		height: 68px;
+		height: 82px;
 		padding: 0 48px;
 		border-bottom: 1.5px solid rgba(255, 255, 255, 0.25);
 		display: grid;
@@ -414,7 +414,7 @@
 	}
 
 	.strip-spacer {
-		min-width: 1px;
+		min-width: 360px;
 	}
 
 	.turn-center {

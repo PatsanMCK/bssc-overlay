@@ -28,12 +28,12 @@ export const CORNER_OVERLAY_SCENES: SceneId[] = [
  * 360px 1-caster / 2-caster Casters dock.
  */
 export const FIXED_CASTER_SPOTS: Record<SceneId, CornerSceneLayout & { label: string }> = {
-	waiting: { position: 'top-center', offsetX: 0, offsetY: 128, label: 'Top-Center' },
-	picksbans: { position: 'bottom-left', offsetX: 28, offsetY: 80, label: 'Bottom-Left' },
+	waiting: { position: 'top-center', offsetX: 0, offsetY: 136, label: 'Top-Center Bay' },
+	picksbans: { position: 'top-left', offsetX: 48, offsetY: 135, label: 'Draft Bar Left' },
 	preview: { position: 'top-left', offsetX: 44, offsetY: 32, label: 'Top-Left' },
-	gameplay: { position: 'top-center', offsetX: 0, offsetY: 136, label: 'Top-Center' },
-	mapend: { position: 'bottom-center', offsetX: 0, offsetY: 156, label: 'Bottom-Center' },
-	matchend: { position: 'bottom-left', offsetX: 28, offsetY: 118, label: 'Bottom-Left' },
+	gameplay: { position: 'bottom-right', offsetX: 490, offsetY: 65, label: 'Bottom HUD Bay' },
+	mapend: { position: 'top-right', offsetX: 56, offsetY: 179, label: 'Map Banner Right' },
+	matchend: { position: 'bottom-center', offsetX: 0, offsetY: 18, label: 'Summary Bar Center' },
 	casters: { position: 'bottom-left', offsetX: 28, offsetY: 24, label: 'Bottom-Left' }
 };
 

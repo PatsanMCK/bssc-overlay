@@ -529,6 +529,9 @@
 			<div class="now-playing empty">No active map selected</div>
 		{/if}
 
+		<!-- Dedicated 360px bay for CastersCorner dock -->
+		<div class="casters-bay" aria-hidden="true"></div>
+
 		{@render hudScore('right', p2Tel, p2Leading)}
 	</footer>
 
@@ -851,14 +854,19 @@
 	/* Bottom HUD */
 	.gameplay-hud {
 		border-top: 2px solid #ffffff;
-		padding: 0 40px;
+		padding: 0 36px;
 		display: grid;
-		grid-template-columns: 1fr 680px 1fr;
+		grid-template-columns: 1fr 560px 360px 1fr;
 		align-items: center;
-		gap: 28px;
+		gap: 20px;
 		background: #000000;
 		position: relative;
 		z-index: 10;
+	}
+
+	.casters-bay {
+		width: 360px;
+		height: 1px;
 	}
 
 	.hud-score {
