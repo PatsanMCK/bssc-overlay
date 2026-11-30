@@ -5,6 +5,7 @@
 	import {
 		createDefaultCornerLayouts,
 		getDefaultCornerLayout,
+		getFixedCasterSpot,
 		resolveCornerLayout
 	} from '$lib/casters';
 	import {
@@ -4180,17 +4181,37 @@
 								>
 									Corner Overlay: {sync.state.casters.cornerEnabled ? 'On' : 'Off'}
 								</button>
-
-								<button class="btn" onclick={() => resetAllCornerOverlayLayouts('casters')}>
-									Reset All Positions
-								</button>
 							</div>
 						</div>
 
-						{@render cornerSceneList('casters', SCENES.filter((s) => s.id !== 'casters'))}
+						<div class="corner-scene-list">
+							{#each SCENES.filter((s) => s.id !== 'casters') as sc (sc.id)}
+								{@const isShown = sync.state.casters.cornerScenes.includes(sc.id)}
+								{@const isLive = sync.state.scene === sc.id}
+								{@const fixedSpot = getFixedCasterSpot(sc.id)}
+								<div class="corner-scene-row" class:is-live={isLive} class:is-hidden={!isShown}>
+									<button
+										class="act-btn"
+										class:selected={isShown}
+										onclick={() => toggleCornerOverlayScene('casters', sc.id)}
+									>
+										{isShown ? 'On' : 'Off'}
+									</button>
+
+									<div class="corner-scene-name">
+										<strong>{sc.label}</strong>
+										{#if isLive}
+											<span class="mini-tag pick">Live</span>
+										{/if}
+									</div>
+
+									<span class="mini-tag">{fixedSpot.label}</span>
+								</div>
+							{/each}
+						</div>
 
 						<p class="muted">
-							Each scene stores its own anchor and pixel offsets on the 1920×1080 stage (X/Y are edge margins, or horizontal nudge from center for Center anchors).
+							Locked to each scene's fixed non-overlapping spot on the 1920×1080 canvas with a universal 360px footprint for 1 or 2 casters.
 						</p>
 					</div>
 

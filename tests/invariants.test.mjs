@@ -58,6 +58,7 @@ const {
 	getCornerPositionStyle,
 	normalizeCornerLayouts
 } = await import('../src/lib/cornerLayout.ts');
+const { CORNER_OVERLAY_SCENES, getFixedCasterSpot } = await import('../src/lib/casters.ts');
 const { formatDifficulty, formatDuration, formatDurationMs } = await import('../src/lib/format.ts');
 
 describe('Discord Roll Watcher invariants', () => {
@@ -299,5 +300,9 @@ describe('Spotify URI, corner layout & formatting invariants', () => {
 		assert.equal(formatDuration(125), '2:05');
 		assert.equal(formatDurationMs(61000), '1:01');
 		assert.equal(formatDifficulty('ExpertPlus'), 'Expert+');
+		for (const sc of CORNER_OVERLAY_SCENES) {
+			const spot = getFixedCasterSpot(sc);
+			assert.ok(spot.label.length > 0 && Number.isFinite(spot.offsetX) && Number.isFinite(spot.offsetY));
+		}
 	});
 });

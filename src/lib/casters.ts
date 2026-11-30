@@ -1,8 +1,7 @@
 import {
 	VALID_CORNER_POSITIONS,
 	createDefaultCornerLayoutsForScenes,
-	getDefaultCornerLayoutForScene,
-	resolveCornerLayoutForScene
+	getDefaultCornerLayoutForScene
 } from './cornerLayout';
 import type {
 	CastersOverlaySettings,
@@ -24,24 +23,54 @@ export const CORNER_OVERLAY_SCENES: SceneId[] = [
 	'matchend'
 ];
 
+/**
+ * Curated, collision-free fixed spots on the 1920x1080 canvas for the universal
+ * 360px 1-caster / 2-caster Casters dock.
+ */
+export const FIXED_CASTER_SPOTS: Record<SceneId, CornerSceneLayout & { label: string }> = {
+	waiting: { position: 'top-center', offsetX: 0, offsetY: 128, label: 'Top-Center' },
+	picksbans: { position: 'bottom-left', offsetX: 28, offsetY: 80, label: 'Bottom-Left' },
+	preview: { position: 'top-left', offsetX: 44, offsetY: 32, label: 'Top-Left' },
+	gameplay: { position: 'top-center', offsetX: 0, offsetY: 136, label: 'Top-Center' },
+	mapend: { position: 'bottom-center', offsetX: 0, offsetY: 156, label: 'Bottom-Center' },
+	matchend: { position: 'bottom-left', offsetX: 28, offsetY: 118, label: 'Bottom-Left' },
+	casters: { position: 'bottom-left', offsetX: 28, offsetY: 24, label: 'Bottom-Left' }
+};
+
+export function getFixedCasterSpot(scene: SceneId): CornerSceneLayout & { label: string } {
+	return FIXED_CASTER_SPOTS[scene] ?? FIXED_CASTER_SPOTS.waiting;
+}
+
 export function getDefaultCornerLayout(
 	scene: SceneId,
-	position: CornerPosition = 'bottom-left'
+	position?: CornerPosition
 ): CornerSceneLayout {
+	if (!position) {
+		const fixed = getFixedCasterSpot(scene);
+		return { position: fixed.position, offsetX: fixed.offsetX, offsetY: fixed.offsetY };
+	}
 	return getDefaultCornerLayoutForScene(scene, position);
 }
 
 export function createDefaultCornerLayouts(
-	position: CornerPosition = 'bottom-left'
+	position?: CornerPosition
 ): Partial<Record<SceneId, CornerSceneLayout>> {
+	if (!position) {
+		const layouts: Partial<Record<SceneId, CornerSceneLayout>> = {};
+		for (const sc of CORNER_OVERLAY_SCENES) {
+			layouts[sc] = getDefaultCornerLayout(sc);
+		}
+		return layouts;
+	}
 	return createDefaultCornerLayoutsForScenes(CORNER_OVERLAY_SCENES, position);
 }
 
 export function resolveCornerLayout(
-	settings: CastersOverlaySettings,
+	_settings: CastersOverlaySettings,
 	scene: SceneId
 ): CornerSceneLayout {
-	return resolveCornerLayoutForScene(settings, scene, 'bottom-left');
+	const fixed = getFixedCasterSpot(scene);
+	return { position: fixed.position, offsetX: fixed.offsetX, offsetY: fixed.offsetY };
 }
 
 export function createEmptyCastersLive(): DiscordCastersLive {
