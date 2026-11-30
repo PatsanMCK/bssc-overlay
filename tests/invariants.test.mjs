@@ -205,6 +205,48 @@ describe('BeatKhana Processor invariants', () => {
 		assert.equal(state.lastSideSelectEvent?.p2Roll, 21);
 		assert.equal(state.lastSideSelectEvent?.rollWinnerSlot, 'p1');
 	});
+
+	it('extracts Team 1 from decideTeams actionerGuid when match.side1TeamGuid is null, swaps players, and fires SideSelectEvent', () => {
+		const state = createDefaultState();
+		const baseMatch = {
+			guid: 'match-bk-real',
+			side1TeamGuid: null,
+			teams: [
+				{ teamGuid: 'team-a', teamIndex: 0, team: { guid: 'team-a', name: 'PlayerA', seed: 1 } },
+				{ teamGuid: 'team-b', teamIndex: 1, team: { guid: 'team-b', name: 'PlayerB', seed: 2 } }
+			],
+			picksBans: []
+		};
+
+		// Initial match load before decideTeams
+		applyBeatKhanaOverlayToState(state, { match: baseMatch });
+		assert.equal(state.p1.name, 'PlayerA');
+		assert.equal(state.p2.name, 'PlayerB');
+		assert.equal(state.lastSideSelectEvent, null);
+
+		// Coordinator picks PlayerB as Team 1 (BeatKhana leaves match.side1TeamGuid null and adds decideTeams)
+		applyBeatKhanaOverlayToState(state, {
+			match: {
+				...baseMatch,
+				picksBans: [
+					{
+						guid: 'pb-1',
+						actionType: 'decideTeams',
+						actionerGuid: 'team-b',
+						flowOrder: 1,
+						actioner: { guid: 'team-b', name: 'PlayerB' }
+					}
+				]
+			}
+		});
+
+		assert.equal(state.p1.name, 'PlayerB');
+		assert.equal(state.p2.name, 'PlayerA');
+		assert.equal(state.lastSideSelectEvent?.seq, 1);
+		assert.equal(state.lastSideSelectEvent?.winnerSlot, 'p1');
+		assert.equal(state.lastSideSelectEvent?.p1Name, 'PlayerB');
+		assert.equal(state.lastSideSelectEvent?.p2Name, 'PlayerA');
+	});
 });
 
 describe('Spotify URI, corner layout & formatting invariants', () => {

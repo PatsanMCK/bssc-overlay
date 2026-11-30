@@ -2,7 +2,11 @@ import { browser } from '$app/environment';
 import { io, type Socket } from 'socket.io-client';
 import { encode, decode } from '@msgpack/msgpack';
 import { createEmptyCastersLive } from '$lib/casters';
-import { resolveMatchSides, type ResolveSidesContext } from './beatkhanaProcessor';
+import {
+	extractSide1TeamGuid,
+	resolveMatchSides,
+	type ResolveSidesContext
+} from './beatkhanaProcessor';
 import type { BeatKhanaRuntimeConfig, DiscordCastersLive, LivePlayerTelemetry } from '$lib/types';
 
 export interface BeatKhanaCallbacks {
@@ -273,8 +277,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 			lastRevision = detail.revision;
 		}
 		if (detail.match) {
-			const side1Override =
-				detail.operations?.side1TeamGuid ?? detail.match?.side1TeamGuid ?? null;
+			const side1Override = extractSide1TeamGuid(detail.match, detail.operations);
 			extractTeamGuidsFromMatch(
 				detail.match,
 				side1Override,
@@ -295,10 +298,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 	function applyOverlaySnapshot(overlayObj: any) {
 		if (!overlayObj) return;
 		if (overlayObj.match) {
-			const side1Override =
-				overlayObj.matchOperationsState?.side1TeamGuid ??
-				overlayObj.match?.side1TeamGuid ??
-				null;
+			const side1Override = extractSide1TeamGuid(overlayObj.match, overlayObj.matchOperationsState);
 			extractTeamGuidsFromMatch(
 				overlayObj.match,
 				side1Override,

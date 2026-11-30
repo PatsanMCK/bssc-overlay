@@ -249,8 +249,32 @@ export function emptyTelemetry() {
 }
 
 /**
+ * Extracts the chosen Side 1 (Team 1) team GUID from BeatKhana! 2026 payloads.
+ * BeatKhana stores this either on `operations.side1TeamGuid` / `match.side1TeamGuid`
+ * or as a completed `decideTeams` entry in `match.picksBans` (`actionerGuid` / `actioner.guid`).
+ */
+export function extractSide1TeamGuid(match: any, operations?: any): string | null {
+	const direct = operations?.side1TeamGuid ?? match?.side1TeamGuid ?? null;
+	if (direct) return String(direct);
+
+	const rawPicksBans: any[] = Array.isArray(match?.picksBans) ? match.picksBans : [];
+	const decideActions = rawPicksBans
+		.filter((pb) => !pb?.isPending && String(pb?.actionType ?? '').toLowerCase() === 'decideteams')
+		.sort((a, b) => Number(a?.flowOrder ?? 0) - Number(b?.flowOrder ?? 0));
+	const latest = decideActions[decideActions.length - 1];
+	const fromDecide =
+		latest?.side1TeamGuid ??
+		latest?.teamGuid ??
+		latest?.actionerGuid ??
+		latest?.team?.guid ??
+		latest?.actioner?.guid ??
+		null;
+	return fromDecide ? String(fromDecide) : null;
+}
+
+/**
  * Resolves Side 1 (left/P1) and Side 2 (right/P2) from BOTH:
- * - BeatKhana! 2026 schema: `match.teams` array + `match.side1TeamGuid`
+ * - BeatKhana! 2026 schema: `match.teams` array + `match.side1TeamGuid` / `decideTeams`
  * - Legacy schema: `match.sides.team1` / `match.sides.team2`
  */
 export function resolveMatchSides(
@@ -264,7 +288,7 @@ export function resolveMatchSides(
 } {
 	if (!match) return { side1: null, side2: null, swapped: false };
 
-	const side1Guid = side1Override ?? match.side1TeamGuid ?? null;
+	const side1Guid = side1Override ?? extractSide1TeamGuid(match);
 
 	const buildSlot = (
 		team: any,
@@ -775,10 +799,7 @@ export function applyBeatKhanaOverlayToState(
 	const taState =
 		bkPayload?.detail?.tournamentAssistant ?? bkPayload?.tournamentAssistant ?? null;
 
-	const side1Override =
-		operations?.side1TeamGuid ??
-		match?.side1TeamGuid ??
-		null;
+	const side1Override = extractSide1TeamGuid(match, operations);
 	const incomingSide1Guid = side1Override ? String(side1Override) : null;
 	const rawPicksBansForDecide: any[] = Array.isArray(match.picksBans) ? match.picksBans : [];
 	const decideTeamsCount = rawPicksBansForDecide.filter(
