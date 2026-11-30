@@ -192,6 +192,7 @@
 				p1Expected = d.p1.name;
 				p2Expected = d.p2.name;
 			});
+			bkBridge.setSwapSides(Boolean(sync.state.beatkhana.swapSides));
 			if (enrich.p1EnrichQuery) enrichPlayerStats('p1', enrich.p1EnrichQuery, p1Expected);
 			if (enrich.p2EnrichQuery) enrichPlayerStats('p2', enrich.p2EnrichQuery, p2Expected);
 		},
@@ -1244,7 +1245,7 @@
 				cd.startedAtMs = null;
 				cd.targetTimeMs = null;
 			} else if (cd.running && cd.startedAtMs) {
-				const elapsed = Math.floor((Date.now() - cd.startedAtMs) / 1000);
+				const elapsed = Math.max(0, Math.floor((Date.now() - cd.startedAtMs) / 1000));
 				cd.remainingSeconds = Math.max(0, cd.remainingSeconds - elapsed);
 				cd.running = false;
 				cd.startedAtMs = null;

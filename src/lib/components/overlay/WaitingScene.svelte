@@ -7,7 +7,11 @@
 	let nowMs = $state(Date.now());
 
 	$effect(() => {
-		if (!overlay.waiting.countdown.running) return;
+		const cd = overlay.waiting.countdown;
+		// Track startedAtMs & targetTimeMs so nowMs refreshes immediately when a running timer resets
+		cd.startedAtMs;
+		cd.targetTimeMs;
+		if (!cd.running) return;
 		nowMs = Date.now();
 		const timer = setInterval(() => {
 			nowMs = Date.now();
@@ -23,7 +27,7 @@
 		if (!cd.running || !cd.startedAtMs) {
 			return Math.max(0, Math.floor(cd.remainingSeconds));
 		}
-		const elapsed = Math.floor((nowMs - cd.startedAtMs) / 1000);
+		const elapsed = Math.max(0, Math.floor((nowMs - cd.startedAtMs) / 1000));
 		return Math.max(0, Math.floor(cd.remainingSeconds - elapsed));
 	});
 

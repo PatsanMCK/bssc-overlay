@@ -50,7 +50,7 @@ export const GET: RequestHandler = async ({ params, request }) => {
 	const rangeHeader = request.headers.get('range');
 
 	if (rangeHeader) {
-		const match = rangeHeader.match(/bytes=(\d*)-(\d*)/);
+		const match = rangeHeader.trim().match(/^bytes=(\d*)-(\d*)$/i);
 		if (match && (match[1] || match[2])) {
 			let start: number;
 			let end: number;
@@ -78,6 +78,7 @@ export const GET: RequestHandler = async ({ params, request }) => {
 			}
 			const chunkSize = end - start + 1;
 			const stream = fs.createReadStream(filePath, { start, end });
+			request.signal.addEventListener('abort', () => stream.destroy(), { once: true });
 			return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
 				status: 206,
 				headers: {
@@ -92,6 +93,7 @@ export const GET: RequestHandler = async ({ params, request }) => {
 	}
 
 	const stream = fs.createReadStream(filePath);
+	request.signal.addEventListener('abort', () => stream.destroy(), { once: true });
 	return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
 		status: 200,
 		headers: {

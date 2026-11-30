@@ -58,6 +58,10 @@ export function parseMatchStartTimeMs(raw: unknown): number | null {
 	if (typeof raw === 'string') {
 		const trimmed = raw.trim();
 		if (!trimmed) return null;
+		if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+			const num = Number(trimmed);
+			return Number.isFinite(num) && num > 0 ? (num < 1e12 ? num * 1000 : num) : null;
+		}
 		const parsed = Date.parse(trimmed);
 		return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 	}
@@ -715,7 +719,9 @@ function resolveRollForPlayer(
 
 	const ids = new Set(player.discordIds ?? []);
 	const pNameNorm = normDiscordName(player.name);
+	const pNameRaw = String(player.name || '').trim().toLowerCase();
 	const oNameNorm = normDiscordName(otherName);
+	const oNameRaw = String(otherName || '').trim().toLowerCase();
 	const names = new Set(
 		[player.name, ...(player.discordNames ?? [])].map(normDiscordName).filter(Boolean)
 	);
@@ -724,7 +730,10 @@ function resolveRollForPlayer(
 		if (e.userId && ids.has(e.userId)) return e.value;
 	}
 	for (const e of entries) {
-		if (e.assignedPlayerName && normDiscordName(e.assignedPlayerName) === pNameNorm) {
+		if (!e.assignedPlayerName) continue;
+		const aNorm = normDiscordName(e.assignedPlayerName);
+		const aRaw = e.assignedPlayerName.trim().toLowerCase();
+		if ((pNameNorm && aNorm === pNameNorm) || (!pNameNorm && pNameRaw && aRaw === pNameRaw)) {
 			return e.value;
 		}
 	}
@@ -736,10 +745,14 @@ function resolveRollForPlayer(
 
 	const slotEntry = fallbackSlot === 'p1' ? rolls.p1Roll : rolls.p2Roll;
 	if (slotEntry) {
+		const aNorm = slotEntry.assignedPlayerName ? normDiscordName(slotEntry.assignedPlayerName) : '';
+		const aRaw = slotEntry.assignedPlayerName
+			? slotEntry.assignedPlayerName.trim().toLowerCase()
+			: '';
 		const assignedToOther =
 			Boolean(slotEntry.assignedPlayerName) &&
-			Boolean(oNameNorm) &&
-			normDiscordName(slotEntry.assignedPlayerName) === oNameNorm;
+			((Boolean(oNameNorm) && aNorm === oNameNorm) ||
+				(!oNameNorm && Boolean(oNameRaw) && aRaw === oNameRaw));
 		if (!assignedToOther) return slotEntry.value;
 	}
 	return null;

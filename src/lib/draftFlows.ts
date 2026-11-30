@@ -171,7 +171,7 @@ export function canApplyStepToMap(
 	switch (step.action) {
 		case 'protect':
 			if (map.protectedBy !== null) return { ok: false, reason: 'Already protected' };
-			if (map.status !== 'available') {
+			if (map.status !== 'available' && map.status !== 'picked') {
 				return { ok: false, reason: 'Unavailable' };
 			}
 			return { ok: true };
@@ -203,6 +203,7 @@ export function parseBeatKhanaFlowSteps(
 	const steps: DraftFlowStep[] = [];
 	let mapStepIdx = 0;
 	let playCount = 0;
+	let priorPickCount = 0;
 
 	const resolvePrevOutcomeActor = (wantWinner: boolean, stepIdx: number): PlayerSlot | null => {
 		const recorded = resolvedDynamicActors?.[stepIdx] ?? null;
@@ -214,8 +215,8 @@ export function parseBeatKhanaFlowSteps(
 			if (playedMapWinners.length >= playCount) {
 				outcome = playedMapWinners[playCount - 1] ?? null;
 			}
-		} else if (stepIdx === (resolvedDynamicActors?.length ?? 0)) {
-			outcome = playedMapWinners[playedMapWinners.length - 1] ?? null;
+		} else if (priorPickCount > 0 && playedMapWinners.length >= priorPickCount) {
+			outcome = playedMapWinners[priorPickCount - 1] ?? null;
 		}
 
 		if (outcome !== 'p1' && outcome !== 'p2') return null;
@@ -229,10 +230,12 @@ export function parseBeatKhanaFlowSteps(
 			case 's1p':
 				steps.push({ actor: 'p1', action: 'pick' });
 				mapStepIdx += 1;
+				priorPickCount += 1;
 				break;
 			case 's2p':
 				steps.push({ actor: 'p2', action: 'pick' });
 				mapStepIdx += 1;
+				priorPickCount += 1;
 				break;
 			case 's1b':
 				steps.push({ actor: 'p1', action: 'ban' });
@@ -249,10 +252,12 @@ export function parseBeatKhanaFlowSteps(
 			case 'pwp':
 				steps.push({ actor: resolvePrevOutcomeActor(true, mapStepIdx), action: 'pick' });
 				mapStepIdx += 1;
+				priorPickCount += 1;
 				break;
 			case 'plp':
 				steps.push({ actor: resolvePrevOutcomeActor(false, mapStepIdx), action: 'pick' });
 				mapStepIdx += 1;
+				priorPickCount += 1;
 				break;
 			case 'pwb':
 				steps.push({ actor: resolvePrevOutcomeActor(true, mapStepIdx), action: 'ban' });

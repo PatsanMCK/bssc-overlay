@@ -55,8 +55,8 @@ export function normalizeCornerLayouts(
 	const layouts = createDefaultCornerLayoutsForScenes(scenes, fallbackPos, castersTopOffset);
 	for (const sc of scenes) {
 		const raw = rawLayouts?.[sc];
-		const def = layouts[sc]!;
 		if (raw && VALID_CORNER_POSITIONS.includes(raw.position)) {
+			const def = getDefaultCornerLayoutForScene(sc, raw.position, castersTopOffset);
 			layouts[sc] = {
 				position: raw.position,
 				offsetX: Number.isFinite(raw.offsetX) ? Math.round(raw.offsetX) : def.offsetX,

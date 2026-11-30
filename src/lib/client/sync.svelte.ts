@@ -196,7 +196,7 @@ function stripSecrets(next: OverlayState): OverlayState {
 		...next,
 		beatkhana: {
 			...next.beatkhana,
-			hasAuthToken: Boolean(next.beatkhana.authToken),
+			hasAuthToken: Boolean(next.beatkhana.authToken || next.beatkhana.hasAuthToken),
 			authToken: '',
 			refreshToken: '',
 			oauthClientSecret: ''
@@ -216,18 +216,27 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	let channel: BroadcastChannel | null = null;
 	let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 	let persistTimer: ReturnType<typeof setTimeout> | null = null;
+	let pendingPersist: OverlayState | null = null;
 	let disposed = false;
+
+	function flushPersist() {
+		if (!pendingPersist || !browser || role !== 'control') return;
+		const snapshot = pendingPersist;
+		pendingPersist = null;
+		try {
+			localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+		} catch {
+			// Ignore quota errors
+		}
+	}
 
 	function persistState(next: OverlayState) {
 		if (!browser || role !== 'control') return;
+		pendingPersist = next;
 		if (persistTimer) clearTimeout(persistTimer);
 		persistTimer = setTimeout(() => {
 			persistTimer = null;
-			try {
-				localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-			} catch {
-				// Ignore quota errors
-			}
+			flushPersist();
 		}, 250);
 	}
 
@@ -279,6 +288,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	function handleIncomingMessage(msg: any, fromSocket: boolean) {
 		if (!msg) return;
 		if (msg.type === 'telemetry') {
+			if (typeof msg.seq === 'number' && msg.seq !== state.sceneSeq) return;
 			if (msg.p1) state.gameplay.p1Telemetry = msg.p1;
 			if (msg.p2) state.gameplay.p2Telemetry = msg.p2;
 		} else if (msg.type === 'state' && msg.state) {
@@ -366,11 +376,12 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	) {
 		if (p1) state.gameplay.p1Telemetry = p1;
 		if (p2) state.gameplay.p2Telemetry = p2;
+		const payload = { type: 'set_telemetry', seq: state.sceneSeq, p1: p1 ?? null, p2: p2 ?? null };
 		if (socket && socket.readyState === WebSocket.OPEN) {
-			socket.send(JSON.stringify({ type: 'set_telemetry', p1: p1 ?? null, p2: p2 ?? null }));
+			socket.send(JSON.stringify(payload));
 		} else if (channel) {
 			try {
-				channel.postMessage({ type: 'telemetry', p1: p1 ?? null, p2: p2 ?? null });
+				channel.postMessage({ type: 'telemetry', seq: state.sceneSeq, p1: p1 ?? null, p2: p2 ?? null });
 			} catch {
 				// Ignore channel errors
 			}
@@ -428,7 +439,11 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	function destroy() {
 		disposed = true;
 		if (reconnectTimer) clearTimeout(reconnectTimer);
-		if (persistTimer) clearTimeout(persistTimer);
+		if (persistTimer) {
+			clearTimeout(persistTimer);
+			persistTimer = null;
+		}
+		flushPersist();
 		if (socket) socket.close();
 		if (channel) channel.close();
 	}

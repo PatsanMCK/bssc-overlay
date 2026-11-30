@@ -97,11 +97,12 @@ export function isRollBotMessage(msg) {
 	const interactionName = String(msg?.interaction_metadata?.name || msg?.interaction?.name || '')
 		.trim()
 		.toLowerCase();
-	if (msg.author.id === DYNO_BOT_ID) return true;
 	if (interactionName === 'roll') return true;
-	const authorName = `${msg.author.username || ''} ${msg.author.global_name || ''}`;
-	if (/dyno|roller/i.test(authorName)) return true;
 	const text = combinedMessageText(msg);
+	const hasRollPhrase = /\b(?:you\s+)?rolled\b|\broll\s+result\b|\bdice\b/i.test(text);
+	if (msg.author.id === DYNO_BOT_ID) return hasRollPhrase;
+	const authorName = `${msg.author.username || ''} ${msg.author.global_name || ''}`;
+	if (/dyno|roller/i.test(authorName)) return hasRollPhrase;
 	return /\b(?:you\s+)?rolled\b/i.test(text);
 }
 
@@ -128,6 +129,11 @@ export function extractRoller(msg) {
 		).trim();
 		return { userId, username, displayName };
 	}
+	const embedMention = combinedMessageText(msg).match(/<@!?(\d{15,22})>/);
+	if (embedMention) {
+		const userId = embedMention[1];
+		return { userId, username: userId, displayName: userId };
+	}
 	return null;
 }
 
@@ -135,18 +141,24 @@ export function extractRollValue(msg) {
 	const raw = combinedMessageText(msg);
 	if (!raw) return null;
 
+	const interactionName = String(msg?.interaction_metadata?.name || msg?.interaction?.name || '')
+		.trim()
+		.toLowerCase();
+
 	const cleaned = raw
 		.replace(/<@!?\d+>/g, ' ')
 		.replace(/<@&\d+>/g, ' ')
 		.replace(/<#\d+>/g, ' ')
 		.replace(/<a?:\w+:\d+>/g, ' ')
-		.replace(/\b\d*d\d+\b/gi, ' ');
+		.replace(/\b\d*d\d+\b/gi, ' ')
+		.replace(/\b\d+-sided\b/gi, ' ')
+		.replace(/\b\d+\s*-\s*\d+\b/g, ' ');
 
 	const patterns = [
-		/(?:you\s+)?rolled(?:\s+a)?[^\d]{0,16}\*{0,2}(\d{1,3})\*{0,2}/i,
-		/(?:result|total|outcome)[^\d]{0,16}\*{0,2}(\d{1,3})\*{0,2}/i,
-		/\*\*(\d{1,3})\*\*/,
-		/\b(\d{1,3})\b/
+		/\*\*(?<!\d)(\d{1,3})(?!\d)\*\*/,
+		/(?:you\s+)?rolled(?:\s+a)?[^\d]{0,16}(?<!\d)(\d{1,3})(?!\d)/i,
+		/(?:result|total|outcome|got)[^\d]{0,16}(?<!\d)(\d{1,3})(?!\d)/i,
+		...(interactionName === 'roll' ? [/(?<!\d)(\d{1,3})(?!\d)/] : [])
 	];
 
 	for (const re of patterns) {
@@ -167,20 +179,24 @@ function matchEntryToPlayer(entry, overlayState, manualAssignments) {
 	const p2Name = String(p2?.name || '');
 	const p1Norm = normName(p1Name);
 	const p2Norm = normName(p2Name);
+	const p1Raw = p1Name.trim().toLowerCase();
+	const p2Raw = p2Name.trim().toLowerCase();
 
 	const manual = manualAssignments.get(entry.userId);
 	if (manual) {
 		const targetNorm = normName(manual.playerName);
-		if (targetNorm && p1Norm === targetNorm) {
-			return { slot: 'p1', playerName: p1Name };
+		const targetRaw = String(manual.playerName || '').trim().toLowerCase();
+		if ((targetNorm && p1Norm === targetNorm) || (!targetNorm && targetRaw && p1Raw === targetRaw)) {
+			return { slot: 'p1', playerName: p1Name, priority: 4 };
 		}
-		if (targetNorm && p2Norm === targetNorm) {
-			return { slot: 'p2', playerName: p2Name };
+		if ((targetNorm && p2Norm === targetNorm) || (!targetNorm && targetRaw && p2Raw === targetRaw)) {
+			return { slot: 'p2', playerName: p2Name, priority: 4 };
 		}
 		if (manual.slot === 'p1' || manual.slot === 'p2') {
 			return {
 				slot: manual.slot,
-				playerName: manual.slot === 'p1' ? p1Name : p2Name
+				playerName: manual.slot === 'p1' ? p1Name : p2Name,
+				priority: 4
 			};
 		}
 	}
@@ -188,10 +204,10 @@ function matchEntryToPlayer(entry, overlayState, manualAssignments) {
 	const p1Ids = new Set(Array.isArray(p1?.discordIds) ? p1.discordIds : []);
 	const p2Ids = new Set(Array.isArray(p2?.discordIds) ? p2.discordIds : []);
 	if (p1Ids.has(entry.userId) && !p2Ids.has(entry.userId)) {
-		return { slot: 'p1', playerName: p1Name };
+		return { slot: 'p1', playerName: p1Name, priority: 3 };
 	}
 	if (p2Ids.has(entry.userId) && !p1Ids.has(entry.userId)) {
-		return { slot: 'p2', playerName: p2Name };
+		return { slot: 'p2', playerName: p2Name, priority: 3 };
 	}
 
 	const p1Names = new Set(
@@ -209,8 +225,8 @@ function matchEntryToPlayer(entry, overlayState, manualAssignments) {
 	const eUser = normName(entry.username);
 	const exactP1 = (eDisplay && p1Names.has(eDisplay)) || (eUser && p1Names.has(eUser));
 	const exactP2 = (eDisplay && p2Names.has(eDisplay)) || (eUser && p2Names.has(eUser));
-	if (exactP1 && !exactP2) return { slot: 'p1', playerName: p1Name };
-	if (exactP2 && !exactP1) return { slot: 'p2', playerName: p2Name };
+	if (exactP1 && !exactP2) return { slot: 'p1', playerName: p1Name, priority: 2 };
+	if (exactP2 && !exactP1) return { slot: 'p2', playerName: p2Name, priority: 2 };
 
 	// Unambiguous substring match (length >= 3)
 	const candidates = [eDisplay, eUser].filter((s) => s.length >= 3);
@@ -224,10 +240,10 @@ function matchEntryToPlayer(entry, overlayState, manualAssignments) {
 			if (n.length >= 3 && (n.includes(c) || c.includes(n))) subP2 = true;
 		}
 	}
-	if (subP1 && !subP2) return { slot: 'p1', playerName: p1Name };
-	if (subP2 && !subP1) return { slot: 'p2', playerName: p2Name };
+	if (subP1 && !subP2) return { slot: 'p1', playerName: p1Name, priority: 1 };
+	if (subP2 && !subP1) return { slot: 'p2', playerName: p2Name, priority: 1 };
 
-	return { slot: null, playerName: null };
+	return { slot: null, playerName: null, priority: 0 };
 }
 
 function broadcastRolls(live) {
@@ -245,16 +261,21 @@ function recomputeLive(overlayState, configOverride = null, error = null) {
 		announceChannelId: ''
 	};
 
-	const entries = [...runtime.rawEntriesByUser.values()].sort(
-		(a, b) => b.timestampMs - a.timestampMs
-	);
+	const entries = [...runtime.rawEntriesByUser.values()]
+		.map((rawEntry) => ({
+			rawEntry,
+			matched: matchEntryToPlayer(rawEntry, overlayState, runtime.manualAssignments)
+		}))
+		.sort(
+			(a, b) =>
+				b.matched.priority - a.matched.priority || b.rawEntry.timestampMs - a.rawEntry.timestampMs
+		);
 
 	let p1Roll = null;
 	let p2Roll = null;
 	const unmatched = [];
 
-	for (const rawEntry of entries) {
-		const matched = matchEntryToPlayer(rawEntry, overlayState, runtime.manualAssignments);
+	for (const { rawEntry, matched } of entries) {
 		const item = {
 			...rawEntry,
 			assignedSlot: matched.slot,
@@ -264,8 +285,8 @@ function recomputeLive(overlayState, configOverride = null, error = null) {
 			p1Roll = item;
 		} else if (matched.slot === 'p2' && !p2Roll) {
 			p2Roll = item;
-		} else if (!matched.slot) {
-			unmatched.push(item);
+		} else {
+			unmatched.push({ ...item, assignedSlot: null, assignedPlayerName: null });
 		}
 	}
 

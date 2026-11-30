@@ -48,13 +48,14 @@ function maskSecret(secret) {
 	return `${s.slice(0, 6)}••••${s.slice(-4)}`;
 }
 
-let spotifyCfgCache = { mtimeMs: -1, result: null };
+let spotifyCfgCache = { key: '', result: null };
 
 async function readSpotifyConfig() {
 	try {
 		const cfgPath = getConfigPath();
 		const stat = await fs.stat(cfgPath);
-		if (spotifyCfgCache.result && spotifyCfgCache.mtimeMs === stat.mtimeMs) {
+		const key = `${cfgPath}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+		if (spotifyCfgCache.result && spotifyCfgCache.key === key) {
 			return spotifyCfgCache.result;
 		}
 		const raw = await fs.readFile(cfgPath, 'utf8');
@@ -73,10 +74,10 @@ async function readSpotifyConfig() {
 				grantedScopes: String(parsed?.grantedScopes || '').trim()
 			}
 		};
-		spotifyCfgCache = { mtimeMs: stat.mtimeMs, result };
+		spotifyCfgCache = { key, result };
 		return result;
 	} catch {
-		spotifyCfgCache = { mtimeMs: -1, result: null };
+		spotifyCfgCache = { key: '', result: null };
 		return {
 			found: false,
 			config: {
@@ -95,11 +96,11 @@ async function readSpotifyConfig() {
 }
 
 async function writeSpotifyConfig(cfg) {
-	spotifyCfgCache = { mtimeMs: -1, result: null };
 	await fs.writeFile(getConfigPath(), JSON.stringify(cfg, null, 2), {
 		encoding: 'utf8',
 		mode: 0o600
 	});
+	spotifyCfgCache = { key: '', result: null };
 }
 
 function broadcastLive(live) {
@@ -593,7 +594,10 @@ export async function pollSpotifyNow(force = false) {
 				'/me/player/currently-playing?additional_types=track,episode'
 			);
 
-			if (res.status === 204) return commit(activeCfg, { status: 'idle', track: null });
+			if (res.status === 204) {
+				runtime.autoPausedByOverlay = false;
+				return commit(activeCfg, { status: 'idle', track: null });
+			}
 
 			if (res.status === 429) {
 				const retryAfterSec = Math.max(5, Math.min(120, Number(res.headers.get('retry-after') || 10)));
@@ -694,6 +698,8 @@ export function handleOverlayStateForSpotify(nextState, prevState) {
 	if (!prevState || !nextState || prevState.scene === nextState.scene) return;
 
 	const runtime = getRuntime();
+	runtime.sceneActionSeq = (runtime.sceneActionSeq || 0) + 1;
+	const actionSeq = runtime.sceneActionSeq;
 	if (runtime.sceneActionTimer) {
 		clearTimeout(runtime.sceneActionTimer);
 		runtime.sceneActionTimer = null;
@@ -702,23 +708,33 @@ export function handleOverlayStateForSpotify(nextState, prevState) {
 	const spotifySettings = nextState.spotify;
 	const cornerScenes = Array.isArray(spotifySettings?.cornerScenes) ? spotifySettings.cornerScenes : [];
 	const isNowActive = Boolean(spotifySettings?.cornerEnabled) && cornerScenes.includes(nextState.scene);
+	runtime.lastSceneActive = isNowActive;
 
 	if (!isNowActive && spotifySettings?.autoPauseOnInactiveScene !== false) {
 		const delay = getTransitionActionDelay(nextState.transition, 'pause');
 		runtime.sceneActionTimer = setTimeout(async () => {
 			runtime.sceneActionTimer = null;
+			if (actionSeq !== runtime.sceneActionSeq) return;
 			try {
 				const { config } = await readSpotifyConfig();
+				if (actionSeq !== runtime.sceneActionSeq) return;
 				if (!config.enabled || !config.clientId || !config.clientSecret || !config.refreshToken) {
 					return;
 				}
 				if (!runtime.live.fetchedAtMs || Date.now() - runtime.live.fetchedAtMs > 5000) {
 					await pollSpotifyNow(true);
 				}
-				if (!runtime.live.track?.isPlaying) return;
+				if (actionSeq !== runtime.sceneActionSeq || !runtime.live.track?.isPlaying) return;
 
 				const cmd = await sendSpotifyPlaybackCommand('pause');
 				if (cmd.ok) {
+					if (actionSeq !== runtime.sceneActionSeq) {
+						// Scene became active again while pause was in flight — reconcile immediately
+						if (runtime.lastSceneActive && spotifySettings?.autoResumeOnActiveScene !== false) {
+							await sendSpotifyPlaybackCommand('play').catch(() => {});
+						}
+						return;
+					}
 					runtime.autoPausedByOverlay = true;
 					runtime.autoPausedAtMs = Date.now();
 					runtime.live = { ...runtime.live, autoPaused: true };
@@ -745,26 +761,40 @@ export function handleOverlayStateForSpotify(nextState, prevState) {
 		const delay = getTransitionActionDelay(nextState.transition, 'resume');
 		runtime.sceneActionTimer = setTimeout(async () => {
 			runtime.sceneActionTimer = null;
-			if (!runtime.autoPausedByOverlay) return;
+			if (actionSeq !== runtime.sceneActionSeq || !runtime.autoPausedByOverlay) return;
 			try {
 				runtime.autoPausedByOverlay = false;
 				const cmd = await sendSpotifyPlaybackCommand('play');
+				if (cmd.ok && actionSeq !== runtime.sceneActionSeq && !runtime.lastSceneActive) {
+					// Scene switched back to inactive while play was in flight — re-pause
+					const repause = await sendSpotifyPlaybackCommand('pause').catch(() => ({ ok: false }));
+					if (repause.ok) {
+						runtime.autoPausedByOverlay = true;
+						runtime.autoPausedAtMs = Date.now();
+					}
+					runtime.live = { ...runtime.live, autoPaused: runtime.autoPausedByOverlay };
+					broadcastLive(runtime.live);
+					return;
+				}
 				if (cmd.ok) {
 					runtime.live = { ...runtime.live, autoPaused: false };
 					broadcastLive(runtime.live);
 					setTimeout(() => {
 						pollSpotifyNow(true).catch(() => {});
 					}, 350);
-				} else if (cmd.scopeError) {
+				} else {
 					runtime.live = {
 						...runtime.live,
 						autoPaused: false,
-						error: 'Reconnect Spotify to grant playback control (Auto-Pause / Auto-Resume).'
+						...(cmd.scopeError
+							? { error: 'Reconnect Spotify to grant playback control (Auto-Pause / Auto-Resume).' }
+							: {})
 					};
 					broadcastLive(runtime.live);
 				}
 			} catch {
-				// Best-effort auto-resume
+				runtime.live = { ...runtime.live, autoPaused: false };
+				broadcastLive(runtime.live);
 			}
 		}, delay);
 	}

@@ -139,7 +139,8 @@ function getCachedPlayer(key: string): LookupPlayer | null {
 }
 
 function setCachedPlayer(key: string, player: LookupPlayer) {
-	if (playerCache.size >= PLAYER_CACHE_MAX) {
+	if (playerCache.has(key)) playerCache.delete(key);
+	else if (playerCache.size >= PLAYER_CACHE_MAX) {
 		const oldest = playerCache.keys().next().value;
 		if (oldest !== undefined) playerCache.delete(oldest);
 	}
@@ -164,15 +165,15 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 	const ssUrlMatch = raw.match(/scoresaber\.com\/u\/([^/?#]+)/i);
 
 	try {
-		// Explicit BeatLeader URL -> query BeatLeader first (fallback to ScoreSaber if somehow missing)
+		// Explicit BeatLeader URL -> query BeatLeader first (fallback to ScoreSaber if missing or errored)
 		if (blUrlMatch) {
 			const handle = safeDecode(blUrlMatch[1]);
-			const bl = await fetchBeatLeader(handle, fetch);
+			const bl = await fetchBeatLeader(handle, fetch).catch(() => null);
 			if (bl) {
 				setCachedPlayer(cacheKey, bl.player);
 				return json({ player: bl.player });
 			}
-			const ss = await fetchScoreSaber(handle, fetch);
+			const ss = await fetchScoreSaber(handle, fetch).catch(() => null);
 			if (ss) {
 				setCachedPlayer(cacheKey, ss.player);
 				return json({ player: ss.player });
@@ -182,11 +183,16 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 
 		const cleaned = ssUrlMatch ? safeDecode(ssUrlMatch[1]) : raw;
 
-		// Query ScoreSaber & BeatLeader concurrently while honoring ScoreSaber exact > BeatLeader exact > ScoreSaber > BeatLeader
-		const [ss, bl] = await Promise.all([
+		// Query ScoreSaber & BeatLeader concurrently; survive single-provider outages via allSettled
+		const [ssRes, blRes] = await Promise.allSettled([
 			fetchScoreSaber(cleaned, fetch),
 			fetchBeatLeader(cleaned, fetch)
 		]);
+		if (ssRes.status === 'rejected' && blRes.status === 'rejected') {
+			throw ssRes.reason;
+		}
+		const ss = ssRes.status === 'fulfilled' ? ssRes.value : null;
+		const bl = blRes.status === 'fulfilled' ? blRes.value : null;
 
 		const chosen = ss?.exact ? ss.player : bl?.exact ? bl.player : ss?.player ?? bl?.player ?? null;
 		if (chosen) {

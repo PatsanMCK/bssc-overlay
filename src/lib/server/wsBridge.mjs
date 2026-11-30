@@ -167,12 +167,18 @@ export function attachOverlayWebSocket(
 					if (!isControl) return;
 
 					if (msg.type === 'set_telemetry') {
-						const gp = /** @type {any} */ (currentState)?.gameplay;
+						if (!currentState) return;
+						const curSeq = Number(/** @type {any} */ (currentState).sceneSeq ?? 0);
+						if (typeof msg.seq === 'number' && msg.seq !== curSeq) return;
+						const gp = /** @type {any} */ (currentState).gameplay;
 						if (gp) {
 							if (msg.p1) gp.p1Telemetry = msg.p1;
 							if (msg.p2) gp.p2Telemetry = msg.p2;
 						}
-						broadcast({ type: 'telemetry', p1: msg.p1 ?? null, p2: msg.p2 ?? null }, ws);
+						broadcast(
+							{ type: 'telemetry', seq: curSeq, p1: msg.p1 ?? null, p2: msg.p2 ?? null },
+							ws
+						);
 					} else if (msg.type === 'set_state' && msg.state) {
 						const prevState = currentState;
 						currentState = msg.state;
