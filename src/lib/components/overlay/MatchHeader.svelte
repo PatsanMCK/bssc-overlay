@@ -19,8 +19,8 @@
 
 	const winsNeeded = $derived(Math.ceil(bestOf / 2));
 	const pips = $derived(Array.from({ length: winsNeeded }, (_, i) => i));
-	const p1Replays = $derived(Math.max(0, Math.floor(p1.replaysRemaining ?? 1)));
-	const p2Replays = $derived(Math.max(0, Math.floor(p2.replaysRemaining ?? 1)));
+	const p1HasReplay = $derived((p1.replaysRemaining ?? 1) > 0);
+	const p2HasReplay = $derived((p2.replaysRemaining ?? 1) > 0);
 </script>
 
 <header class="match-header">
@@ -47,21 +47,19 @@
 					{/each}
 				</div>
 				<div
-					class="replay-pill p1-replay tabular"
-					class:spent={p1Replays === 0}
-					aria-label="{p1.name} replays remaining: {p1Replays}"
+					class="replay-mark"
+					class:spent={!p1HasReplay}
+					aria-label="{p1.name} replay {p1HasReplay ? 'available' : 'used'}"
 				>
-					<svg class="replay-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<svg class="replay-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
 						<path
-							d="M3.2 7.5A4.8 4.8 0 1 1 4.6 11.4"
+							d="M4.5 11.5A7.5 7.5 0 1 1 6.7 17.5"
 							stroke="currentColor"
-							stroke-width="1.8"
+							stroke-width="2.6"
 							stroke-linecap="square"
 						/>
-						<path d="M1.5 5.2L3.2 8.2L5.8 6.4" fill="currentColor" />
+						<path d="M2 8.2L4.6 12.8L8.6 9.8" fill="currentColor" />
 					</svg>
-					<span class="replay-lbl">RPL</span>
-					<span class="replay-val">{p1Replays}</span>
 				</div>
 			</div>
 			<div class="score-num display tabular">{p1.score}</div>
@@ -94,21 +92,19 @@
 					{/each}
 				</div>
 				<div
-					class="replay-pill p2-replay tabular"
-					class:spent={p2Replays === 0}
-					aria-label="{p2.name} replays remaining: {p2Replays}"
+					class="replay-mark"
+					class:spent={!p2HasReplay}
+					aria-label="{p2.name} replay {p2HasReplay ? 'available' : 'used'}"
 				>
-					<svg class="replay-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+					<svg class="replay-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
 						<path
-							d="M3.2 7.5A4.8 4.8 0 1 1 4.6 11.4"
+							d="M4.5 11.5A7.5 7.5 0 1 1 6.7 17.5"
 							stroke="currentColor"
-							stroke-width="1.8"
+							stroke-width="2.6"
 							stroke-linecap="square"
 						/>
-						<path d="M1.5 5.2L3.2 8.2L5.8 6.4" fill="currentColor" />
+						<path d="M2 8.2L4.6 12.8L8.6 9.8" fill="currentColor" />
 					</svg>
-					<span class="replay-lbl">RPL</span>
-					<span class="replay-val">{p2Replays}</span>
 				</div>
 			</div>
 		</div>
@@ -287,60 +283,26 @@
 			transform 280ms var(--ease-snap);
 	}
 
-	.replay-pill {
-		height: 22px;
-		padding: 0 7px;
+	.replay-mark {
+		width: 24px;
+		height: 24px;
 		display: inline-flex;
 		align-items: center;
-		gap: 5px;
-		border: 1.5px solid rgba(255, 255, 255, 0.55);
-		background: #0d0d0d;
+		justify-content: center;
 		color: #ffffff;
-		font-size: 11px;
-		font-weight: 800;
-		letter-spacing: 0.06em;
-		line-height: 1;
 		transition:
-			opacity 240ms ease,
-			border-color 240ms ease;
+			color 240ms ease,
+			opacity 240ms ease;
 	}
 
-	.replay-pill.p1-replay:not(.spent) {
-		border-color: var(--accent-p1);
-	}
-
-	.replay-pill.p2-replay:not(.spent) {
-		border-color: var(--accent-p2);
-	}
-
-	.replay-pill.spent {
-		opacity: 0.4;
-		border-color: rgba(255, 255, 255, 0.25);
-		color: var(--ink-muted);
+	.replay-mark.spent {
+		color: rgba(255, 255, 255, 0.24);
 	}
 
 	.replay-icon {
-		width: 11px;
-		height: 11px;
-		flex-shrink: 0;
-	}
-
-	.replay-lbl {
-		color: var(--ink-secondary);
-		font-weight: 700;
-	}
-
-	.replay-pill.spent .replay-lbl {
-		color: var(--ink-muted);
-	}
-
-	.replay-val {
-		color: #ffffff;
-		font-weight: 900;
-	}
-
-	.replay-pill.spent .replay-val {
-		color: var(--ink-muted);
+		width: 22px;
+		height: 22px;
+		display: block;
 	}
 
 	.pip.p1-pip.filled {

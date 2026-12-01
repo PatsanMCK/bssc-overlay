@@ -531,37 +531,26 @@
 		});
 	}
 
-	function adjustReplays(slot: PlayerSlot, delta: number) {
+	function toggleReplayAvailable(slot: PlayerSlot) {
 		sync.update((d) => {
 			const p = slot === 'p1' ? d.p1 : d.p2;
-			p.replaysRemaining = Math.max(0, Math.min(9, (p.replaysRemaining ?? 1) + delta));
-			if (p.replaysRemaining > (p.replaysMax ?? 1)) {
-				p.replaysMax = p.replaysRemaining;
-			}
+			p.replaysMax = 1;
+			p.replaysRemaining = (p.replaysRemaining ?? 1) > 0 ? 0 : 1;
 		});
-	}
-
-	function setMaxReplays(maxVal: number) {
-		const clamped = Math.max(1, Math.min(9, Math.floor(maxVal)));
-		sync.update((d) => {
-			d.p1.replaysMax = clamped;
-			d.p2.replaysMax = clamped;
-			d.p1.replaysRemaining = Math.min(d.p1.replaysRemaining, clamped);
-			d.p2.replaysRemaining = Math.min(d.p2.replaysRemaining, clamped);
-		});
-		notify(`Max replays per player set to ${clamped}`);
 	}
 
 	function resetReplays() {
 		sync.update((d) => {
-			d.p1.replaysRemaining = Math.max(1, d.p1.replaysMax || 1);
-			d.p2.replaysRemaining = Math.max(1, d.p2.replaysMax || 1);
+			d.p1.replaysMax = 1;
+			d.p2.replaysMax = 1;
+			d.p1.replaysRemaining = 1;
+			d.p2.replaysRemaining = 1;
 			d.gameplay.isReplay = false;
 			d.gameplay.replaySide = null;
 			d.gameplay.toBeatAccuracy = 0;
 			d.gameplay.toBeatScore = 0;
 		});
-		notify('Reset replay counts for both players');
+		notify('Reset replay availability for both players');
 	}
 
 	function triggerReplayCall(slot: PlayerSlot, consumeQuota = true) {
@@ -3321,27 +3310,28 @@
 
 								<div class="pe-replay-bar">
 									<div class="pe-replay-left">
-										<span class="pe-replay-lbl">Replays</span>
-										<div class="mini-stepper">
-											<button class="btn small" onclick={() => adjustReplays(slot, -1)}>−</button>
-											<span class="mini-step-val tabular">
-												{player.replaysRemaining} / {player.replaysMax}
-											</span>
-											<button class="btn small" onclick={() => adjustReplays(slot, 1)}>+</button>
-										</div>
+										<span class="pe-replay-lbl">Replay</span>
+										<button
+											class="btn small"
+											class:primary={(player.replaysRemaining ?? 1) > 0}
+											onclick={() => toggleReplayAvailable(slot)}
+											title="Toggle whether this player still has their replay available"
+										>
+											{(player.replaysRemaining ?? 1) > 0 ? 'Available' : 'Used'}
+										</button>
 									</div>
 									<div class="pe-replay-actions">
 										<button
 											class="btn primary small"
 											onclick={() => triggerReplayCall(slot, true)}
-											title="Use 1 replay, flag Replay Banner, and play Replay Call animation on overlay"
+											title="Mark replay used, flag Replay Banner, and play Replay Call animation on overlay"
 										>
 											Call Replay
 										</button>
 										<button
 											class="btn small"
 											onclick={() => triggerReplayCall(slot, false)}
-											title="Preview Replay Call animation without decrementing replay count"
+											title="Preview Replay Call animation without marking replay as used"
 										>
 											Preview Anim
 										</button>
@@ -3430,116 +3420,98 @@
 						{/each}
 					</div>
 
-					<!-- Break / Timeout (5 Min) & Replay Quota Panel -->
+					<!-- Break / Timeout (5 Min) Panel -->
 					<div class="broadcast-ops-card">
 						<div class="ops-head">
 							<div>
-								<h3 class="display">Break / Timeout &amp; Replays</h3>
+								<h3 class="display">Break / Timeout</h3>
 								<p class="muted">
 									Trigger a 5-minute break curtain on the overlay (syncs with BeatKhana!
-									<code>match:callTimeout</code> / <code>match:endTimeout</code> when connected) or manage
-									replay quotas.
+									<code>match:callTimeout</code> / <code>match:endTimeout</code> when connected).
 								</p>
 							</div>
-							<span class="ops-sync-tag" class:online={sync.state.beatkhana.enabled && bkBridge.hasLiveMatch}>
-								{sync.state.beatkhana.enabled && bkBridge.hasLiveMatch
-									? 'BeatKhana! Timeout Sync Live'
-									: 'Local Overlay Mode'}
-							</span>
+							<div class="ops-head-actions">
+								<button class="btn small" onclick={resetReplays}>Reset Both Replays</button>
+								<span
+									class="ops-sync-tag"
+									class:online={sync.state.beatkhana.enabled && bkBridge.hasLiveMatch}
+								>
+									{sync.state.beatkhana.enabled && bkBridge.hasLiveMatch
+										? 'BeatKhana! Timeout Sync Live'
+										: 'Local Overlay Mode'}
+								</span>
+							</div>
 						</div>
 
-						<div class="ops-grid">
-							<div class="ops-block">
-								<div class="ops-block-head">
-									<span class="ops-label">Break Duration</span>
-									<div class="ops-presets">
-										{#each [180, 300, 600] as sec}
-											<button
-												class="btn small"
-												class:primary={breakDurationSec === sec}
-												onclick={() => (breakDurationSec = sec)}
-											>
-												{sec / 60}m
-											</button>
-										{/each}
-									</div>
-								</div>
-
-								<div class="ops-btn-row">
-									<button
-										class="btn p1-tint"
-										disabled={breakBusy}
-										onclick={() => startBreakTimeout('team', 'p1')}
-									>
-										{sync.state.p1.name} Break ({formatDuration(breakDurationSec)})
-									</button>
-									<button
-										class="btn p2-tint"
-										disabled={breakBusy}
-										onclick={() => startBreakTimeout('team', 'p2')}
-									>
-										{sync.state.p2.name} Break ({formatDuration(breakDurationSec)})
-									</button>
-									<button
-										class="btn primary"
-										disabled={breakBusy}
-										onclick={() => startBreakTimeout('technical', null)}
-									>
-										Technical Break ({formatDuration(breakDurationSec)})
-									</button>
-								</div>
-
-								{#if breakRemainingSec > 0}
-									<div class="ops-active-break tabular">
-										<div class="ops-active-meta">
-											<span class="ops-active-clock display">{formatDuration(breakRemainingSec)}</span>
-											<span>
-												Active: <strong>{sync.state.breakTimeout.callerName}</strong>
-												({sync.state.breakTimeout.source === 'beatkhana' ? 'BeatKhana!' : 'Manual'})
-											</span>
-										</div>
-										<div class="ops-active-btns">
-											<button class="btn small" onclick={() => extendBreakTimeout(60)}>+1:00</button>
-											<button
-												class="btn danger small"
-												disabled={breakBusy}
-												onclick={endBreakTimeout}
-											>
-												End Break
-											</button>
-										</div>
-									</div>
-								{/if}
-
-								{#if breakStatusHint}
-									<div class="ops-hint muted">{breakStatusHint}</div>
-								{:else if bkBridge.timeoutAvailability && !bkBridge.timeoutAvailability.allowed && bkBridge.timeoutAvailability.reason}
-									<div class="ops-hint muted">
-										BeatKhana! status: {bkBridge.timeoutAvailability.reason} (override enabled for host/ref)
-									</div>
-								{/if}
-							</div>
-
-							<div class="ops-block">
-								<div class="ops-block-head">
-									<span class="ops-label">Match Replay Quota</span>
-									<div class="ops-presets">
-										{#each [1, 2, 3] as maxR}
-											<button
-												class="btn small"
-												class:primary={sync.state.p1.replaysMax === maxR &&
-													sync.state.p2.replaysMax === maxR}
-												onclick={() => setMaxReplays(maxR)}
-											>
-												Max {maxR}
-											</button>
-										{/each}
-									</div>
-								</div>
-								<div class="ops-btn-row">
-									<button class="btn" onclick={resetReplays}>Reset Both Replays</button>
+						<div class="ops-block">
+							<div class="ops-block-head">
+								<span class="ops-label">Break Duration</span>
+								<div class="ops-presets">
+									{#each [180, 300, 600] as sec}
+										<button
+											class="btn small"
+											class:primary={breakDurationSec === sec}
+											onclick={() => (breakDurationSec = sec)}
+										>
+											{sec / 60}m
+										</button>
+									{/each}
 								</div>
 							</div>
+
+							<div class="ops-btn-row">
+								<button
+									class="btn p1-tint"
+									disabled={breakBusy}
+									onclick={() => startBreakTimeout('team', 'p1')}
+								>
+									{sync.state.p1.name} Break ({formatDuration(breakDurationSec)})
+								</button>
+								<button
+									class="btn p2-tint"
+									disabled={breakBusy}
+									onclick={() => startBreakTimeout('team', 'p2')}
+								>
+									{sync.state.p2.name} Break ({formatDuration(breakDurationSec)})
+								</button>
+								<button
+									class="btn primary"
+									disabled={breakBusy}
+									onclick={() => startBreakTimeout('technical', null)}
+								>
+									Technical Break ({formatDuration(breakDurationSec)})
+								</button>
+							</div>
+
+							{#if breakRemainingSec > 0}
+								<div class="ops-active-break tabular">
+									<div class="ops-active-meta">
+										<span class="ops-active-clock display">{formatDuration(breakRemainingSec)}</span>
+										<span>
+											Active: <strong>{sync.state.breakTimeout.callerName}</strong>
+											({sync.state.breakTimeout.source === 'beatkhana' ? 'BeatKhana!' : 'Manual'})
+										</span>
+									</div>
+									<div class="ops-active-btns">
+										<button class="btn small" onclick={() => extendBreakTimeout(60)}>+1:00</button>
+										<button
+											class="btn danger small"
+											disabled={breakBusy}
+											onclick={endBreakTimeout}
+										>
+											End Break
+										</button>
+									</div>
+								</div>
+							{/if}
+
+							{#if breakStatusHint}
+								<div class="ops-hint muted">{breakStatusHint}</div>
+							{:else if bkBridge.timeoutAvailability && !bkBridge.timeoutAvailability.allowed && bkBridge.timeoutAvailability.reason}
+								<div class="ops-hint muted">
+									BeatKhana! status: {bkBridge.timeoutAvailability.reason} (override enabled for host/ref)
+								</div>
+							{/if}
 						</div>
 					</div>
 				</div>
@@ -6331,24 +6303,17 @@
 		color: var(--ink-secondary);
 	}
 
-	.mini-stepper {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-	}
-
-	.mini-step-val {
-		min-width: 36px;
-		text-align: center;
-		font-size: 13px;
-		font-weight: 800;
-		color: #ffffff;
-	}
-
 	.pe-replay-actions {
 		display: flex;
 		align-items: center;
 		gap: 6px;
+	}
+
+	.ops-head-actions {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
 	}
 
 	.broadcast-ops-card {
@@ -6385,12 +6350,6 @@
 	.ops-sync-tag.online {
 		border-color: #ffffff;
 		color: #ffffff;
-	}
-
-	.ops-grid {
-		display: grid;
-		grid-template-columns: 1.7fr 1fr;
-		gap: 14px;
 	}
 
 	.ops-block {

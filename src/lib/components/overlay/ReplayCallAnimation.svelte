@@ -47,8 +47,6 @@
 
 {#if activeEvent}
 	{@const isP1 = activeEvent.callerSlot === 'p1'}
-	{@const maxPips = Math.max(1, activeEvent.replaysMax || 1)}
-	{@const pipIndices = Array.from({ length: maxPips }, (_, i) => i)}
 	{@const hasToBeat =
 		(typeof activeEvent.toBeatAccuracy === 'number' && activeEvent.toBeatAccuracy > 0) ||
 		(typeof activeEvent.toBeatScore === 'number' && activeEvent.toBeatScore > 0)}
@@ -74,13 +72,7 @@
 						{/if}
 					</div>
 				</div>
-				<div class="rc-remaining-pill display tabular">
-					{#if activeEvent.replaysRemaining > 0}
-						REPLAYS LEFT: {activeEvent.replaysRemaining}
-					{:else}
-						LAST REPLAY USED
-					{/if}
-				</div>
+				<div class="rc-remaining-pill display">REPLAY USED</div>
 			</header>
 
 			<div class="rc-body">
@@ -108,17 +100,6 @@
 						{isP1 ? 'PLAYER 1' : 'PLAYER 2'} CALLED A MAP REPLAY
 					</div>
 					<div class="rc-caller-name display">{activeEvent.callerName}</div>
-					<div class="rc-pips-row">
-						<span class="rc-pips-label">REPLAY QUOTA</span>
-						<div class="rc-pips">
-							{#each pipIndices as idx}
-								<span class="rc-pip" class:avail={idx < activeEvent.replaysRemaining}></span>
-							{/each}
-						</div>
-						<span class="rc-pips-num tabular">
-							{activeEvent.replaysRemaining} / {maxPips} REMAINING
-						</span>
-					</div>
 				</div>
 			</div>
 
@@ -336,44 +317,6 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-
-	.rc-pips-row {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		margin-top: 4px;
-	}
-
-	.rc-pips-label {
-		font-size: 12px;
-		font-weight: 700;
-		letter-spacing: 0.08em;
-		color: var(--ink-muted);
-	}
-
-	.rc-pips {
-		display: flex;
-		gap: 6px;
-	}
-
-	.rc-pip {
-		width: 22px;
-		height: 10px;
-		border: 1.5px solid rgba(255, 255, 255, 0.38);
-		background: transparent;
-	}
-
-	.rc-pip.avail {
-		background: #ffffff;
-		border-color: #ffffff;
-		box-shadow: inset 0 -3px 0 var(--rc-accent);
-	}
-
-	.rc-pips-num {
-		font-size: 13px;
-		font-weight: 700;
-		color: var(--ink-secondary);
 	}
 
 	.rc-footer {
