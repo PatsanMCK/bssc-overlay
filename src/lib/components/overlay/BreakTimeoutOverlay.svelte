@@ -129,13 +129,6 @@
 					<div class="bt-copy">
 						<div class="bt-tags">
 							<span class="bt-kind-pill display">{durationBadge}</span>
-							{#if shown.kind === 'technical'}
-								<span class="bt-sub-pill">TECHNICAL TIMEOUT</span>
-							{:else}
-								<span class="bt-sub-pill">
-									{isP1 ? 'PLAYER 1 TIMEOUT' : isP2 ? 'PLAYER 2 TIMEOUT' : 'TEAM TIMEOUT'}
-								</span>
-							{/if}
 							{#if shown.source === 'beatkhana'}
 								<span class="bt-bk-pill">BEATKHANA SYNC</span>
 							{/if}
@@ -335,15 +328,6 @@
 
 	.bt-root.accent-tech .bt-kind-pill {
 		color: #000000;
-	}
-
-	.bt-sub-pill {
-		border: 1.5px solid rgba(255, 255, 255, 0.55);
-		color: #ffffff;
-		font-size: 13px;
-		font-weight: 800;
-		letter-spacing: 0.08em;
-		padding: 4px 12px;
 	}
 
 	.bt-bk-pill {
