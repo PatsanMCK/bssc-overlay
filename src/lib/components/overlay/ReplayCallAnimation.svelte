@@ -96,9 +96,6 @@
 				</div>
 
 				<div class="rc-main-info">
-					<div class="rc-action-tag display">
-						{isP1 ? 'PLAYER 1' : 'PLAYER 2'} CALLED A MAP REPLAY
-					</div>
 					<div class="rc-caller-name display">{activeEvent.callerName}</div>
 				</div>
 			</div>
@@ -300,13 +297,6 @@
 		flex-direction: column;
 		gap: 10px;
 		animation: rcTextSlide 520ms cubic-bezier(0.16, 1, 0.3, 1) 140ms both;
-	}
-
-	.rc-action-tag {
-		font-size: 14px;
-		font-weight: 900;
-		letter-spacing: 0.1em;
-		color: var(--rc-accent);
 	}
 
 	.rc-caller-name {
