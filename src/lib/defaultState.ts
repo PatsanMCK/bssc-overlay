@@ -146,6 +146,20 @@ export function createDefaultState(): OverlayState {
 		sceneSeq: 1,
 		lastDraftEvent: null,
 		lastSideSelectEvent: null,
+		lastReplayCallEvent: null,
+		breakTimeout: {
+			active: false,
+			guid: null,
+			kind: 'technical',
+			callerSlot: null,
+			callerName: 'Technical Break',
+			callerAvatar: '/saba-mark-white.png',
+			durationSeconds: 300,
+			startedAtMs: null,
+			endsAtMs: null,
+			source: 'manual',
+			calledByName: null
+		},
 		p1: {
 			id: 'p1',
 			scoresaberId: '76561199105171243',
@@ -158,7 +172,9 @@ export function createDefaultState(): OverlayState {
 			countryRank: 11,
 			pp: 13811.87,
 			seed: 1,
-			score: 0
+			score: 0,
+			replaysRemaining: 1,
+			replaysMax: 1
 		},
 		p2: {
 			id: 'p2',
@@ -172,7 +188,9 @@ export function createDefaultState(): OverlayState {
 			countryRank: 20,
 			pp: 11896.96,
 			seed: 2,
-			score: 0
+			score: 0,
+			replaysRemaining: 1,
+			replaysMax: 1
 		},
 		poolName: 'BSSC QUALIFIERS',
 		poolAuthor: 'snowwisslow',

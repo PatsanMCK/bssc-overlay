@@ -362,3 +362,121 @@ describe('Preview streaming range & matcher invariants', () => {
 		assert.equal(resolvePreviewFile(state, files), null);
 	});
 });
+
+describe('BeatKhana replay count, replay call event, and break/timeout invariants', () => {
+	it('syncs per-player replaysRemaining, fires ReplayCallEvent once, and syncs/clears BeatKhana timeouts', () => {
+		const state = createDefaultState();
+		const baseMatch = {
+			guid: 'match-rpl-bt',
+			matchType: 'Quarterfinals',
+			maxScore: 3,
+			teams: [
+				{
+					teamGuid: 'team-a',
+					teamIndex: 0,
+					points: 1,
+					replaysRemaining: 1,
+					replaysUsed: 0,
+					team: { guid: 'team-a', isSolo: true, name: 'Alpha', captain: { guid: 'u-a', name: 'Alpha' } }
+				},
+				{
+					teamGuid: 'team-b',
+					teamIndex: 1,
+					points: 1,
+					replaysRemaining: 1,
+					replaysUsed: 0,
+					team: { guid: 'team-b', isSolo: true, name: 'Beta', captain: { guid: 'u-b', name: 'Beta' } }
+				}
+			],
+			picksBans: [],
+			results: { scores: [] }
+		};
+
+		// Initial match snapshot: replays synced, no replay animation fired on join
+		applyBeatKhanaOverlayToState(state, { match: baseMatch, detail: { operations: { timeout: null } } });
+		assert.equal(state.p1.replaysRemaining, 1);
+		assert.equal(state.p1.replaysMax, 1);
+		assert.equal(state.p2.replaysRemaining, 1);
+		assert.equal(state.lastReplayCallEvent, null);
+		assert.equal(state.breakTimeout.active, false);
+
+		// Same-match replay call by team-b -> decrements replaysRemaining and fires ReplayCallEvent once
+		const replayPayload = {
+			match: {
+				...baseMatch,
+				teams: [
+					baseMatch.teams[0],
+					{ ...baseMatch.teams[1], replaysRemaining: 0, replaysUsed: 1 }
+				],
+				results: {
+					scores: [
+						{
+							mapGuid: state.activeMapId,
+							teamGuid: 'team-a',
+							score: 850000,
+							accuracy: 0.965,
+							isCallingReplay: false,
+							createdAt: '2026-12-01T10:00:00Z'
+						},
+						{
+							mapGuid: state.activeMapId,
+							teamGuid: 'team-b',
+							score: 820000,
+							accuracy: 0.941,
+							isCallingReplay: true,
+							createdAt: '2026-12-01T10:00:01Z'
+						}
+					]
+				}
+			},
+			notice: { kind: 'replay', teamGuid: 'team-b', mapGuid: state.activeMapId }
+		};
+		applyBeatKhanaOverlayToState(state, replayPayload);
+		assert.equal(state.p2.replaysRemaining, 0);
+		assert.equal(state.p2.replaysMax, 1);
+		assert.equal(state.lastReplayCallEvent?.seq, 1);
+		assert.equal(state.lastReplayCallEvent?.callerSlot, 'p2');
+		assert.equal(state.lastReplayCallEvent?.callerName, 'Beta');
+		assert.equal(state.lastReplayCallEvent?.toBeatScore, 850000);
+
+		// Duplicate snapshot does not re-trigger the animation
+		applyBeatKhanaOverlayToState(state, replayPayload);
+		assert.equal(state.lastReplayCallEvent?.seq, 1);
+
+		// BeatKhana 5-minute team timeout arrives with serverTime clock-skew correction
+		const nowIso = new Date().toISOString();
+		const endsIso = new Date(Date.now() + 300_000).toISOString();
+		applyBeatKhanaOverlayToState(state, {
+			match: baseMatch,
+			detail: {
+				operations: {
+					serverTime: nowIso,
+					timeout: {
+						guid: 'to-123',
+						kind: 'team',
+						teamGuid: 'team-a',
+						durationSeconds: 300,
+						startedAt: nowIso,
+						endsAt: endsIso
+					}
+				}
+			}
+		});
+		assert.equal(state.breakTimeout.active, true);
+		assert.equal(state.breakTimeout.guid, 'to-123');
+		assert.equal(state.breakTimeout.kind, 'team');
+		assert.equal(state.breakTimeout.callerSlot, 'p1');
+		assert.equal(state.breakTimeout.callerName, 'Alpha');
+		assert.equal(state.breakTimeout.durationSeconds, 300);
+		assert.equal(state.breakTimeout.source, 'beatkhana');
+
+		// BeatKhana ends timeout early -> overlay break clears cleanly
+		applyBeatKhanaOverlayToState(state, {
+			match: baseMatch,
+			detail: { operations: { serverTime: nowIso, timeout: null } },
+			notice: { kind: 'timeoutEnded' }
+		});
+		assert.equal(state.breakTimeout.active, false);
+		assert.equal(state.breakTimeout.guid, null);
+	});
+});

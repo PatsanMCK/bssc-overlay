@@ -47,11 +47,32 @@ function normalizeState(parsed: Partial<OverlayState>): OverlayState {
 		...parsed,
 		p1: {
 			...base.p1,
-			...(parsed.p1 ?? {})
+			...(parsed.p1 ?? {}),
+			replaysRemaining:
+				typeof parsed.p1?.replaysRemaining === 'number' && Number.isFinite(parsed.p1.replaysRemaining)
+					? Math.max(0, Math.floor(parsed.p1.replaysRemaining))
+					: base.p1.replaysRemaining,
+			replaysMax:
+				typeof parsed.p1?.replaysMax === 'number' && Number.isFinite(parsed.p1.replaysMax)
+					? Math.max(1, Math.floor(parsed.p1.replaysMax))
+					: base.p1.replaysMax
 		},
 		p2: {
 			...base.p2,
-			...(parsed.p2 ?? {})
+			...(parsed.p2 ?? {}),
+			replaysRemaining:
+				typeof parsed.p2?.replaysRemaining === 'number' && Number.isFinite(parsed.p2.replaysRemaining)
+					? Math.max(0, Math.floor(parsed.p2.replaysRemaining))
+					: base.p2.replaysRemaining,
+			replaysMax:
+				typeof parsed.p2?.replaysMax === 'number' && Number.isFinite(parsed.p2.replaysMax)
+					? Math.max(1, Math.floor(parsed.p2.replaysMax))
+					: base.p2.replaysMax
+		},
+		lastReplayCallEvent: parsed.lastReplayCallEvent ?? base.lastReplayCallEvent,
+		breakTimeout: {
+			...base.breakTimeout,
+			...(parsed.breakTimeout ?? {})
 		},
 		maps,
 		waiting: {

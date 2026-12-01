@@ -1,0 +1,448 @@
+<script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { formatDuration, prefersReducedMotion } from '$lib/format';
+	import type { BreakTimeoutState } from '$lib/types';
+
+	let { timeout }: { timeout: BreakTimeoutState | null | undefined } = $props();
+
+	let nowMs = $state(Date.now());
+	let phase = $state<'hidden' | 'line' | 'open' | 'closing'>('hidden');
+	let shown = $state<BreakTimeoutState | null>(null);
+	let timers: ReturnType<typeof setTimeout>[] = [];
+
+	function clearTimers() {
+		for (const t of timers) clearTimeout(t);
+		timers = [];
+	}
+
+	function schedule(fn: () => void, ms: number) {
+		timers.push(setTimeout(fn, ms));
+	}
+
+	// Only tick clock while a timeout is active or animating out
+	$effect(() => {
+		const isLive = Boolean(timeout?.active && timeout?.endsAtMs);
+		if (!isLive && !shown) return;
+		nowMs = Date.now();
+		const tick = setInterval(() => {
+			nowMs = Date.now();
+		}, 200);
+		return () => clearInterval(tick);
+	});
+
+	// Manage line -> open -> closing curtain lifecycle
+	$effect(() => {
+		const target =
+			timeout && timeout.active && timeout.endsAtMs && timeout.endsAtMs > nowMs
+				? timeout
+				: null;
+
+		if (target && target.guid !== shown?.guid) {
+			clearTimers();
+			shown = { ...target };
+			if (prefersReducedMotion()) {
+				phase = 'open';
+			} else {
+				phase = 'line';
+				schedule(() => {
+					phase = 'open';
+				}, 360);
+			}
+		} else if (target && shown && target.guid === shown.guid) {
+			if (
+				target.endsAtMs !== shown.endsAtMs ||
+				target.durationSeconds !== shown.durationSeconds ||
+				target.callerName !== shown.callerName ||
+				target.callerSlot !== shown.callerSlot
+			) {
+				shown = { ...target };
+			}
+		} else if (!target && shown && phase !== 'closing' && phase !== 'hidden') {
+			clearTimers();
+			if (prefersReducedMotion()) {
+				phase = 'hidden';
+				shown = null;
+			} else {
+				phase = 'closing';
+				schedule(() => {
+					phase = 'hidden';
+					shown = null;
+				}, 440);
+			}
+		}
+	});
+
+	onDestroy(() => {
+		clearTimers();
+	});
+
+	const remainingSec = $derived(
+		shown?.endsAtMs ? Math.max(0, Math.ceil((shown.endsAtMs - nowMs) / 1000)) : 0
+	);
+
+	const progressRatio = $derived.by(() => {
+		if (!shown?.endsAtMs) return 0;
+		const totalMs = Math.max(1000, (shown.durationSeconds || 300) * 1000);
+		const leftMs = Math.max(0, shown.endsAtMs - nowMs);
+		return Math.max(0, Math.min(1, leftMs / totalMs));
+	});
+
+	const durationBadge = $derived.by(() => {
+		const sec = shown?.durationSeconds || 300;
+		if (sec % 60 === 0) return `${sec / 60}-MINUTE BREAK`;
+		return `${formatDuration(sec)} BREAK`;
+	});
+
+	const isUrgent = $derived(phase === 'open' && remainingSec > 0 && remainingSec <= 10);
+</script>
+
+{#if shown && phase !== 'hidden'}
+	{@const isP1 = shown.kind === 'team' && shown.callerSlot === 'p1'}
+	{@const isP2 = shown.kind === 'team' && shown.callerSlot === 'p2'}
+	<div
+		class="bt-root"
+		class:phase-line={phase === 'line'}
+		class:phase-open={phase === 'open'}
+		class:phase-closing={phase === 'closing'}
+		class:accent-p1={isP1}
+		class:accent-p2={isP2}
+		class:accent-tech={!isP1 && !isP2}
+		class:urgent={isUrgent}
+		aria-live="polite"
+	>
+		<div class="bt-scrim"></div>
+
+		<div class="bt-curtain">
+			<div class="bt-band">
+				<div class="bt-edge"></div>
+
+				<div class="bt-left">
+					<div class="bt-visual" class:is-logo={shown.kind === 'technical'}>
+						<img
+							src={shown.kind === 'technical'
+								? '/saba-mark-black.png'
+								: shown.callerAvatar || '/saba-mark-white.png'}
+							alt=""
+						/>
+					</div>
+
+					<div class="bt-copy">
+						<div class="bt-tags">
+							<span class="bt-kind-pill display">{durationBadge}</span>
+							{#if shown.kind === 'technical'}
+								<span class="bt-sub-pill">TECHNICAL TIMEOUT</span>
+							{:else}
+								<span class="bt-sub-pill">
+									{isP1 ? 'PLAYER 1 TIMEOUT' : isP2 ? 'PLAYER 2 TIMEOUT' : 'TEAM TIMEOUT'}
+								</span>
+							{/if}
+							{#if shown.source === 'beatkhana'}
+								<span class="bt-bk-pill">BEATKHANA SYNC</span>
+							{/if}
+						</div>
+
+						<div class="bt-headline display">
+							{#if shown.kind === 'technical'}
+								TECHNICAL BREAK
+							{:else}
+								{shown.callerName} CALLED A BREAK
+							{/if}
+						</div>
+
+						<div class="bt-note">
+							Match paused — players will resume once the countdown finishes or both sides are ready
+						</div>
+					</div>
+				</div>
+
+				<div class="bt-clock">
+					<span class="bt-clock-label display">RESUMES IN</span>
+					<div class="bt-clock-digits display tabular">{formatDuration(remainingSec)}</div>
+				</div>
+			</div>
+
+			<div class="bt-progress-track">
+				<div class="bt-progress-fill" style:transform={`scaleX(${progressRatio})`}></div>
+			</div>
+		</div>
+	</div>
+{/if}
+
+<style>
+	.bt-root {
+		position: absolute;
+		inset: 0;
+		z-index: 40;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		pointer-events: none;
+	}
+
+	.bt-root.accent-p1 {
+		--bt-accent: var(--accent-p1);
+	}
+
+	.bt-root.accent-p2 {
+		--bt-accent: var(--accent-p2);
+	}
+
+	.bt-root.accent-tech {
+		--bt-accent: #ffffff;
+	}
+
+	.bt-scrim {
+		position: absolute;
+		inset: 0;
+		background: rgba(0, 0, 0, 0.56);
+		opacity: 0;
+		transition: opacity 420ms ease;
+	}
+
+	.bt-root.phase-open .bt-scrim {
+		opacity: 1;
+	}
+
+	.bt-root.phase-closing .bt-scrim {
+		opacity: 0;
+		transition-duration: 360ms;
+	}
+
+	.bt-curtain {
+		position: relative;
+		width: 1920px;
+		background: #000000;
+		border-top: 3px solid #ffffff;
+		border-bottom: 3px solid #ffffff;
+		overflow: hidden;
+		transform-origin: center center;
+		box-shadow: 0 22px 60px rgba(0, 0, 0, 0.72);
+		transition:
+			transform 460ms cubic-bezier(0.16, 1, 0.3, 1),
+			opacity 360ms ease;
+	}
+
+	.bt-root.phase-line .bt-curtain {
+		transform: scaleY(0.015);
+		animation: btLineDraw 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+	}
+
+	.bt-root.phase-open .bt-curtain {
+		transform: scaleX(1) scaleY(1);
+		opacity: 1;
+	}
+
+	.bt-root.phase-closing .bt-curtain {
+		transform: scaleY(0.015);
+		opacity: 0;
+		transition:
+			transform 360ms cubic-bezier(0.55, 0, 1, 0.45),
+			opacity 320ms ease 100ms;
+	}
+
+	.bt-band {
+		height: 224px;
+		padding: 0 72px 0 0;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 40px;
+		opacity: 0;
+		transform: translateY(12px);
+		transition:
+			opacity 320ms ease 120ms,
+			transform 360ms cubic-bezier(0.16, 1, 0.3, 1) 120ms;
+	}
+
+	.bt-root.phase-open .bt-band {
+		opacity: 1;
+		transform: translateY(0);
+	}
+
+	.bt-root.phase-closing .bt-band {
+		opacity: 0;
+		transition-delay: 0ms;
+		transition-duration: 180ms;
+	}
+
+	.bt-edge {
+		width: 14px;
+		height: 100%;
+		background: var(--bt-accent);
+		flex-shrink: 0;
+	}
+
+	.bt-left {
+		display: flex;
+		align-items: center;
+		gap: 32px;
+		min-width: 0;
+		flex: 1;
+		padding-left: 44px;
+	}
+
+	.bt-visual {
+		width: 118px;
+		height: 118px;
+		border: 3px solid var(--bt-accent);
+		background: #141414;
+		overflow: hidden;
+		flex-shrink: 0;
+	}
+
+	.bt-visual.is-logo {
+		background: #ffffff;
+		border-color: #ffffff;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 18px;
+	}
+
+	.bt-visual img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
+	}
+
+	.bt-visual.is-logo img {
+		object-fit: contain;
+	}
+
+	.bt-copy {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		min-width: 0;
+	}
+
+	.bt-tags {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		flex-wrap: wrap;
+	}
+
+	.bt-kind-pill {
+		background: var(--bt-accent);
+		color: #ffffff;
+		font-size: 14px;
+		font-weight: 900;
+		letter-spacing: 0.08em;
+		padding: 5px 14px;
+	}
+
+	.bt-root.accent-tech .bt-kind-pill {
+		color: #000000;
+	}
+
+	.bt-sub-pill {
+		border: 1.5px solid rgba(255, 255, 255, 0.55);
+		color: #ffffff;
+		font-size: 13px;
+		font-weight: 800;
+		letter-spacing: 0.08em;
+		padding: 4px 12px;
+	}
+
+	.bt-bk-pill {
+		border: 1.5px solid rgba(255, 255, 255, 0.28);
+		color: var(--ink-secondary);
+		font-size: 12px;
+		font-weight: 700;
+		letter-spacing: 0.08em;
+		padding: 4px 10px;
+	}
+
+	.bt-headline {
+		font-size: 46px;
+		font-weight: 900;
+		line-height: 1.05;
+		color: #ffffff;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.bt-note {
+		font-size: 16px;
+		color: var(--ink-secondary);
+	}
+
+	.bt-clock {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+		gap: 4px;
+		flex-shrink: 0;
+		padding-left: 36px;
+		border-left: 2px solid rgba(255, 255, 255, 0.24);
+	}
+
+	.bt-clock-label {
+		font-size: 13px;
+		font-weight: 800;
+		letter-spacing: 0.14em;
+		color: var(--ink-secondary);
+	}
+
+	.bt-clock-digits {
+		font-size: 86px;
+		font-weight: 900;
+		line-height: 0.95;
+		color: #ffffff;
+		min-width: 310px;
+		text-align: right;
+	}
+
+	.bt-root.urgent .bt-clock-digits {
+		color: var(--accent-p1);
+		animation: btUrgentPulse 1s ease-in-out infinite;
+	}
+
+	.bt-progress-track {
+		height: 8px;
+		width: 100%;
+		background: rgba(255, 255, 255, 0.14);
+	}
+
+	.bt-progress-fill {
+		height: 100%;
+		width: 100%;
+		background: var(--bt-accent);
+		transform-origin: left center;
+		transition: transform 220ms linear;
+		will-change: transform;
+	}
+
+	@keyframes btLineDraw {
+		from {
+			transform: scaleX(0) scaleY(0.015);
+		}
+		to {
+			transform: scaleX(1) scaleY(0.015);
+		}
+	}
+
+	@keyframes btUrgentPulse {
+		0%,
+		100% {
+			opacity: 1;
+		}
+		50% {
+			opacity: 0.55;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.bt-scrim,
+		.bt-curtain,
+		.bt-band,
+		.bt-progress-fill,
+		.bt-root.urgent .bt-clock-digits {
+			animation: none;
+			transition: none;
+		}
+	}
+</style>

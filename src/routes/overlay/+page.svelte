@@ -15,6 +15,8 @@
 	import CastersCorner from '$lib/components/overlay/CastersCorner.svelte';
 	import SpotifyCorner from '$lib/components/overlay/SpotifyCorner.svelte';
 	import SideSelectAnimation from '$lib/components/overlay/SideSelectAnimation.svelte';
+	import ReplayCallAnimation from '$lib/components/overlay/ReplayCallAnimation.svelte';
+	import BreakTimeoutOverlay from '$lib/components/overlay/BreakTimeoutOverlay.svelte';
 
 	const sync = createOverlaySync('overlay');
 
@@ -193,10 +195,13 @@
 			></video>
 		{/if}
 
+		<BreakTimeoutOverlay timeout={sync.state.breakTimeout} />
+
 		<CastersCorner settings={sync.state.casters} live={sync.castersLive} scene={displayedScene} />
 		<SpotifyCorner settings={sync.state.spotify} live={sync.spotifyLive} scene={displayedScene} />
 
 		<SideSelectAnimation event={sync.state.lastSideSelectEvent} />
+		<ReplayCallAnimation event={sync.state.lastReplayCallEvent} />
 		<SceneTransition active={transitionActive} style={transitionStyle} keySeq={transitionKey} />
 	</div>
 </div>

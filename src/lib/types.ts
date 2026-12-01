@@ -66,6 +66,10 @@ export interface DraftFlowState {
 	bkSide1TeamGuid?: string | null;
 	/** Count of BeatKhana! `decideTeams` flow entries seen on this match */
 	bkDecideTeamsCount?: number;
+	/** Signature of the latest BeatKhana! replay call so animations fire once per call */
+	bkReplaySignature?: string | null;
+	/** Active BeatKhana! timeout GUID currently mirrored into overlay state */
+	bkTimeoutGuid?: string | null;
 	/** Operator skipped remaining manual protects so the flow can jump to BeatKhana's current step */
 	manualProtectsDone?: boolean;
 	/** True after a map is picked; hides the next-step indicator on the overlay until "Map Played" is pressed */
@@ -87,6 +91,36 @@ export interface SideSelectEvent {
 	rollWinnerChose?: 'team1' | 'team2' | null;
 }
 
+export interface ReplayCallEvent {
+	seq: number;
+	callerSlot: PlayerSlot;
+	callerName: string;
+	callerAvatar: string;
+	opponentName: string;
+	opponentAvatar: string;
+	replaysRemaining: number;
+	replaysMax: number;
+	mapName?: string;
+	mapCoverUrl?: string;
+	toBeatAccuracy?: number;
+	toBeatScore?: number;
+	roundName?: string;
+}
+
+export interface BreakTimeoutState {
+	active: boolean;
+	guid: string | null;
+	kind: 'team' | 'technical';
+	callerSlot: PlayerSlot | null;
+	callerName: string;
+	callerAvatar: string;
+	durationSeconds: number;
+	startedAtMs: number | null;
+	endsAtMs: number | null;
+	source: 'beatkhana' | 'manual';
+	calledByName?: string | null;
+}
+
 export interface PlayerInfo {
 	id: string;
 	scoresaberId: string;
@@ -104,6 +138,8 @@ export interface PlayerInfo {
 	pp: number;
 	seed: number;
 	score: number;
+	replaysRemaining: number;
+	replaysMax: number;
 }
 
 export interface PoolMap {
@@ -286,6 +322,10 @@ export interface OverlayState {
 	} | null;
 	/** Last BeatKhana! Team 1 side selection reveal event */
 	lastSideSelectEvent: SideSelectEvent | null;
+	/** Last Replay Call broadcast animation event */
+	lastReplayCallEvent: ReplayCallEvent | null;
+	/** Active 5-minute break / timeout state (synced with BeatKhana! or local operator) */
+	breakTimeout: BreakTimeoutState;
 	p1: PlayerInfo;
 	p2: PlayerInfo;
 	poolName: string;

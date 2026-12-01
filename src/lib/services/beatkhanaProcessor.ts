@@ -20,6 +20,8 @@ export interface ResolvedTeamSlot {
 	teamGuid: string | null;
 	team: any;
 	points: number | null;
+	replaysRemaining: number | null;
+	replaysUsed: number | null;
 	userGuids: string[];
 	platformId: string | null;
 	platformIds: string[];
@@ -293,7 +295,9 @@ export function resolveMatchSides(
 	const buildSlot = (
 		team: any,
 		teamGuid: string | null,
-		points: number | null
+		points: number | null,
+		replaysRemaining: number | null = null,
+		replaysUsed: number | null = null
 	): ResolvedTeamSlot | null => {
 		if (!team) return null;
 		const userGuids = extractUserGuidsFromTeamObj(team);
@@ -303,6 +307,8 @@ export function resolveMatchSides(
 			teamGuid,
 			team,
 			points,
+			replaysRemaining,
+			replaysUsed,
 			userGuids,
 			platformId: ident.id,
 			platformIds: ident.allIds,
@@ -343,7 +349,13 @@ export function resolveMatchSides(
 							? entry.points
 							: typeof match.results?.[fallbackScoreKey] === 'number'
 								? match.results[fallbackScoreKey]
-								: null
+								: null,
+						typeof entry.replaysRemaining === 'number' && Number.isFinite(entry.replaysRemaining)
+							? Math.max(0, Math.floor(entry.replaysRemaining))
+							: null,
+						typeof entry.replaysUsed === 'number' && Number.isFinite(entry.replaysUsed)
+							? Math.max(0, Math.floor(entry.replaysUsed))
+							: null
 					)
 				: null;
 
@@ -798,6 +810,14 @@ export function applyBeatKhanaOverlayToState(
 		bkPayload?.detail?.operations ?? bkPayload?.matchOperationsState ?? null;
 	const taState =
 		bkPayload?.detail?.tournamentAssistant ?? bkPayload?.tournamentAssistant ?? null;
+	const bkNotice = bkPayload?.notice ?? bkPayload?.detail?.notice ?? null;
+	const bkSettings = bkPayload?.detail?.settings ?? bkPayload?.settings ?? match?.settings ?? null;
+	const configuredMaxReplays =
+		typeof bkSettings?.replaysPerMatch === 'number' && bkSettings.replaysPerMatch > 0
+			? Math.floor(bkSettings.replaysPerMatch)
+			: typeof match?.replaysPerMatch === 'number' && match.replaysPerMatch > 0
+				? Math.floor(match.replaysPerMatch)
+				: null;
 
 	const side1Override = extractSide1TeamGuid(match, operations);
 	const incomingSide1Guid = side1Override ? String(side1Override) : null;
@@ -825,11 +845,19 @@ export function applyBeatKhanaOverlayToState(
 		draft.draftFlow.bkMapActionCount = 0;
 		draft.draftFlow.bkSide1TeamGuid = incomingSide1Guid;
 		draft.draftFlow.bkDecideTeamsCount = decideTeamsCount;
+		draft.draftFlow.bkReplaySignature = null;
+		draft.draftFlow.bkTimeoutGuid = null;
 		draft.draftFlow.manualProtectsDone = false;
 		draft.draftFlow.awaitingMapPlay = false;
 		draft.draftFlow.history = [];
 		draft.lastDraftEvent = null;
 		draft.lastSideSelectEvent = null;
+		draft.lastReplayCallEvent = null;
+		if (draft.breakTimeout.source === 'beatkhana') {
+			draft.breakTimeout.active = false;
+			draft.breakTimeout.guid = null;
+			draft.breakTimeout.endsAtMs = null;
+		}
 		draft.gameplay.p1Telemetry = emptyTelemetry();
 		draft.gameplay.p2Telemetry = emptyTelemetry();
 	}
@@ -904,6 +932,21 @@ export function applyBeatKhanaOverlayToState(
 
 		if (side.points !== null) player.score = side.points;
 		else if (!isSameMatch) player.score = 0;
+
+		if (side.replaysRemaining !== null) {
+			player.replaysRemaining = side.replaysRemaining;
+			if (side.replaysUsed !== null) {
+				player.replaysMax = Math.max(1, side.replaysRemaining + side.replaysUsed);
+			} else if (configuredMaxReplays !== null) {
+				player.replaysMax = Math.max(configuredMaxReplays, side.replaysRemaining);
+			} else {
+				player.replaysMax = Math.max(player.replaysMax || 1, side.replaysRemaining);
+			}
+		} else if (!isSameMatch) {
+			const fallbackMax = configuredMaxReplays ?? Math.max(1, player.replaysMax || 1);
+			player.replaysMax = fallbackMax;
+			player.replaysRemaining = fallbackMax;
+		}
 
 		player.discordIds = side.discordIds;
 		player.discordNames = side.discordNames;
@@ -1196,6 +1239,115 @@ export function applyBeatKhanaOverlayToState(
 	draft.gameplay.replaySide = replay.replaySide;
 	draft.gameplay.toBeatAccuracy = replay.toBeatAccuracy;
 	draft.gameplay.toBeatScore = replay.toBeatScore;
+
+	// Trigger ReplayCallEvent once per newly detected BeatKhana replay call
+	const noticeReplaySlot: PlayerSlot | null = (() => {
+		if (bkNotice?.kind !== 'replay' || !bkNotice?.teamGuid) return null;
+		const tGuid = String(bkNotice.teamGuid);
+		if (team1Guid && tGuid === team1Guid) return 'p1';
+		if (team2Guid && tGuid === team2Guid) return 'p2';
+		return null;
+	})();
+	const replayCallerSlot: PlayerSlot | null =
+		replay.isReplay && replay.replaySide
+			? replay.replaySide === 'left'
+				? 'p1'
+				: 'p2'
+			: noticeReplaySlot;
+	const replaySig = replayCallerSlot
+		? `${replay.isReplay ? 'score' : 'notice'}:${replayCallerSlot}:${replay.toBeatScore}:${Math.round(replay.toBeatAccuracy * 100)}:${draft.p1.replaysRemaining}:${draft.p2.replaysRemaining}`
+		: null;
+
+	if (!isSameMatch) {
+		draft.draftFlow.bkReplaySignature = replaySig;
+	} else if (replayCallerSlot && replaySig && replaySig !== draft.draftFlow.bkReplaySignature) {
+		draft.draftFlow.bkReplaySignature = replaySig;
+		const caller = replayCallerSlot === 'p1' ? draft.p1 : draft.p2;
+		const opponent = replayCallerSlot === 'p1' ? draft.p2 : draft.p1;
+		const replayMap =
+			(bkNotice?.mapGuid
+				? draft.maps.find((m) => m.id === String(bkNotice.mapGuid))
+				: null) ??
+			draft.maps.find((m) => m.id === draft.activeMapId) ??
+			null;
+		draft.lastReplayCallEvent = {
+			seq: (draft.lastReplayCallEvent?.seq ?? 0) + 1,
+			callerSlot: replayCallerSlot,
+			callerName: caller.name,
+			callerAvatar: caller.avatarUrl,
+			opponentName: opponent.name,
+			opponentAvatar: opponent.avatarUrl,
+			replaysRemaining: caller.replaysRemaining,
+			replaysMax: caller.replaysMax,
+			mapName: replayMap?.songName,
+			mapCoverUrl: replayMap?.coverUrl,
+			toBeatAccuracy: replay.toBeatAccuracy > 0 ? replay.toBeatAccuracy : undefined,
+			toBeatScore: replay.toBeatScore > 0 ? replay.toBeatScore : undefined,
+			roundName: draft.roundName
+		};
+	} else if (!replay.isReplay && bkNotice?.kind !== 'replay') {
+		draft.draftFlow.bkReplaySignature = null;
+	}
+
+	// BeatKhana! Break / Timeout sync (operations.timeout + serverTime clock-skew correction)
+	const bkTimeout = operations?.timeout ?? match?.timeout ?? null;
+	const serverTimeRaw =
+		operations?.serverTime ?? bkPayload?.detail?.serverTime ?? bkPayload?.serverTime ?? null;
+	const nowMs = Date.now();
+	const parsedServerMs = serverTimeRaw ? Date.parse(String(serverTimeRaw)) : Number.NaN;
+	const clockOffsetMs = Number.isFinite(parsedServerMs) ? nowMs - parsedServerMs : 0;
+	const parsedEndsAtMs = bkTimeout?.endsAt
+		? Date.parse(String(bkTimeout.endsAt)) + clockOffsetMs
+		: Number.NaN;
+
+	if (bkTimeout && Number.isFinite(parsedEndsAtMs) && parsedEndsAtMs > nowMs) {
+		const kind: 'team' | 'technical' =
+			bkTimeout.kind === 'technical' ? 'technical' : 'team';
+		let callerSlot: PlayerSlot | null = null;
+		if (kind === 'team' && bkTimeout.teamGuid) {
+			const tGuid = String(bkTimeout.teamGuid);
+			if (team1Guid && tGuid === team1Guid) callerSlot = 'p1';
+			else if (team2Guid && tGuid === team2Guid) callerSlot = 'p2';
+		}
+		const callerPlayer =
+			callerSlot === 'p1' ? draft.p1 : callerSlot === 'p2' ? draft.p2 : null;
+		const durationSeconds =
+			typeof bkTimeout.durationSeconds === 'number' && bkTimeout.durationSeconds > 0
+				? Math.round(bkTimeout.durationSeconds)
+				: 300;
+		const parsedStartedMs = bkTimeout.startedAt
+			? Date.parse(String(bkTimeout.startedAt)) + clockOffsetMs
+			: Number.NaN;
+		const guid = String(bkTimeout.guid ?? `bk-${Math.round(parsedEndsAtMs)}`);
+
+		draft.breakTimeout = {
+			active: true,
+			guid,
+			kind,
+			callerSlot,
+			callerName:
+				callerPlayer?.name ?? (kind === 'technical' ? 'Technical Break' : 'Team Break'),
+			callerAvatar: callerPlayer?.avatarUrl ?? DEFAULT_FALLBACK_AVATAR,
+			durationSeconds,
+			startedAtMs: Number.isFinite(parsedStartedMs)
+				? parsedStartedMs
+				: parsedEndsAtMs - durationSeconds * 1000,
+			endsAtMs: parsedEndsAtMs,
+			source: 'beatkhana',
+			calledByName: bkTimeout.calledByName ? String(bkTimeout.calledByName) : null
+		};
+		draft.draftFlow.bkTimeoutGuid = guid;
+	} else if (
+		(operations && 'timeout' in operations && !bkTimeout) ||
+		bkNotice?.kind === 'timeoutEnded'
+	) {
+		if (draft.breakTimeout.source === 'beatkhana' || draft.draftFlow.bkTimeoutGuid) {
+			draft.breakTimeout.active = false;
+			draft.breakTimeout.guid = null;
+			draft.breakTimeout.endsAtMs = null;
+			draft.draftFlow.bkTimeoutGuid = null;
+		}
+	}
 
 	const playedResults = buildPlayedResultsFromBeatKhana(
 		match,

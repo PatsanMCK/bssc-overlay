@@ -7,7 +7,24 @@ import {
 	resolveMatchSides,
 	type ResolveSidesContext
 } from './beatkhanaProcessor';
-import type { BeatKhanaRuntimeConfig, DiscordCastersLive, LivePlayerTelemetry } from '$lib/types';
+import type {
+	BeatKhanaRuntimeConfig,
+	DiscordCastersLive,
+	LivePlayerTelemetry,
+	PlayerSlot
+} from '$lib/types';
+
+export interface BeatKhanaTimeoutAvailability {
+	situation: string;
+	allowed: boolean;
+	reason?: string | null;
+}
+
+export interface BeatKhanaTimeoutActionResult {
+	ok: boolean;
+	syncedToBeatKhana: boolean;
+	error?: string;
+}
 
 export interface BeatKhanaCallbacks {
 	onOverlayData: (bkPayload: any) => void;
@@ -90,10 +107,14 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 	let lastTaMapHash: string | null = null;
 	let p1Guids: string[] = [];
 	let p2Guids: string[] = [];
+	let p1TeamGuid: string | null = null;
+	let p2TeamGuid: string | null = null;
 	let p1PlatformIds: string[] = [];
 	let p2PlatformIds: string[] = [];
+	let currentTournamentGuid: string | null = null;
 	let subscribedMatchGuid: string | null = null;
 	let subscribedCastersMatchGuid: string | null = null;
+	let timeoutAvailability = $state<BeatKhanaTimeoutAvailability | null>(null);
 
 	function mapBkCastersState(bkState: any): DiscordCastersLive {
 		const channelId = bkState?.channelId ? String(bkState.channelId) : null;
@@ -179,6 +200,8 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		const right = currentSwapSides ? side1 : side2;
 		p1Guids = left?.userGuids ?? [];
 		p2Guids = right?.userGuids ?? [];
+		p1TeamGuid = left?.teamGuid ?? null;
+		p2TeamGuid = right?.teamGuid ?? null;
 		p1PlatformIds = left?.platformIds ?? [];
 		p2PlatformIds = right?.platformIds ?? [];
 	}
@@ -188,6 +211,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		if (next === currentSwapSides) return;
 		currentSwapSides = next;
 		[p1Guids, p2Guids] = [p2Guids, p1Guids];
+		[p1TeamGuid, p2TeamGuid] = [p2TeamGuid, p1TeamGuid];
 		[p1PlatformIds, p2PlatformIds] = [p2PlatformIds, p1PlatformIds];
 	}
 
@@ -261,7 +285,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		}
 	}
 
-	function applyDetail(detail: any) {
+	function applyDetail(detail: any, notice?: any) {
 		if (!detail) return;
 		if (
 			subscribedMatchGuid &&
@@ -276,6 +300,12 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		if (typeof detail.revision === 'number') {
 			lastRevision = detail.revision;
 		}
+		if (detail.tournamentGuid) {
+			currentTournamentGuid = String(detail.tournamentGuid);
+		}
+		if (detail.operations?.timeoutAvailability !== undefined) {
+			timeoutAvailability = detail.operations.timeoutAvailability ?? null;
+		}
 		if (detail.match) {
 			const side1Override = extractSide1TeamGuid(detail.match, detail.operations);
 			extractTeamGuidsFromMatch(
@@ -284,7 +314,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 				detail.operations,
 				detail.tournamentAssistant
 			);
-			callbacks.onOverlayData({ match: detail.match, detail });
+			callbacks.onOverlayData({ match: detail.match, detail, notice: notice ?? detail.notice ?? null });
 		}
 		// Only apply TA state when detail came from staff/overlay room or carries non-null TA state
 		if (
@@ -297,6 +327,14 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 
 	function applyOverlaySnapshot(overlayObj: any) {
 		if (!overlayObj) return;
+		if (overlayObj.tournamentGuid || overlayObj.match?.tournamentGuid) {
+			currentTournamentGuid = String(
+				overlayObj.tournamentGuid ?? overlayObj.match?.tournamentGuid
+			);
+		}
+		if (overlayObj.matchOperationsState?.timeoutAvailability !== undefined) {
+			timeoutAvailability = overlayObj.matchOperationsState.timeoutAvailability ?? null;
+		}
 		if (overlayObj.match) {
 			const side1Override = extractSide1TeamGuid(overlayObj.match, overlayObj.matchOperationsState);
 			extractTeamGuidsFromMatch(
@@ -341,13 +379,17 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		}
 		subscribedMatchGuid = null;
 		subscribedCastersMatchGuid = null;
+		currentTournamentGuid = null;
 		currentSwapSides = false;
 		lastRevision = -1;
 		lastTaMapHash = null;
 		p1Guids = [];
 		p2Guids = [];
+		p1TeamGuid = null;
+		p2TeamGuid = null;
 		p1PlatformIds = [];
 		p2PlatformIds = [];
+		timeoutAvailability = null;
 		wsStatus = 'idle';
 		wsMessage = 'Disconnected';
 		taStatus = 'idle';
@@ -365,6 +407,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		if (!browser) return;
 		disconnect();
 		currentSwapSides = Boolean(cfg.swapSides);
+		currentTournamentGuid = cfg.tournamentGuid ? String(cfg.tournamentGuid) : null;
 
 		if (!cfg.enabled) {
 			wsStatus = 'idle';
@@ -546,7 +589,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		socket.on('match:update', (raw: any) => {
 			const data = decodeEvent(raw);
 			if (data?.detail) {
-				applyDetail(data.detail);
+				applyDetail(data.detail, data.notice);
 			}
 		});
 
@@ -559,6 +602,9 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 				String(data.matchGuid) !== subscribedMatchGuid
 			) {
 				return;
+			}
+			if (data?.timeoutAvailability !== undefined) {
+				timeoutAvailability = data.timeoutAvailability ?? null;
 			}
 			const scoresMap = data?.latestRealtimeScores;
 			if (!scoresMap || typeof scoresMap !== 'object') return;
@@ -628,6 +674,75 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		socket.on('matchOverlayUpdate:playerVolumes', handleLegacy);
 	}
 
+	async function callTimeout(opts: {
+		kind: 'team' | 'technical';
+		slot?: PlayerSlot | null;
+		durationSeconds?: number;
+		override?: boolean;
+	}): Promise<BeatKhanaTimeoutActionResult> {
+		if (!socket || wsStatus !== 'authenticated' || !subscribedMatchGuid) {
+			return { ok: false, syncedToBeatKhana: false, error: 'BeatKhana! socket not connected to a live match' };
+		}
+		const payload: Record<string, unknown> = {
+			matchGuid: subscribedMatchGuid,
+			kind: opts.kind,
+			durationSeconds: Math.max(15, Math.min(3600, Math.round(opts.durationSeconds ?? 300))),
+			override: opts.override !== false
+		};
+		if (currentTournamentGuid) payload.tournamentGuid = currentTournamentGuid;
+		if (opts.kind === 'team') {
+			const teamGuid = opts.slot === 'p1' ? p1TeamGuid : opts.slot === 'p2' ? p2TeamGuid : null;
+			if (!teamGuid) {
+				return { ok: false, syncedToBeatKhana: false, error: 'Team GUID not resolved on BeatKhana!' };
+			}
+			payload.teamGuid = teamGuid;
+		}
+		try {
+			const ack = await sendAck('match:callTimeout', payload);
+			if (ack?.type === 'success') {
+				if (ack.detail) applyDetail(ack.detail, ack.notice);
+				return { ok: true, syncedToBeatKhana: true };
+			}
+			return {
+				ok: false,
+				syncedToBeatKhana: false,
+				error: String(ack?.error || ack?.message || 'BeatKhana! refused timeout')
+			};
+		} catch (err) {
+			return {
+				ok: false,
+				syncedToBeatKhana: false,
+				error: err instanceof Error ? err.message : 'match:callTimeout failed'
+			};
+		}
+	}
+
+	async function endTimeout(): Promise<BeatKhanaTimeoutActionResult> {
+		if (!socket || wsStatus !== 'authenticated' || !subscribedMatchGuid) {
+			return { ok: false, syncedToBeatKhana: false, error: 'BeatKhana! socket not connected to a live match' };
+		}
+		const payload: Record<string, unknown> = { matchGuid: subscribedMatchGuid };
+		if (currentTournamentGuid) payload.tournamentGuid = currentTournamentGuid;
+		try {
+			const ack = await sendAck('match:endTimeout', payload);
+			if (ack?.type === 'success') {
+				if (ack.detail) applyDetail(ack.detail, ack.notice);
+				return { ok: true, syncedToBeatKhana: true };
+			}
+			return {
+				ok: false,
+				syncedToBeatKhana: false,
+				error: String(ack?.error || ack?.message || 'BeatKhana! refused endTimeout')
+			};
+		} catch (err) {
+			return {
+				ok: false,
+				syncedToBeatKhana: false,
+				error: err instanceof Error ? err.message : 'match:endTimeout failed'
+			};
+		}
+	}
+
 	return {
 		get wsStatus() {
 			return wsStatus;
@@ -641,8 +756,16 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		get taMessage() {
 			return taMessage;
 		},
+		get timeoutAvailability() {
+			return timeoutAvailability;
+		},
+		get hasLiveMatch() {
+			return wsStatus === 'authenticated' && Boolean(subscribedMatchGuid);
+		},
 		connect,
 		disconnect,
-		setSwapSides
+		setSwapSides,
+		callTimeout,
+		endTimeout
 	};
 }

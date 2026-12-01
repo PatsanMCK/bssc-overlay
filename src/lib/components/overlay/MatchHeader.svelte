@@ -19,6 +19,8 @@
 
 	const winsNeeded = $derived(Math.ceil(bestOf / 2));
 	const pips = $derived(Array.from({ length: winsNeeded }, (_, i) => i));
+	const p1Replays = $derived(Math.max(0, Math.floor(p1.replaysRemaining ?? 1)));
+	const p2Replays = $derived(Math.max(0, Math.floor(p2.replaysRemaining ?? 1)));
 </script>
 
 <header class="match-header">
@@ -38,10 +40,29 @@
 			</div>
 		</div>
 		<div class="score-block">
-			<div class="pip-row" aria-label="{p1.name} wins">
-				{#each pips as idx}
-					<span class="pip p1-pip" class:filled={idx < p1.score}></span>
-				{/each}
+			<div class="score-stack p1-stack">
+				<div class="pip-row" aria-label="{p1.name} wins">
+					{#each pips as idx}
+						<span class="pip p1-pip" class:filled={idx < p1.score}></span>
+					{/each}
+				</div>
+				<div
+					class="replay-pill p1-replay tabular"
+					class:spent={p1Replays === 0}
+					aria-label="{p1.name} replays remaining: {p1Replays}"
+				>
+					<svg class="replay-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<path
+							d="M3.2 7.5A4.8 4.8 0 1 1 4.6 11.4"
+							stroke="currentColor"
+							stroke-width="1.8"
+							stroke-linecap="square"
+						/>
+						<path d="M1.5 5.2L3.2 8.2L5.8 6.4" fill="currentColor" />
+					</svg>
+					<span class="replay-lbl">RPL</span>
+					<span class="replay-val">{p1Replays}</span>
+				</div>
 			</div>
 			<div class="score-num display tabular">{p1.score}</div>
 		</div>
@@ -66,10 +87,29 @@
 	<div class="player-side p2">
 		<div class="score-block right">
 			<div class="score-num display tabular">{p2.score}</div>
-			<div class="pip-row" aria-label="{p2.name} wins">
-				{#each pips as idx}
-					<span class="pip p2-pip" class:filled={winsNeeded - 1 - idx < p2.score}></span>
-				{/each}
+			<div class="score-stack p2-stack">
+				<div class="pip-row" aria-label="{p2.name} wins">
+					{#each pips as idx}
+						<span class="pip p2-pip" class:filled={winsNeeded - 1 - idx < p2.score}></span>
+					{/each}
+				</div>
+				<div
+					class="replay-pill p2-replay tabular"
+					class:spent={p2Replays === 0}
+					aria-label="{p2.name} replays remaining: {p2Replays}"
+				>
+					<svg class="replay-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+						<path
+							d="M3.2 7.5A4.8 4.8 0 1 1 4.6 11.4"
+							stroke="currentColor"
+							stroke-width="1.8"
+							stroke-linecap="square"
+						/>
+						<path d="M1.5 5.2L3.2 8.2L5.8 6.4" fill="currentColor" />
+					</svg>
+					<span class="replay-lbl">RPL</span>
+					<span class="replay-val">{p2Replays}</span>
+				</div>
 			</div>
 		</div>
 		<div class="player-meta right">
@@ -217,6 +257,20 @@
 		text-align: center;
 	}
 
+	.score-stack {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+
+	.score-stack.p1-stack {
+		align-items: flex-end;
+	}
+
+	.score-stack.p2-stack {
+		align-items: flex-start;
+	}
+
 	.pip-row {
 		display: flex;
 		gap: 8px;
@@ -224,13 +278,69 @@
 
 	.pip {
 		width: 14px;
-		height: 36px;
+		height: 28px;
 		border: 2px solid rgba(255, 255, 255, 0.45);
 		background: transparent;
 		transition:
 			background 280ms var(--ease-snap),
 			border-color 280ms var(--ease-snap),
 			transform 280ms var(--ease-snap);
+	}
+
+	.replay-pill {
+		height: 22px;
+		padding: 0 7px;
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		border: 1.5px solid rgba(255, 255, 255, 0.55);
+		background: #0d0d0d;
+		color: #ffffff;
+		font-size: 11px;
+		font-weight: 800;
+		letter-spacing: 0.06em;
+		line-height: 1;
+		transition:
+			opacity 240ms ease,
+			border-color 240ms ease;
+	}
+
+	.replay-pill.p1-replay:not(.spent) {
+		border-color: var(--accent-p1);
+	}
+
+	.replay-pill.p2-replay:not(.spent) {
+		border-color: var(--accent-p2);
+	}
+
+	.replay-pill.spent {
+		opacity: 0.4;
+		border-color: rgba(255, 255, 255, 0.25);
+		color: var(--ink-muted);
+	}
+
+	.replay-icon {
+		width: 11px;
+		height: 11px;
+		flex-shrink: 0;
+	}
+
+	.replay-lbl {
+		color: var(--ink-secondary);
+		font-weight: 700;
+	}
+
+	.replay-pill.spent .replay-lbl {
+		color: var(--ink-muted);
+	}
+
+	.replay-val {
+		color: #ffffff;
+		font-weight: 900;
+	}
+
+	.replay-pill.spent .replay-val {
+		color: var(--ink-muted);
 	}
 
 	.pip.p1-pip.filled {

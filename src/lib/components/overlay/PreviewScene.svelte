@@ -188,9 +188,9 @@
 			onerror={() => (videoFailed = true)}
 		></video>
 
-		<!-- Initial 0–20s Clean Preview Lower-Third & Bug -->
-		{#if overlay.preview.showHud && selectedMap && !isBlurredShowcase}
-			<div class="preview-bug">
+		<!-- Initial 0–20s Clean Preview Lower-Third & Bug (glides out smoothly when showcase activates) -->
+		{#if overlay.preview.showHud && selectedMap}
+			<div class="preview-bug" class:hud-exiting={isBlurredShowcase}>
 				<div class="bug-mark">
 					<img src="/saba-mark-black.png" alt="BSSC" />
 				</div>
@@ -200,7 +200,7 @@
 				</div>
 			</div>
 
-			<div class="lower-third">
+			<div class="lower-third" class:hud-exiting={isBlurredShowcase}>
 				<div class="lt-cover">
 					<img src={selectedMap.coverUrl} alt={selectedMap.songName} />
 				</div>
@@ -384,13 +384,13 @@
 		display: block;
 		background: #000000;
 		transition:
-			filter 750ms var(--ease-snap),
-			transform 750ms var(--ease-snap);
+			filter 1250ms cubic-bezier(0.22, 1, 0.36, 1),
+			transform 1250ms cubic-bezier(0.22, 1, 0.36, 1);
 		will-change: filter, transform;
 	}
 
 	.preview-video.blurred {
-		filter: blur(22px) brightness(0.42) contrast(1.06);
+		filter: blur(22px) brightness(0.4) contrast(1.06);
 		transform: scale(1.06);
 	}
 
@@ -403,7 +403,16 @@
 		align-items: stretch;
 		background: #000000;
 		border: 2px solid #ffffff;
-		animation: bugIn 480ms var(--ease-snap) both;
+		animation: bugIn 520ms var(--ease-snap) both;
+		transition:
+			opacity 560ms cubic-bezier(0.22, 1, 0.36, 1),
+			transform 560ms cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.preview-bug.hud-exiting {
+		opacity: 0;
+		transform: translateY(-28px);
+		pointer-events: none;
 	}
 
 	.bug-mark {
@@ -449,7 +458,16 @@
 		background: #000000;
 		border: 2.5px solid #ffffff;
 		max-width: 960px;
-		animation: ltSlide 540ms var(--ease-snap) both;
+		animation: ltSlide 560ms var(--ease-snap) both;
+		transition:
+			opacity 600ms cubic-bezier(0.22, 1, 0.36, 1),
+			transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.lower-third.hud-exiting {
+		opacity: 0;
+		transform: translateX(-64px);
+		pointer-events: none;
 	}
 
 	.lt-cover {
@@ -556,6 +574,8 @@
 		gap: 54px;
 		align-items: center;
 		z-index: 10;
+		background: radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0.14) 0%, rgba(0, 0, 0, 0.52) 100%);
+		animation: showcaseScrimIn 850ms ease-out both;
 	}
 
 	/* LEFT: MAP SHOWCASE */
@@ -566,6 +586,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 32px;
+		animation: showcaseLeftIn 880ms cubic-bezier(0.16, 1, 0.3, 1) 200ms both;
 	}
 
 	.smap-header {
@@ -575,6 +596,7 @@
 		gap: 16px;
 		padding-bottom: 20px;
 		border-bottom: 1.5px solid rgba(255, 255, 255, 0.24);
+		animation: showcaseRiseIn 580ms cubic-bezier(0.16, 1, 0.3, 1) 420ms both;
 	}
 
 	.smap-kicker {
@@ -638,6 +660,7 @@
 		border: 3px solid #ffffff;
 		overflow: hidden;
 		background: #141414;
+		animation: showcaseCoverIn 680ms cubic-bezier(0.16, 1, 0.3, 1) 500ms both;
 	}
 
 	.smap-cover img {
@@ -652,6 +675,7 @@
 		flex-direction: column;
 		gap: 10px;
 		min-width: 0;
+		animation: showcaseRiseIn 620ms cubic-bezier(0.16, 1, 0.3, 1) 560ms both;
 	}
 
 	.smap-title {
@@ -689,6 +713,7 @@
 		gap: 16px;
 		padding-top: 24px;
 		border-top: 2px solid rgba(255, 255, 255, 0.22);
+		animation: showcaseRiseIn 620ms cubic-bezier(0.16, 1, 0.3, 1) 680ms both;
 	}
 
 	.smetric {
@@ -714,6 +739,7 @@
 		border: 3px solid #ffffff;
 		display: flex;
 		flex-direction: column;
+		animation: showcaseRightIn 880ms cubic-bezier(0.16, 1, 0.3, 1) 340ms both;
 	}
 
 	.pvp-header {
@@ -724,6 +750,7 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 16px;
+		animation: showcaseRiseIn 560ms cubic-bezier(0.16, 1, 0.3, 1) 520ms both;
 	}
 
 	.pvp-brand {
@@ -773,6 +800,14 @@
 		align-items: center;
 		gap: 24px;
 		padding: 32px 32px 32px 0;
+	}
+
+	.pvp-player.p1 {
+		animation: showcaseRiseIn 600ms cubic-bezier(0.16, 1, 0.3, 1) 620ms both;
+	}
+
+	.pvp-player.p2 {
+		animation: showcaseRiseIn 600ms cubic-bezier(0.16, 1, 0.3, 1) 780ms both;
 	}
 
 	.pvp-edge {
@@ -874,6 +909,7 @@
 		align-items: center;
 		gap: 18px;
 		padding: 0 32px;
+		animation: showcaseVsIn 540ms cubic-bezier(0.16, 1, 0.3, 1) 700ms both;
 	}
 
 	.vs-line {
@@ -915,10 +951,87 @@
 		}
 	}
 
+	@keyframes showcaseScrimIn {
+		from {
+			opacity: 0;
+		}
+		to {
+			opacity: 1;
+		}
+	}
+
+	@keyframes showcaseLeftIn {
+		from {
+			opacity: 0;
+			transform: translateX(-84px) scale(0.96);
+		}
+		to {
+			opacity: 1;
+			transform: translateX(0) scale(1);
+		}
+	}
+
+	@keyframes showcaseRightIn {
+		from {
+			opacity: 0;
+			transform: translateX(84px) scale(0.96);
+		}
+		to {
+			opacity: 1;
+			transform: translateX(0) scale(1);
+		}
+	}
+
+	@keyframes showcaseCoverIn {
+		from {
+			opacity: 0;
+			transform: scale(0.9);
+		}
+		to {
+			opacity: 1;
+			transform: scale(1);
+		}
+	}
+
+	@keyframes showcaseRiseIn {
+		from {
+			opacity: 0;
+			transform: translateY(20px);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0);
+		}
+	}
+
+	@keyframes showcaseVsIn {
+		from {
+			opacity: 0;
+			transform: scaleX(0.72);
+		}
+		to {
+			opacity: 1;
+			transform: scaleX(1);
+		}
+	}
+
 	@media (prefers-reduced-motion: reduce) {
+		.preview-video,
+		.preview-bug,
 		.lower-third,
-		.preview-bug {
+		.showcase-layer,
+		.showcase-map,
+		.smap-header,
+		.smap-cover,
+		.smap-titles,
+		.smap-metrics,
+		.showcase-pvp,
+		.pvp-header,
+		.pvp-player.p1,
+		.pvp-player.p2,
+		.pvp-vs-bar {
 			animation: none;
+			transition: none;
 		}
 	}
 </style>
