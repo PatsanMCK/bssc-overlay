@@ -138,9 +138,7 @@
 	<!-- Main Map-by-Map Overview List -->
 	<main class="overview-body" class:compact={compactRows}>
 		<div class="overview-columns-head">
-			<div class="col-label p1-col">{overlay.p1.name}</div>
-			<div class="col-label center-col">Played Maps ({overviewMaps.length})</div>
-			<div class="col-label p2-col">{overlay.p2.name}</div>
+			<div class="col-label">Played Maps ({overviewMaps.length})</div>
 		</div>
 
 		<div class="maps-table">
@@ -498,20 +496,12 @@
 	}
 
 	.overview-columns-head {
-		display: grid;
-		grid-template-columns: 1fr 760px 1fr;
+		display: flex;
+		justify-content: center;
 		padding: 0 18px;
 		font-size: 14px;
 		font-weight: 700;
 		color: var(--ink-muted);
-	}
-
-	.center-col {
-		text-align: center;
-	}
-
-	.p2-col {
-		text-align: right;
 	}
 
 	.maps-table {
