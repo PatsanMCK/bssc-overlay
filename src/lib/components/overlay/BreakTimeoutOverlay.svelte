@@ -87,12 +87,6 @@
 		return Math.max(0, Math.min(1, leftMs / totalMs));
 	});
 
-	const durationBadge = $derived.by(() => {
-		const sec = shown?.durationSeconds || 300;
-		if (sec % 60 === 0) return `${sec / 60}-MINUTE BREAK`;
-		return `${formatDuration(sec)} BREAK`;
-	});
-
 	const isUrgent = $derived(phase === 'open' && remainingSec > 0 && remainingSec <= 10);
 </script>
 
@@ -127,12 +121,11 @@
 					</div>
 
 					<div class="bt-copy">
-						<div class="bt-tags">
-							<span class="bt-kind-pill display">{durationBadge}</span>
-							{#if shown.source === 'beatkhana'}
+						{#if shown.source === 'beatkhana'}
+							<div class="bt-tags">
 								<span class="bt-bk-pill">BEATKHANA SYNC</span>
-							{/if}
-						</div>
+							</div>
+						{/if}
 
 						<div class="bt-headline display">
 							{#if shown.kind === 'technical'}
@@ -315,19 +308,6 @@
 		align-items: center;
 		gap: 10px;
 		flex-wrap: wrap;
-	}
-
-	.bt-kind-pill {
-		background: var(--bt-accent);
-		color: #ffffff;
-		font-size: 14px;
-		font-weight: 900;
-		letter-spacing: 0.08em;
-		padding: 5px 14px;
-	}
-
-	.bt-root.accent-tech .bt-kind-pill {
-		color: #000000;
 	}
 
 	.bt-bk-pill {
