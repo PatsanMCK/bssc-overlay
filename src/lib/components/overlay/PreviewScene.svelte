@@ -404,14 +404,10 @@
 		background: #000000;
 		border: 2px solid #ffffff;
 		animation: bugIn 520ms var(--ease-snap) both;
-		transition:
-			opacity 560ms cubic-bezier(0.22, 1, 0.36, 1),
-			transform 560ms cubic-bezier(0.22, 1, 0.36, 1);
 	}
 
 	.preview-bug.hud-exiting {
-		opacity: 0;
-		transform: translateY(-28px);
+		animation: bugOut 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 		pointer-events: none;
 	}
 
@@ -459,14 +455,10 @@
 		border: 2.5px solid #ffffff;
 		max-width: 960px;
 		animation: ltSlide 560ms var(--ease-snap) both;
-		transition:
-			opacity 600ms cubic-bezier(0.22, 1, 0.36, 1),
-			transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
 	}
 
 	.lower-third.hud-exiting {
-		opacity: 0;
-		transform: translateX(-64px);
+		animation: ltOut 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 		pointer-events: none;
 	}
 
@@ -951,6 +943,32 @@
 		}
 	}
 
+	@keyframes bugOut {
+		from {
+			opacity: 1;
+			transform: translateY(0);
+			visibility: visible;
+		}
+		to {
+			opacity: 0;
+			transform: translateY(-28px);
+			visibility: hidden;
+		}
+	}
+
+	@keyframes ltOut {
+		from {
+			opacity: 1;
+			transform: translateX(0);
+			visibility: visible;
+		}
+		to {
+			opacity: 0;
+			transform: translateX(-64px);
+			visibility: hidden;
+		}
+	}
+
 	@keyframes showcaseScrimIn {
 		from {
 			opacity: 0;
@@ -1032,6 +1050,12 @@
 		.pvp-vs-bar {
 			animation: none;
 			transition: none;
+		}
+
+		.preview-bug.hud-exiting,
+		.lower-third.hud-exiting {
+			opacity: 0;
+			visibility: hidden;
 		}
 	}
 </style>
