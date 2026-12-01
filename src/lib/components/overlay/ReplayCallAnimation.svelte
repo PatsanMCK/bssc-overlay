@@ -72,7 +72,7 @@
 						{/if}
 					</div>
 				</div>
-				<div class="rc-remaining-pill display">REPLAY USED</div>
+				<div class="rc-remaining-pill display">NO REPLAYS LEFT</div>
 			</header>
 
 			<div class="rc-body">
