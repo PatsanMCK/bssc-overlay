@@ -1,24 +1,29 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { readBeatKhanaConfig, updateBeatKhanaConfig } from '$lib/server/beatkhanaConfig';
-import { assertSameOrigin, validateBeatKhanaApiUrl } from '$lib/server/security';
+import { fetchWithTimeout } from '$lib/server/jsonConfigStore.mjs';
+import { parseJsonBody, validateBeatKhanaApiUrl } from '$lib/server/security';
 
-export const POST: RequestHandler = async ({ request, url, fetch }) => {
-	const originError = assertSameOrigin(request, url);
-	if (originError) return originError;
+export const POST: RequestHandler = async ({ request, fetch }) => {
+	const parsed = await parseJsonBody(request);
+	if (!parsed.ok) return parsed.response;
+	const body = parsed.body;
 
 	try {
-		const body = await request.json();
-		const grantType = String(body?.grantType || 'authorization_code');
-		const urlCheck = validateBeatKhanaApiUrl(body?.apiUrl);
+		const { config: savedCfg } = await readBeatKhanaConfig();
+		const grantType = String(body.grantType || 'authorization_code');
+		const urlCheck = validateBeatKhanaApiUrl(body.apiUrl || savedCfg.apiUrl);
 		if (!urlCheck.ok) {
 			return json({ error: urlCheck.error }, { status: 400 });
 		}
 		const apiUrl = urlCheck.apiUrl;
 
-		const { config: savedCfg } = await readBeatKhanaConfig();
-		const clientId = String(body?.clientId || savedCfg.oauthClientId || '').trim();
-		const clientSecret = String(body?.clientSecret || savedCfg.oauthClientSecret || '').trim();
+		const incomingClientId = typeof body.clientId === 'string' ? body.clientId.trim() : '';
+		const clientId = incomingClientId || String(savedCfg.oauthClientId || '').trim();
+		const incomingSecret = typeof body.clientSecret === 'string' ? body.clientSecret.trim() : '';
+		// Never attach a previously saved oauthClientSecret to a different clientId (e.g. switching to a public PKCE app)
+		const sameClient = !incomingClientId || incomingClientId === String(savedCfg.oauthClientId || '').trim();
+		const clientSecret = incomingSecret || (sameClient ? String(savedCfg.oauthClientSecret || '').trim() : '');
 
 		if (!clientId) {
 			return json({ error: 'Missing BeatKhana! OAuth Client ID' }, { status: 400 });
@@ -27,10 +32,11 @@ export const POST: RequestHandler = async ({ request, url, fetch }) => {
 		const form = new URLSearchParams();
 		form.set('grant_type', grantType);
 
+		const bodyRefreshToken = typeof body.refreshToken === 'string' ? body.refreshToken.trim() : '';
 		if (grantType === 'authorization_code') {
-			const code = String(body?.code || '').trim();
-			const redirectUri = String(body?.redirectUri || '').trim();
-			const codeVerifier = String(body?.codeVerifier || '').trim();
+			const code = String(body.code || '').trim();
+			const redirectUri = String(body.redirectUri || '').trim();
+			const codeVerifier = String(body.codeVerifier || '').trim();
 			if (!code || !redirectUri) {
 				return json({ error: 'Missing authorization code or redirect_uri' }, { status: 400 });
 			}
@@ -39,7 +45,7 @@ export const POST: RequestHandler = async ({ request, url, fetch }) => {
 			if (codeVerifier) form.set('code_verifier', codeVerifier);
 			if (!clientSecret) form.set('client_id', clientId);
 		} else if (grantType === 'refresh_token') {
-			const refreshToken = String(body?.refreshToken || savedCfg.refreshToken || '').trim();
+			const refreshToken = bodyRefreshToken || String(savedCfg.refreshToken || '').trim();
 			if (!refreshToken) {
 				return json({ error: 'Missing refresh_token' }, { status: 400 });
 			}
@@ -58,11 +64,17 @@ export const POST: RequestHandler = async ({ request, url, fetch }) => {
 			headers['Authorization'] = `Basic ${basic}`;
 		}
 
-		const res = await fetch(`${apiUrl}/oauth/token`, {
-			method: 'POST',
-			headers,
-			body: form.toString()
-		});
+		const res = await fetchWithTimeout(
+			`${apiUrl}/oauth/token`,
+			{
+				method: 'POST',
+				headers,
+				body: form.toString(),
+				redirect: 'error'
+			},
+			10_000,
+			fetch
+		);
 
 		const text = await res.text();
 		let data: any = null;
@@ -81,12 +93,12 @@ export const POST: RequestHandler = async ({ request, url, fetch }) => {
 						data?.message ||
 						`BeatKhana! OAuth token exchange failed (${res.status})`
 				},
-				{ status: res.status || 401 }
+				{ status: res.ok ? 502 : res.status || 401 }
 			);
 		}
 
 		const accessToken = String(data.access_token);
-		const nextRefreshToken = String(data.refresh_token || savedCfg.refreshToken || '');
+		const nextRefreshToken = String(data.refresh_token || bodyRefreshToken || savedCfg.refreshToken || '');
 		await updateBeatKhanaConfig({
 			apiUrl,
 			oauthClientId: clientId,

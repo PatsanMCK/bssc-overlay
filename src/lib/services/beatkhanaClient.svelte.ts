@@ -4,6 +4,7 @@ import { encode, decode } from '@msgpack/msgpack';
 import { createEmptyCastersLive } from '$lib/casters';
 import {
 	extractSide1TeamGuid,
+	parseRealtimeScore,
 	resolveMatchSides,
 	type ResolveSidesContext
 } from './beatkhanaProcessor';
@@ -13,6 +14,8 @@ import type {
 	LivePlayerTelemetry,
 	PlayerSlot
 } from '$lib/types';
+
+export { parseRealtimeScore };
 
 export interface BeatKhanaTimeoutAvailability {
 	situation: string;
@@ -39,54 +42,6 @@ export interface BeatKhanaCallbacks {
 	onCastersUpdate?: (live: DiscordCastersLive) => void;
 }
 
-function optionalFinite(raw: unknown): number | undefined {
-	if (raw === null || raw === undefined || raw === '') return undefined;
-	const n = Number(raw);
-	return Number.isFinite(n) ? n : undefined;
-}
-
-function parseRealtimeScore(raw: any): LivePlayerTelemetry {
-	const scoreWithModifiers = optionalFinite(raw?.scoreWithModifiers ?? raw?.modifiedScore);
-	const baseScore = optionalFinite(raw?.score);
-	const chosenScore = scoreWithModifiers ?? baseScore ?? 0;
-
-	const maxScore = optionalFinite(raw?.maxScore);
-	const maxScoreWithModifiers = optionalFinite(raw?.maxScoreWithModifiers);
-	const chosenMax = maxScoreWithModifiers ?? maxScore ?? 0;
-
-	const explicitAcc = optionalFinite(raw?.accuracy);
-	let accuracy = 0;
-	if (explicitAcc !== undefined && (explicitAcc > 0 || chosenScore === 0)) {
-		accuracy = explicitAcc > 0 && explicitAcc <= 1 ? explicitAcc * 100 : explicitAcc;
-	} else if (chosenMax > 0 && chosenScore > 0) {
-		accuracy = (chosenScore / chosenMax) * 100;
-	}
-
-	const tel: LivePlayerTelemetry = {
-		accuracy,
-		score: Math.floor(chosenScore),
-		combo: Number(raw?.combo ?? 0),
-		notesMissed: Number(raw?.notesMissed ?? raw?.misses ?? 0),
-		badCuts: Number(raw?.badCuts ?? 0),
-		wallHits: Number(raw?.wallHits ?? 0),
-		bombHits: Number(raw?.bombHits ?? 0)
-	};
-
-	const songPosition = optionalFinite(raw?.songPosition);
-	const maxCombo = optionalFinite(raw?.maxCombo);
-	const playerHealth = optionalFinite(raw?.playerHealth ?? raw?.health);
-
-	if (songPosition !== undefined) tel.songPosition = songPosition;
-	if (scoreWithModifiers !== undefined) tel.scoreWithModifiers = Math.floor(scoreWithModifiers);
-	if (maxScore !== undefined) tel.maxScore = Math.floor(maxScore);
-	if (maxScoreWithModifiers !== undefined)
-		tel.maxScoreWithModifiers = Math.floor(maxScoreWithModifiers);
-	if (maxCombo !== undefined) tel.maxCombo = Math.floor(maxCombo);
-	if (playerHealth !== undefined) tel.playerHealth = playerHealth;
-
-	return tel;
-}
-
 /**
  * Native 2026 BeatKhana! Realtime Socket.IO 4 + MessagePack client.
  * Uses BeatKhana!'s official emitWithAck packets:
@@ -105,12 +60,12 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 	let currentSwapSides = false;
 	let lastRevision = -1;
 	let lastTaMapHash: string | null = null;
-	let p1Guids: string[] = [];
-	let p2Guids: string[] = [];
+	let p1Guids = new Set<string>();
+	let p2Guids = new Set<string>();
 	let p1TeamGuid: string | null = null;
 	let p2TeamGuid: string | null = null;
-	let p1PlatformIds: string[] = [];
-	let p2PlatformIds: string[] = [];
+	let p1PlatformIds = new Set<string>();
+	let p2PlatformIds = new Set<string>();
 	let currentTournamentGuid: string | null = null;
 	let subscribedMatchGuid: string | null = null;
 	let subscribedCastersMatchGuid: string | null = null;
@@ -120,6 +75,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		const channelId = bkState?.channelId ? String(bkState.channelId) : null;
 		const connected = Boolean(bkState?.connected);
 		const rawCasters: any[] = Array.isArray(bkState?.casters) ? bkState.casters : [];
+		const usedIds = new Set<string>();
 		return {
 			configured: Boolean(channelId || rawCasters.length > 0),
 			enabled: true,
@@ -131,11 +87,14 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 			guildName: null,
 			channelId,
 			channelName: bkState?.source === 'assigned' ? 'Assigned Casters' : 'Casters Channel',
-			members: rawCasters.map((c) => {
+			members: rawCasters.map((c, idx) => {
 				const name = String(c?.name ?? 'Caster');
 				const muted = Boolean(c?.muted);
+				const baseId = String(c?.discordId || c?.key || c?.userGuid || name || `caster-${idx}`);
+				const id = usedIds.has(baseId) ? `${baseId}#${idx}` : baseId;
+				usedIds.add(id);
 				return {
-					id: String(c?.discordId || c?.key || c?.userGuid || name),
+					id,
 					username: '',
 					displayName: name,
 					avatarUrl: String(c?.avatarUrl || '/saba-mark-white.png'),
@@ -198,12 +157,12 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		const { side1, side2 } = resolveMatchSides(match, side1Override, ctx);
 		const left = currentSwapSides ? side2 : side1;
 		const right = currentSwapSides ? side1 : side2;
-		p1Guids = left?.userGuids ?? [];
-		p2Guids = right?.userGuids ?? [];
+		p1Guids = new Set(left?.userGuids ?? []);
+		p2Guids = new Set(right?.userGuids ?? []);
 		p1TeamGuid = left?.teamGuid ?? null;
 		p2TeamGuid = right?.teamGuid ?? null;
-		p1PlatformIds = left?.platformIds ?? [];
-		p2PlatformIds = right?.platformIds ?? [];
+		p1PlatformIds = new Set(left?.platformIds ?? []);
+		p2PlatformIds = new Set(right?.platformIds ?? []);
 	}
 
 	function setSwapSides(swap: boolean) {
@@ -223,12 +182,16 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 			const guid = String(entry?.userGuid ?? entry?.guid ?? '');
 			const pid = entry?.platformId != null ? String(entry.platformId).trim() : '';
 			if (!guid || !/^\d+$/.test(pid)) continue;
-			if (p1Guids.includes(guid)) {
-				if (!p1PlatformIds.includes(pid)) p1PlatformIds = [pid, ...p1PlatformIds];
-				p1Discovered = pid;
-			} else if (p2Guids.includes(guid)) {
-				if (!p2PlatformIds.includes(pid)) p2PlatformIds = [pid, ...p2PlatformIds];
-				p2Discovered = pid;
+			if (p1Guids.has(guid)) {
+				if (!p1PlatformIds.has(pid)) {
+					p1PlatformIds.add(pid);
+					p1Discovered = pid;
+				}
+			} else if (p2Guids.has(guid)) {
+				if (!p2PlatformIds.has(pid)) {
+					p2PlatformIds.add(pid);
+					p2Discovered = pid;
+				}
 			}
 		}
 		if (p1Discovered || p2Discovered) {
@@ -294,10 +257,10 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		) {
 			return; // Ignore updates for a previously subscribed match
 		}
-		if (typeof detail.revision === 'number' && detail.revision < lastRevision) {
-			return; // Drop stale out-of-order revision
-		}
-		if (typeof detail.revision === 'number') {
+		if (typeof detail.revision === 'number' && Number.isFinite(detail.revision)) {
+			if (detail.revision < lastRevision) {
+				return; // Drop stale out-of-order revision
+			}
 			lastRevision = detail.revision;
 		}
 		if (detail.tournamentGuid) {
@@ -383,12 +346,12 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		currentSwapSides = false;
 		lastRevision = -1;
 		lastTaMapHash = null;
-		p1Guids = [];
-		p2Guids = [];
+		p1Guids.clear();
+		p2Guids.clear();
 		p1TeamGuid = null;
 		p2TeamGuid = null;
-		p1PlatformIds = [];
-		p2PlatformIds = [];
+		p1PlatformIds.clear();
+		p2PlatformIds.clear();
 		timeoutAvailability = null;
 		wsStatus = 'idle';
 		wsMessage = 'Disconnected';
@@ -545,6 +508,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 
 		// Overlay switched to a new match
 		socket.on('tournamentOverlayUpdate:match', async (raw: any) => {
+			const gen = handshakeGen;
 			const data = decodeEvent(raw);
 			const nextOverlay = data?.newOverlay ?? data?.overlay;
 			if (!nextOverlay) return;
@@ -562,10 +526,12 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 					const subPayload: Record<string, unknown> = { matchGuid: nextMatchGuid };
 					if (cfg.overlayGuid) subPayload.overlayGuid = cfg.overlayGuid;
 					const mAck = await sendAck('match:subscribe', subPayload);
+					if (gen !== handshakeGen || !socket || subscribedMatchGuid !== nextMatchGuid) return;
 					if (mAck?.type === 'success' && mAck.detail) applyDetail(mAck.detail);
 				} catch {
 					// Server already moved overlay socket to new match room
 				}
+				if (gen !== handshakeGen || !socket || subscribedMatchGuid !== nextMatchGuid) return;
 				await subscribeCasters(nextMatchGuid);
 			}
 		});
@@ -615,12 +581,16 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 				for (const [uid, rawPid] of Object.entries(data.playerPlatformIds)) {
 					const pid = rawPid != null ? String(rawPid).trim() : '';
 					if (!/^\d+$/.test(pid)) continue;
-					if (p1Guids.includes(uid)) {
-						if (!p1PlatformIds.includes(pid)) p1PlatformIds = [pid, ...p1PlatformIds];
-						p1DiscoveredPid = pid;
-					} else if (p2Guids.includes(uid)) {
-						if (!p2PlatformIds.includes(pid)) p2PlatformIds = [pid, ...p2PlatformIds];
-						p2DiscoveredPid = pid;
+					if (p1Guids.has(uid)) {
+						if (!p1PlatformIds.has(pid)) {
+							p1PlatformIds.add(pid);
+							p1DiscoveredPid = pid;
+						}
+					} else if (p2Guids.has(uid)) {
+						if (!p2PlatformIds.has(pid)) {
+							p2PlatformIds.add(pid);
+							p2DiscoveredPid = pid;
+						}
 					}
 				}
 			}
@@ -636,9 +606,9 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 
 			for (const [key, scoreObj] of Object.entries(scoresMap)) {
 				const telemetry = parseRealtimeScore(scoreObj);
-				if (p1Guids.includes(key) || p1PlatformIds.includes(key)) {
+				if (p1Guids.has(key) || p1PlatformIds.has(key)) {
 					batch.p1 = telemetry;
-				} else if (p2Guids.includes(key) || p2PlatformIds.includes(key)) {
+				} else if (p2Guids.has(key) || p2PlatformIds.has(key)) {
 					batch.p2 = telemetry;
 				}
 			}
@@ -675,7 +645,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 	}
 
 	async function callTimeout(opts: {
-		kind: 'team' | 'technical';
+		kind: 'team';
 		slot?: PlayerSlot | null;
 		durationSeconds?: number;
 		override?: boolean;

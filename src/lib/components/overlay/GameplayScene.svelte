@@ -1,6 +1,15 @@
 <script lang="ts">
-	import { formatDifficulty, formatDuration as formatSongTime } from '$lib/format';
-	import type { LivePlayerTelemetry, OverlayState, PlayerInfo } from '$lib/types';
+	import { shouldShowCastersDock } from '$lib/casters';
+	import {
+		collectNumericIds,
+		formatAcc,
+		formatDifficulty,
+		formatDuration as formatSongTime,
+		formatScore,
+		normalizeAccuracy
+	} from '$lib/format';
+	import type { DiscordCastersLive, LivePlayerTelemetry, OverlayState, PlayerInfo } from '$lib/types';
+	import CastersDock from './CastersDock.svelte';
 	import MatchHeader from './MatchHeader.svelte';
 	import ReplayCompositor, {
 		type ReplayCompositorState,
@@ -10,8 +19,13 @@
 		type ReplayScore
 	} from './ReplayCompositor.svelte';
 
-	let { state: overlay, monitorMode = false }: { state: OverlayState; monitorMode?: boolean } =
-		$props();
+	let {
+		state: overlay,
+		castersLive,
+		monitorMode = false
+	}: { state: OverlayState; castersLive?: DiscordCastersLive; monitorMode?: boolean } = $props();
+
+	const showCasters = $derived(shouldShowCastersDock(castersLive, overlay.casters, 'gameplay'));
 
 	// Maximized dual-tile pixel geometry inside the 1920x1080 broadcast frame
 	// Stage inner width = 1920 - 24 (12px L/R margin) = 1896px
@@ -40,22 +54,6 @@
 	let compositorReady = $state(false);
 	let compositorState = $state<ReplayCompositorState | null>(null);
 	let compositorScores = $state<ReplayPlayerScore[]>([]);
-
-	function resolveNumericIds(primary: string, extra?: readonly string[]): string[] {
-		const out: string[] = [];
-		for (const raw of [primary, ...(extra ?? [])]) {
-			const trimmed = String(raw ?? '').trim();
-			if (/^\d+$/.test(trimmed) && !out.includes(trimmed)) {
-				out.push(trimmed);
-			}
-		}
-		return out;
-	}
-
-	function normalizeAccuracy(raw: number | undefined): number {
-		if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) return 0;
-		return raw > 0 && raw <= 1 ? raw * 100 : raw;
-	}
 
 	function toReplayScoreInput(tel: LivePlayerTelemetry): ReplayScore | null {
 		const hasData =
@@ -103,8 +101,8 @@
 		return out;
 	}
 
-	const p1Ids = $derived(resolveNumericIds(overlay.p1.scoresaberId, overlay.p1.platformIds));
-	const p2Ids = $derived(resolveNumericIds(overlay.p2.scoresaberId, overlay.p2.platformIds));
+	const p1Ids = $derived(collectNumericIds(overlay.p1.scoresaberId, overlay.p1.platformIds));
+	const p2Ids = $derived(collectNumericIds(overlay.p2.scoresaberId, overlay.p2.platformIds));
 
 	const replayCfg = $derived(overlay.gameplay.replay);
 	const compositorEnabled = $derived(
@@ -482,22 +480,22 @@
 		<div class="hud-score {side} tabular">
 			<div class="hud-acc-row" class:right={side === 'right'}>
 				{#if side === 'right' && isLiveMode && leading && accDiff > 0}
-					<span class="lead-delta">+{accDiff.toFixed(2)}%</span>
+					<span class="lead-delta">+{formatAcc(accDiff)}%</span>
 				{/if}
 				<span class="hud-acc display" class:live={isLiveMode} class:lead={isLiveMode && leading}>
-					{isLiveMode ? `${tel.accuracy.toFixed(2)}%` : '--.--%'}
+					{isLiveMode ? `${formatAcc(tel.accuracy)}%` : '--.--%'}
 				</span>
 				{#if side === 'left' && isLiveMode && leading && accDiff > 0}
-					<span class="lead-delta">+{accDiff.toFixed(2)}%</span>
+					<span class="lead-delta">+{formatAcc(accDiff)}%</span>
 				{/if}
 			</div>
 			<div class="hud-meta">
 				{#if overlay.gameplay.isReplay && overlay.gameplay.replaySide === side && overlay.gameplay.toBeatAccuracy > 0}
 					<span class="to-beat">
-						To Beat: {overlay.gameplay.toBeatAccuracy.toFixed(2)}% ({overlay.gameplay.toBeatScore.toLocaleString()})
+						To Beat: {formatAcc(overlay.gameplay.toBeatAccuracy)}% ({formatScore(overlay.gameplay.toBeatScore)})
 					</span>
 				{:else if isLiveMode}
-					<span>{tel.score.toLocaleString()} pts</span>
+					<span>{formatScore(tel.score)} pts</span>
 				{:else}
 					<span>0 misses / 0x combo</span>
 				{/if}
@@ -505,8 +503,8 @@
 		</div>
 	{/snippet}
 
-	<!-- Bottom Live Score & Active Map HUD -->
-	<footer class="gameplay-hud">
+	<!-- Bottom Live Score, Active Map & Dedicated Commentary Bay -->
+	<footer class="gameplay-hud" class:has-casters={showCasters}>
 		{@render hudScore('left', p1Tel, p1Leading)}
 
 		{#if activeMap}
@@ -529,8 +527,11 @@
 			<div class="now-playing empty">No active map selected</div>
 		{/if}
 
-		<!-- Dedicated 360px bay for CastersCorner dock -->
-		<div class="casters-bay" aria-hidden="true"></div>
+		{#if showCasters}
+			<div class="casters-bay">
+				<CastersDock settings={overlay.casters} live={castersLive} scene="gameplay" variant="bay" />
+			</div>
+		{/if}
 
 		{@render hudScore('right', p2Tel, p2Leading)}
 	</footer>
@@ -856,7 +857,7 @@
 		border-top: 2px solid #ffffff;
 		padding: 0 36px;
 		display: grid;
-		grid-template-columns: 1fr 560px 360px 1fr;
+		grid-template-columns: 1fr 680px 1fr;
 		align-items: center;
 		gap: 20px;
 		background: #000000;
@@ -864,9 +865,14 @@
 		z-index: 10;
 	}
 
+	.gameplay-hud.has-casters {
+		grid-template-columns: 1fr 540px 380px 1fr;
+	}
+
 	.casters-bay {
-		width: 360px;
-		height: 1px;
+		width: 380px;
+		display: flex;
+		align-items: center;
 	}
 
 	.hud-score {

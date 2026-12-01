@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { prefersReducedMotion } from '$lib/format';
+	import { formatAcc, formatScore } from '$lib/format';
 	import type { ReplayCallEvent } from '$lib/types';
 
 	let { event }: { event: ReplayCallEvent | null } = $props();
@@ -18,30 +18,22 @@
 		timers = [];
 	}
 
-	onMount(() => {
-		return () => clearAllTimers();
-	});
+	onMount(() => () => clearAllTimers());
 
 	$effect(() => {
-		if (!event || event.seq === lastSeenSeq) return;
+		if (!event) {
+			lastSeenSeq = 0;
+			return;
+		}
+		if (event.seq === lastSeenSeq) return;
 		lastSeenSeq = event.seq;
 		clearAllTimers();
 
-		const snapshot: ReplayCallEvent = { ...event };
-		const hold = prefersReducedMotion() ? HOLD_MS : HOLD_MS;
-		activeEvent = snapshot;
+		activeEvent = { ...event };
 		phase = 'entering';
 
-		timers.push(
-			setTimeout(() => {
-				phase = 'exiting';
-			}, hold)
-		);
-		timers.push(
-			setTimeout(() => {
-				activeEvent = null;
-			}, hold + EXIT_MS)
-		);
+		timers.push(setTimeout(() => { phase = 'exiting'; }, HOLD_MS));
+		timers.push(setTimeout(() => { activeEvent = null; }, HOLD_MS + EXIT_MS));
 	});
 </script>
 
@@ -72,7 +64,11 @@
 						{/if}
 					</div>
 				</div>
-				<div class="rc-remaining-pill display">NO REPLAYS LEFT</div>
+				<div class="rc-remaining-pill display">
+					{activeEvent.replaysMax > 1 && activeEvent.replaysRemaining > 0
+						? `${activeEvent.replaysRemaining} ${activeEvent.replaysRemaining === 1 ? 'REPLAY' : 'REPLAYS'} LEFT`
+						: 'NO REPLAYS LEFT'}
+				</div>
 			</header>
 
 			<div class="rc-body">
@@ -116,12 +112,10 @@
 							<span class="rc-tobeat-lbl">SCORE TO BEAT</span>
 							<div class="rc-tobeat-vals">
 								{#if activeEvent.toBeatAccuracy && activeEvent.toBeatAccuracy > 0}
-									<strong class="display">{activeEvent.toBeatAccuracy.toFixed(2)}%</strong>
+									<strong class="display">{formatAcc(activeEvent.toBeatAccuracy)}%</strong>
 								{/if}
 								{#if activeEvent.toBeatScore && activeEvent.toBeatScore > 0}
-									<span class="rc-tobeat-score"
-										>{activeEvent.toBeatScore.toLocaleString()}</span
-									>
+									<span class="rc-tobeat-score">{formatScore(activeEvent.toBeatScore)}</span>
 								{/if}
 							</div>
 						</div>
@@ -146,11 +140,11 @@
 		align-items: center;
 		justify-content: center;
 		pointer-events: none;
-		animation: rcFadeIn 220ms var(--ease-snap) both;
+		animation: ovFadeIn 220ms var(--ease-snap) both;
 	}
 
 	.rc-backdrop.exiting {
-		animation: rcFadeOut 280ms var(--ease-snap) forwards;
+		animation: ovFadeOut 280ms var(--ease-snap) forwards;
 	}
 
 	.rc-backdrop.slot-p1 {
@@ -403,110 +397,19 @@
 		width: 100%;
 		background: #ffffff;
 		transform-origin: left center;
-		animation: rcTimerDrain var(--hold) linear both;
-	}
-
-	@keyframes rcFadeIn {
-		from {
-			opacity: 0;
-		}
-		to {
-			opacity: 1;
-		}
-	}
-
-	@keyframes rcFadeOut {
-		from {
-			opacity: 1;
-		}
-		to {
-			opacity: 0;
-		}
+		animation: ovTimerDrain var(--hold) linear both;
 	}
 
 	@keyframes rcCardIn {
-		from {
-			opacity: 0;
-			transform: translateY(28px) scale(0.95);
-		}
-		to {
-			opacity: 1;
-			transform: translateY(0) scale(1);
-		}
+		from { opacity: 0; transform: translateY(28px) scale(0.95); }
+		to { opacity: 1; transform: translateY(0) scale(1); }
 	}
-
 	@keyframes rcCardOut {
-		from {
-			opacity: 1;
-			transform: translateY(0) scale(1);
-		}
-		to {
-			opacity: 0;
-			transform: translateY(-14px) scale(0.98);
-		}
+		from { opacity: 1; transform: translateY(0) scale(1); }
+		to { opacity: 0; transform: translateY(-14px) scale(0.98); }
 	}
-
-	@keyframes rcBarSweep {
-		from {
-			transform: scaleX(0);
-		}
-		to {
-			transform: scaleX(1);
-		}
-	}
-
-	@keyframes rcAvatarIn {
-		from {
-			opacity: 0;
-			transform: scale(0.86);
-		}
-		to {
-			opacity: 1;
-			transform: scale(1);
-		}
-	}
-
-	@keyframes rcSpinPop {
-		from {
-			opacity: 0;
-			transform: scale(0.4) rotate(-240deg);
-		}
-		to {
-			opacity: 1;
-			transform: scale(1) rotate(0deg);
-		}
-	}
-
-	@keyframes rcTextSlide {
-		from {
-			opacity: 0;
-			transform: translateX(26px);
-		}
-		to {
-			opacity: 1;
-			transform: translateX(0);
-		}
-	}
-
-	@keyframes rcTimerDrain {
-		from {
-			transform: scaleX(1);
-		}
-		to {
-			transform: scaleX(0);
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.rc-backdrop,
-		.rc-card,
-		.rc-accent-strip,
-		.rc-avatar-shell,
-		.rc-spin-badge,
-		.rc-main-info,
-		.rc-footer,
-		.rc-timer-fill {
-			animation: none;
-		}
-	}
+	@keyframes rcBarSweep { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+	@keyframes rcAvatarIn { from { opacity: 0; transform: scale(0.86); } to { opacity: 1; transform: scale(1); } }
+	@keyframes rcSpinPop { from { opacity: 0; transform: scale(0.4) rotate(-240deg); } to { opacity: 1; transform: scale(1) rotate(0deg); } }
+	@keyframes rcTextSlide { from { opacity: 0; transform: translateX(26px); } to { opacity: 1; transform: translateX(0); } }
 </style>

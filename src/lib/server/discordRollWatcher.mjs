@@ -1,20 +1,23 @@
 // @ts-nocheck
-import fs from 'node:fs/promises';
-import path from 'node:path';
+import { readDiscordConfigCached } from './discordAnnouncer.mjs';
+import {
+	fetchWithTimeout,
+	isValidDiscordSnowflake,
+	parseRetryAfterSec,
+	shallowStringArrayEqual
+} from './jsonConfigStore.mjs';
 
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
 const DYNO_BOT_ID = '155149108183695360';
 const POLL_INTERVAL_MS = 2500;
-
-function getConfigPath() {
-	return path.resolve(process.env.BSSC_ROOT_DIR || process.cwd(), 'discord.config.json');
-}
+const MAX_TRACKED_ENTRIES = 64;
 
 function getRuntime() {
 	if (!globalThis.__bsscDiscordRollRuntime) {
 		globalThis.__bsscDiscordRollRuntime = {
 			timer: null,
 			polling: null,
+			retryAfterUntilMs: 0,
 			getState: () => null,
 			initializedChannelId: null,
 			baselineMessageId: null,
@@ -22,6 +25,7 @@ function getRuntime() {
 			rawEntriesByUser: new Map(),
 			manualAssignments: new Map(),
 			missingContentIntent: false,
+			lastSig: '',
 			live: {
 				enabled: false,
 				configured: false,
@@ -37,34 +41,6 @@ function getRuntime() {
 		};
 	}
 	return globalThis.__bsscDiscordRollRuntime;
-}
-
-let discordCfgCache = { mtimeMs: -1, value: null };
-
-async function readDiscordConfig() {
-	try {
-		const cfgPath = getConfigPath();
-		const stat = await fs.stat(cfgPath);
-		if (discordCfgCache.value && discordCfgCache.mtimeMs === stat.mtimeMs) {
-			return discordCfgCache.value;
-		}
-		const raw = await fs.readFile(cfgPath, 'utf8');
-		const parsed = JSON.parse(raw);
-		const value = {
-			enabled: Boolean(parsed?.enabled),
-			botToken: String(parsed?.botToken || '').trim(),
-			announceChannelId: String(parsed?.announceChannelId || '').trim()
-		};
-		discordCfgCache = { mtimeMs: stat.mtimeMs, value };
-		return value;
-	} catch {
-		discordCfgCache = { mtimeMs: -1, value: null };
-		return {
-			enabled: false,
-			botToken: '',
-			announceChannelId: ''
-		};
-	}
 }
 
 function normName(raw) {
@@ -92,6 +68,17 @@ function combinedMessageText(msg) {
 	return parts.join('\n').trim();
 }
 
+const ROLLED_VERB_RE = /\b(?:you\s+)?rolled\b(?!\s+(?:out|back|over|up|in|into|through)\b)/i;
+const ROLL_PHRASE_RE =
+	/\b(?:you\s+)?rolled\b(?!\s+(?:out|back|over|up|in|into|through)\b)|\broll\s+result\b|\bdice\b/i;
+
+function isKnownRollBot(msg) {
+	if (!msg?.author?.bot) return false;
+	if (msg.author.id === DYNO_BOT_ID) return true;
+	const authorName = `${msg.author.username || ''} ${msg.author.global_name || ''}`;
+	return /dyno|roller/i.test(authorName);
+}
+
 export function isRollBotMessage(msg) {
 	if (!msg?.author?.bot) return false;
 	const interactionName = String(msg?.interaction_metadata?.name || msg?.interaction?.name || '')
@@ -99,11 +86,8 @@ export function isRollBotMessage(msg) {
 		.toLowerCase();
 	if (interactionName === 'roll') return true;
 	const text = combinedMessageText(msg);
-	const hasRollPhrase = /\b(?:you\s+)?rolled\b|\broll\s+result\b|\bdice\b/i.test(text);
-	if (msg.author.id === DYNO_BOT_ID) return hasRollPhrase;
-	const authorName = `${msg.author.username || ''} ${msg.author.global_name || ''}`;
-	if (/dyno|roller/i.test(authorName)) return hasRollPhrase;
-	return /\b(?:you\s+)?rolled\b/i.test(text);
+	if (isKnownRollBot(msg)) return ROLL_PHRASE_RE.test(text);
+	return ROLLED_VERB_RE.test(text);
 }
 
 export function extractRoller(msg) {
@@ -137,6 +121,13 @@ export function extractRoller(msg) {
 	return null;
 }
 
+const ROLL_VALUE_PATTERNS = [
+	/(?:you\s+)?rolled(?:\s+a)?(?!\s+(?:out|back|over|up|in|into|through)\b)[^\d.-]{0,20}(?<![\d.-])(\d{1,3})(?![\d.])/gi,
+	/(?:result|total|outcome|got)[^\d.-]{0,20}(?<![\d.-])(\d{1,3})(?![\d.])/gi,
+	/\*\*(?<![\d.-])(\d{1,3})(?![\d.])\*\*/g
+];
+const ROLL_FALLBACK_PATTERN = /(?<![\d.-])(\d{1,3})(?![\d.])/g;
+
 export function extractRollValue(msg) {
 	const raw = combinedMessageText(msg);
 	if (!raw) return null;
@@ -151,28 +142,28 @@ export function extractRollValue(msg) {
 		.replace(/<#\d+>/g, ' ')
 		.replace(/<a?:\w+:\d+>/g, ' ')
 		.replace(/\b\d*d\d+\b/gi, ' ')
-		.replace(/\b\d+-sided\b/gi, ' ')
-		.replace(/\b\d+\s*-\s*\d+\b/g, ' ');
+		.replace(/\b\d+[\s-]+sided\b/gi, ' ')
+		.replace(/(?:\*{1,2})?\b\d+\b(?:\*{1,2})?\s+(?:die|dice)\b/gi, ' ')
+		.replace(/\b\d+\s*(?:-|to)\s*\d+\b/gi, ' ');
 
-	const patterns = [
-		/\*\*(?<!\d)(\d{1,3})(?!\d)\*\*/,
-		/(?:you\s+)?rolled(?:\s+a)?[^\d]{0,16}(?<!\d)(\d{1,3})(?!\d)/i,
-		/(?:result|total|outcome|got)[^\d]{0,16}(?<!\d)(\d{1,3})(?!\d)/i,
-		...(interactionName === 'roll' ? [/(?<!\d)(\d{1,3})(?!\d)/] : [])
-	];
+	const patterns =
+		interactionName === 'roll'
+			? [...ROLL_VALUE_PATTERNS, ROLL_FALLBACK_PATTERN]
+			: ROLL_VALUE_PATTERNS;
 
 	for (const re of patterns) {
-		const m = cleaned.match(re);
-		if (!m) continue;
-		const val = Number.parseInt(m[1], 10);
-		if (Number.isFinite(val) && val >= 1 && val <= 100) {
-			return val;
+		re.lastIndex = 0;
+		for (const m of cleaned.matchAll(re)) {
+			const val = Number.parseInt(m[1], 10);
+			if (Number.isFinite(val) && val >= 1 && val <= 100) {
+				return val;
+			}
 		}
 	}
 	return null;
 }
 
-function matchEntryToPlayer(entry, overlayState, manualAssignments) {
+export function matchEntryToPlayer(entry, overlayState, manualAssignments) {
 	const p1 = overlayState?.p1;
 	const p2 = overlayState?.p2;
 	const p1Name = String(p1?.name || '');
@@ -192,7 +183,8 @@ function matchEntryToPlayer(entry, overlayState, manualAssignments) {
 		if ((targetNorm && p2Norm === targetNorm) || (!targetNorm && targetRaw && p2Raw === targetRaw)) {
 			return { slot: 'p2', playerName: p2Name, priority: 4 };
 		}
-		if (manual.slot === 'p1' || manual.slot === 'p2') {
+		// Only fall back to manual.slot if no playerName was captured at assignment time
+		if (!targetRaw && (manual.slot === 'p1' || manual.slot === 'p2')) {
 			return {
 				slot: manual.slot,
 				playerName: manual.slot === 'p1' ? p1Name : p2Name,
@@ -210,21 +202,32 @@ function matchEntryToPlayer(entry, overlayState, manualAssignments) {
 		return { slot: 'p2', playerName: p2Name, priority: 3 };
 	}
 
-	const p1Names = new Set(
-		[p1Name, ...(Array.isArray(p1?.discordNames) ? p1.discordNames : [])]
-			.map(normName)
-			.filter(Boolean)
-	);
-	const p2Names = new Set(
-		[p2Name, ...(Array.isArray(p2?.discordNames) ? p2.discordNames : [])]
-			.map(normName)
-			.filter(Boolean)
-	);
+	const p1RawNames = [p1Name, ...(Array.isArray(p1?.discordNames) ? p1.discordNames : [])]
+		.map((n) => String(n || '').trim().toLowerCase())
+		.filter(Boolean);
+	const p2RawNames = [p2Name, ...(Array.isArray(p2?.discordNames) ? p2.discordNames : [])]
+		.map((n) => String(n || '').trim().toLowerCase())
+		.filter(Boolean);
+	const p1Names = new Set(p1RawNames.map(normName).filter(Boolean));
+	const p2Names = new Set(p2RawNames.map(normName).filter(Boolean));
+	const p1RawSet = new Set(p1RawNames);
+	const p2RawSet = new Set(p2RawNames);
 
-	const eDisplay = normName(entry.displayName);
-	const eUser = normName(entry.username);
-	const exactP1 = (eDisplay && p1Names.has(eDisplay)) || (eUser && p1Names.has(eUser));
-	const exactP2 = (eDisplay && p2Names.has(eDisplay)) || (eUser && p2Names.has(eUser));
+	const eDisplayRaw = String(entry.displayName || '').trim().toLowerCase();
+	const eUserRaw = String(entry.username || '').trim().toLowerCase();
+	const eDisplay = normName(eDisplayRaw);
+	const eUser = normName(eUserRaw);
+
+	const exactP1 =
+		(eDisplay && p1Names.has(eDisplay)) ||
+		(eUser && p1Names.has(eUser)) ||
+		(!eDisplay && eDisplayRaw && p1RawSet.has(eDisplayRaw)) ||
+		(!eUser && eUserRaw && p1RawSet.has(eUserRaw));
+	const exactP2 =
+		(eDisplay && p2Names.has(eDisplay)) ||
+		(eUser && p2Names.has(eUser)) ||
+		(!eDisplay && eDisplayRaw && p2RawSet.has(eDisplayRaw)) ||
+		(!eUser && eUserRaw && p2RawSet.has(eUserRaw));
 	if (exactP1 && !exactP2) return { slot: 'p1', playerName: p1Name, priority: 2 };
 	if (exactP2 && !exactP1) return { slot: 'p2', playerName: p2Name, priority: 2 };
 
@@ -251,6 +254,11 @@ function broadcastRolls(live) {
 	if (hub && typeof hub.broadcastDiscordRolls === 'function') {
 		hub.broadcastDiscordRolls(live);
 	}
+}
+
+function rollsSignature(live) {
+	const entrySig = (e) => (e ? `${e.messageId}:${e.userId}:${e.value}:${e.assignedSlot}:${e.assignedPlayerName || ''}` : '');
+	return `${live.enabled ? 1 : 0}|${live.configured ? 1 : 0}|${live.status}|${live.error || ''}|${live.channelId || ''}|${live.missingContentIntent ? 1 : 0}|${entrySig(live.p1Roll)}|${entrySig(live.p2Roll)}|${live.unmatched.map(entrySig).join(',')}`;
 }
 
 function recomputeLive(overlayState, configOverride = null, error = null) {
@@ -305,11 +313,11 @@ function recomputeLive(overlayState, configOverride = null, error = null) {
 		updatedAtMs: Date.now()
 	};
 
-	const prevKey = JSON.stringify({ ...runtime.live, updatedAtMs: 0 });
-	const nextKey = JSON.stringify({ ...nextLive, updatedAtMs: 0 });
+	const nextSig = rollsSignature(nextLive);
 	runtime.live = nextLive;
 
-	if (prevKey !== nextKey) {
+	if (runtime.lastSig !== nextSig) {
+		runtime.lastSig = nextSig;
 		broadcastRolls(nextLive);
 	}
 	return nextLive;
@@ -337,6 +345,10 @@ export function assignDiscordRoll(userId, slot, explicitPlayerName = null) {
 	} else {
 		const fallbackName = slot === 'p1' ? state?.p1?.name : state?.p2?.name;
 		const playerName = String(explicitPlayerName || fallbackName || '').trim() || null;
+		if (runtime.manualAssignments.size >= MAX_TRACKED_ENTRIES && !runtime.manualAssignments.has(id)) {
+			const oldest = runtime.manualAssignments.keys().next().value;
+			if (oldest) runtime.manualAssignments.delete(oldest);
+		}
 		runtime.manualAssignments.set(id, { slot, playerName });
 	}
 	return recomputeLive(state, runtime.lastConfig, runtime.live.error);
@@ -358,10 +370,10 @@ export function handleOverlayStateForDiscordRolls(nextState, prevState) {
 		!prevState ||
 		prevState.p1?.name !== nextState?.p1?.name ||
 		prevState.p2?.name !== nextState?.p2?.name ||
-		JSON.stringify(prevState.p1?.discordIds ?? []) !==
-			JSON.stringify(nextState?.p1?.discordIds ?? []) ||
-		JSON.stringify(prevState.p2?.discordIds ?? []) !==
-			JSON.stringify(nextState?.p2?.discordIds ?? []);
+		!shallowStringArrayEqual(prevState.p1?.discordIds, nextState?.p1?.discordIds) ||
+		!shallowStringArrayEqual(prevState.p2?.discordIds, nextState?.p2?.discordIds) ||
+		!shallowStringArrayEqual(prevState.p1?.discordNames, nextState?.p1?.discordNames) ||
+		!shallowStringArrayEqual(prevState.p2?.discordNames, nextState?.p2?.discordNames);
 
 	if (identityChanged || (nextMatchKey && prevState?.draftFlow?.bkMatchGuid !== nextMatchKey)) {
 		recomputeLive(nextState, runtime.lastConfig, runtime.live.error);
@@ -373,24 +385,53 @@ export async function pollDiscordRollsNow() {
 	if (runtime.polling) return runtime.polling;
 
 	runtime.polling = (async () => {
-		const cfg = await readDiscordConfig();
+		const { config: cfg } = await readDiscordConfigCached();
 		runtime.lastConfig = cfg;
 
 		if (!cfg.enabled || !cfg.botToken || !cfg.announceChannelId) {
 			runtime.initializedChannelId = null;
 			runtime.baselineMessageId = null;
+			if (
+				runtime.live.status === 'disabled' &&
+				!runtime.live.enabled &&
+				!runtime.live.error &&
+				runtime.live.configured === Boolean(cfg.botToken && cfg.announceChannelId)
+			) {
+				return runtime.live;
+			}
 			return recomputeLive(runtime.getState?.(), cfg, null);
+		}
+		if (!isValidDiscordSnowflake(cfg.announceChannelId)) {
+			return recomputeLive(runtime.getState?.(), cfg, 'Invalid Discord channel ID');
+		}
+		if (Date.now() < runtime.retryAfterUntilMs) {
+			return runtime.live;
 		}
 
 		try {
-			const res = await fetch(
-				`${DISCORD_API_BASE}/channels/${encodeURIComponent(cfg.announceChannelId)}/messages?limit=15`,
-				{
-					headers: {
-						Authorization: `Bot ${cfg.botToken}`
-					}
-				}
+			const hasBaseline =
+				runtime.initializedChannelId === cfg.announceChannelId &&
+				runtime.baselineMessageId &&
+				runtime.baselineMessageId !== '0';
+			const query = hasBaseline
+				? `after=${encodeURIComponent(runtime.baselineMessageId)}&limit=100`
+				: 'limit=15';
+
+			const res = await fetchWithTimeout(
+				`${DISCORD_API_BASE}/channels/${cfg.announceChannelId}/messages?${query}`,
+				{ headers: { Authorization: `Bot ${cfg.botToken}` } },
+				8_000
 			);
+
+			if (res.status === 429) {
+				const retrySec = parseRetryAfterSec(res.headers.get('retry-after'), 3, 120, 10);
+				runtime.retryAfterUntilMs = Date.now() + retrySec * 1000;
+				return recomputeLive(
+					runtime.getState?.(),
+					cfg,
+					`Discord rate limited. Retrying in ${retrySec}s.`
+				);
+			}
 
 			if (!res.ok) {
 				const data = await res.json().catch(() => ({}));
@@ -426,10 +467,14 @@ export async function pollDiscordRollsNow() {
 				if (BigInt(String(msg.id)) > BigInt(runtime.baselineMessageId || '0')) {
 					runtime.baselineMessageId = String(msg.id);
 				}
-				if (!isRollBotMessage(msg)) continue;
 
 				const text = combinedMessageText(msg);
-				if (!text) {
+				const interactionName = String(
+					msg?.interaction_metadata?.name || msg?.interaction?.name || ''
+				)
+					.trim()
+					.toLowerCase();
+				if (!text && (interactionName === 'roll' || isKnownRollBot(msg))) {
 					runtime.missingContentIntent = true;
 					return recomputeLive(
 						runtime.getState?.(),
@@ -438,6 +483,8 @@ export async function pollDiscordRollsNow() {
 					);
 				}
 
+				if (!isRollBotMessage(msg)) continue;
+
 				const value = extractRollValue(msg);
 				const roller = extractRoller(msg);
 				if (value === null || !roller) continue;
@@ -445,6 +492,13 @@ export async function pollDiscordRollsNow() {
 				matchedAny = true;
 				runtime.missingContentIntent = false;
 				const ts = msg.timestamp ? Date.parse(msg.timestamp) : Date.now();
+				if (
+					runtime.rawEntriesByUser.size >= MAX_TRACKED_ENTRIES &&
+					!runtime.rawEntriesByUser.has(roller.userId)
+				) {
+					const oldest = runtime.rawEntriesByUser.keys().next().value;
+					if (oldest) runtime.rawEntriesByUser.delete(oldest);
+				}
 				runtime.rawEntriesByUser.set(roller.userId, {
 					messageId: String(msg.id),
 					userId: roller.userId,
@@ -482,4 +536,5 @@ export function startDiscordRollWatcher(getStateFn) {
 	runtime.timer = setInterval(() => {
 		pollDiscordRollsNow().catch(() => {});
 	}, POLL_INTERVAL_MS);
+	runtime.timer.unref?.();
 }

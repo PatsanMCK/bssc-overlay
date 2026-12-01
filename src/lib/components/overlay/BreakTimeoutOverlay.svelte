@@ -25,12 +25,13 @@
 		return t.endsAtMs > now;
 	}
 
-	// Only tick clock while a timed countdown break is active or animating out
+	// Tick clock ONLY while a timed break is genuinely live or animating out (stops cleanly after expiry)
 	$effect(() => {
-		const needsClock =
-			Boolean(timeout?.active && timeout.kind !== 'technical' && timeout.endsAtMs != null) ||
-			Boolean(shown && shown.kind !== 'technical' && shown.endsAtMs != null);
-		if (!needsClock) return;
+		const timedIncoming = Boolean(
+			timeout?.active && timeout.kind !== 'technical' && timeout.endsAtMs != null && timeout.endsAtMs > nowMs
+		);
+		const timedShown = Boolean(shown && shown.kind !== 'technical' && shown.endsAtMs != null);
+		if (!timedIncoming && !timedShown) return;
 		nowMs = Date.now();
 		const tick = setInterval(() => {
 			nowMs = Date.now();
@@ -422,23 +423,7 @@
 	}
 
 	@keyframes btUrgentPulse {
-		0%,
-		100% {
-			opacity: 1;
-		}
-		50% {
-			opacity: 0.55;
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.bt-scrim,
-		.bt-curtain,
-		.bt-band,
-		.bt-progress-fill,
-		.bt-root.urgent .bt-clock-digits {
-			animation: none;
-			transition: none;
-		}
+		0%, 100% { opacity: 1; }
+		50% { opacity: 0.55; }
 	}
 </style>

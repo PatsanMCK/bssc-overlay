@@ -82,10 +82,11 @@ export function resolveCornerLayoutForScene(
 	const fallback = getDefaultCornerLayoutForScene(scene, fallbackPos, castersTopOffset);
 	const raw = settings.cornerLayouts?.[scene];
 	if (raw && VALID_CORNER_POSITIONS.includes(raw.position)) {
+		const posDefault = getDefaultCornerLayoutForScene(scene, raw.position, castersTopOffset);
 		return {
 			position: raw.position,
-			offsetX: Number.isFinite(raw.offsetX) ? Math.round(raw.offsetX) : fallback.offsetX,
-			offsetY: Number.isFinite(raw.offsetY) ? Math.round(raw.offsetY) : fallback.offsetY
+			offsetX: Number.isFinite(raw.offsetX) ? Math.round(raw.offsetX) : posDefault.offsetX,
+			offsetY: Number.isFinite(raw.offsetY) ? Math.round(raw.offsetY) : posDefault.offsetY
 		};
 	}
 	return fallback;
@@ -100,15 +101,15 @@ export function getCornerAlignMode(position: CornerPosition): 'left' | 'center' 
 }
 
 export function getCornerPositionStyle(layout: CornerSceneLayout): string {
-	const vProp = layout.position.startsWith('top-')
-		? `top: ${layout.offsetY}px;`
-		: `bottom: ${layout.offsetY}px;`;
+	const x = Number.isFinite(layout.offsetX) ? Math.round(layout.offsetX) : 0;
+	const y = Number.isFinite(layout.offsetY) ? Math.round(layout.offsetY) : 0;
+	const vProp = layout.position.startsWith('top-') ? `top: ${y}px;` : `bottom: ${y}px;`;
 	const align = getCornerAlignMode(layout.position);
 	const hProp =
 		align === 'center'
-			? `left: 50%; transform: translateX(calc(-50% + ${layout.offsetX}px));`
+			? `left: 50%; transform: translateX(calc(-50% + ${x}px));`
 			: align === 'right'
-				? `right: ${layout.offsetX}px;`
-				: `left: ${layout.offsetX}px;`;
+				? `right: ${x}px;`
+				: `left: ${x}px;`;
 	return `${vProp} ${hProp}`;
 }

@@ -129,7 +129,9 @@
 				<div class="track-artist">{activeTrack.artists}</div>
 				<div class="progress-wrap">
 					<div class="progress-track">
-						<div class="progress-fill" style:transform={`scaleX(${progressPct / 100})`}></div>
+						{#key activeTrack.id}
+							<div class="progress-fill" style:transform={`scaleX(${progressPct / 100})`}></div>
+						{/key}
 					</div>
 					<div class="progress-times tabular">
 						<span>{formatTime(elapsedMs)}</span>

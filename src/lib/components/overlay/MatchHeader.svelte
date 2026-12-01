@@ -19,52 +19,67 @@
 
 	const winsNeeded = $derived(Math.ceil(bestOf / 2));
 	const pips = $derived(Array.from({ length: winsNeeded }, (_, i) => i));
-	const p1HasReplay = $derived((p1.replaysRemaining ?? 1) > 0);
-	const p2HasReplay = $derived((p2.replaysRemaining ?? 1) > 0);
 </script>
 
-<header class="match-header">
-	<!-- Player 1 (Left) -->
-	<div class="player-side p1">
-		<div class="edge-bar p1-bar"></div>
-		<div class="avatar-frame">
-			<img src={p1.avatarUrl} alt={p1.name} />
-		</div>
-		<div class="player-meta">
-			<div class="name-row">
-				<span class="player-name display">{p1.name}</span>
-				<span class="country-tag">{p1.country}</span>
-			</div>
-			<div class="stat-line tabular">
-				<span>Seed #{p1.seed}</span>
-			</div>
-		</div>
-		<div class="score-block">
-			<div class="score-stack p1-stack">
-				<div class="pip-row" aria-label="{p1.name} wins">
-					{#each pips as idx}
-						<span class="pip p1-pip" class:filled={idx < p1.score}></span>
-					{/each}
-				</div>
-				<div
-					class="replay-mark"
-					class:spent={!p1HasReplay}
-					aria-label="{p1.name} replay {p1HasReplay ? 'available' : 'used'}"
-				>
-					<svg class="replay-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-						<path
-							d="M4.5 11.5A7.5 7.5 0 1 1 6.7 17.5"
-							stroke="currentColor"
-							stroke-width="2.6"
-							stroke-linecap="square"
-						/>
-						<path d="M2 8.2L4.6 12.8L8.6 9.8" fill="currentColor" />
-					</svg>
+{#snippet playerSide(slot: 'p1' | 'p2', player: PlayerInfo)}
+	{@const isRight = slot === 'p2'}
+	{@const hasReplay = (player.replaysRemaining ?? 1) > 0}
+	<div class="player-side" class:p2={isRight}>
+		{#if !isRight}<div class="edge-bar p1-bar"></div>{/if}
+		{#if isRight}
+			<div class="score-block">
+				<div class="score-num display tabular">{player.score}</div>
+				<div class="score-stack p2-stack">
+					<div class="pip-row" aria-label="{player.name} wins">
+						{#each pips as idx}
+							<span class="pip p2-pip" class:filled={winsNeeded - 1 - idx < player.score}></span>
+						{/each}
+					</div>
+					<div class="replay-mark" class:spent={!hasReplay} aria-label="{player.name} replay {hasReplay ? 'available' : 'used'}">
+						<svg class="replay-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+							<path d="M4.5 11.5A7.5 7.5 0 1 1 6.7 17.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="square" />
+							<path d="M2 8.2L4.6 12.8L8.6 9.8" fill="currentColor" />
+						</svg>
+					</div>
 				</div>
 			</div>
-			<div class="score-num display tabular">{p1.score}</div>
+		{:else}
+			<div class="avatar-frame"><img src={player.avatarUrl} alt={player.name} /></div>
+		{/if}
+		<div class="player-meta" class:right={isRight}>
+			<div class="name-row" class:right={isRight}>
+				{#if isRight}<span class="country-tag">{player.country}</span>{/if}
+				<span class="player-name display">{player.name}</span>
+				{#if !isRight}<span class="country-tag">{player.country}</span>{/if}
+			</div>
+			<div class="stat-line tabular" class:right={isRight}><span>Seed #{player.seed}</span></div>
 		</div>
+		{#if isRight}
+			<div class="avatar-frame"><img src={player.avatarUrl} alt={player.name} /></div>
+			<div class="edge-bar p2-bar"></div>
+		{:else}
+			<div class="score-block">
+				<div class="score-stack p1-stack">
+					<div class="pip-row" aria-label="{player.name} wins">
+						{#each pips as idx}
+							<span class="pip p1-pip" class:filled={idx < player.score}></span>
+						{/each}
+					</div>
+					<div class="replay-mark" class:spent={!hasReplay} aria-label="{player.name} replay {hasReplay ? 'available' : 'used'}">
+						<svg class="replay-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+							<path d="M4.5 11.5A7.5 7.5 0 1 1 6.7 17.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="square" />
+							<path d="M2 8.2L4.6 12.8L8.6 9.8" fill="currentColor" />
+						</svg>
+					</div>
+				</div>
+				<div class="score-num display tabular">{player.score}</div>
+			</div>
+		{/if}
 	</div>
+{/snippet}
+
+<header class="match-header">
+	{@render playerSide('p1', p1)}
 
 	<!-- Center Tournament Plate -->
 	<div class="center-plate">
@@ -81,47 +96,7 @@
 		{/if}
 	</div>
 
-	<!-- Player 2 (Right) -->
-	<div class="player-side p2">
-		<div class="score-block right">
-			<div class="score-num display tabular">{p2.score}</div>
-			<div class="score-stack p2-stack">
-				<div class="pip-row" aria-label="{p2.name} wins">
-					{#each pips as idx}
-						<span class="pip p2-pip" class:filled={winsNeeded - 1 - idx < p2.score}></span>
-					{/each}
-				</div>
-				<div
-					class="replay-mark"
-					class:spent={!p2HasReplay}
-					aria-label="{p2.name} replay {p2HasReplay ? 'available' : 'used'}"
-				>
-					<svg class="replay-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-						<path
-							d="M4.5 11.5A7.5 7.5 0 1 1 6.7 17.5"
-							stroke="currentColor"
-							stroke-width="2.6"
-							stroke-linecap="square"
-						/>
-						<path d="M2 8.2L4.6 12.8L8.6 9.8" fill="currentColor" />
-					</svg>
-				</div>
-			</div>
-		</div>
-		<div class="player-meta right">
-			<div class="name-row right">
-				<span class="country-tag">{p2.country}</span>
-				<span class="player-name display">{p2.name}</span>
-			</div>
-			<div class="stat-line tabular right">
-				<span>Seed #{p2.seed}</span>
-			</div>
-		</div>
-		<div class="avatar-frame">
-			<img src={p2.avatarUrl} alt={p2.name} />
-		</div>
-		<div class="edge-bar p2-bar"></div>
-	</div>
+	{@render playerSide('p2', p2)}
 </header>
 
 <style>

@@ -27,7 +27,11 @@
 	});
 
 	$effect(() => {
-		if (!event || event.seq === lastSeenSeq) return;
+		if (!event) {
+			lastSeenSeq = 0;
+			return;
+		}
+		if (event.seq === lastSeenSeq) return;
 		lastSeenSeq = event.seq;
 		clearAllTimers();
 
@@ -108,7 +112,6 @@
 	<div class="ss-backdrop" class:exiting={phase === 'exiting'} aria-hidden="true">
 		<div
 			class="ss-card"
-			class:is-locked={phase === 'locked'}
 			class:win-p1={phase === 'locked' && winner === 'p1'}
 			class:win-p2={phase === 'locked' && winner === 'p2'}
 		>
@@ -179,10 +182,8 @@
 
 			{#if phase === 'locked' && rollWin && winRollVal != null && loseRollVal != null}
 				<div class="ss-callout tabular">
-					<span class="ss-callout-text">
-						<strong>{activeEvent.rollWinnerName}</strong> won Dyno roll ({winRollVal} vs {loseRollVal}) and chose
-						<strong>{activeEvent.rollWinnerChose === 'team2' ? 'Team 2' : 'Team 1'}</strong>
-					</span>
+					<strong>{activeEvent.rollWinnerName}</strong> won Dyno roll ({winRollVal} vs {loseRollVal}) and chose
+					<strong>{activeEvent.rollWinnerChose === 'team2' ? 'Team 2' : 'Team 1'}</strong>
 				</div>
 			{/if}
 
@@ -205,11 +206,11 @@
 		align-items: center;
 		justify-content: center;
 		pointer-events: none;
-		animation: ssFadeIn 180ms var(--ease-snap) both;
+		animation: ovFadeIn 180ms var(--ease-snap) both;
 	}
 
 	.ss-backdrop.exiting {
-		animation: ssFadeOut 220ms var(--ease-snap) forwards;
+		animation: ovFadeOut 220ms var(--ease-snap) forwards;
 	}
 
 	.ss-card {
@@ -493,64 +494,12 @@
 		width: 100%;
 		background: #ffffff;
 		transform-origin: left center;
-		animation: ssTimer var(--hold, 2600ms) linear forwards;
+		animation: ovTimerDrain var(--hold, 2600ms) linear forwards;
 	}
 
-	.ss-card.win-p1 .ss-timer-fill {
-		background: var(--accent-p1);
-	}
+	.ss-card.win-p1 .ss-timer-fill { background: var(--accent-p1); }
+	.ss-card.win-p2 .ss-timer-fill { background: var(--accent-p2); }
 
-	.ss-card.win-p2 .ss-timer-fill {
-		background: var(--accent-p2);
-	}
-
-	@keyframes ssFadeIn {
-		from {
-			opacity: 0;
-		}
-		to {
-			opacity: 1;
-		}
-	}
-
-	@keyframes ssFadeOut {
-		from {
-			opacity: 1;
-		}
-		to {
-			opacity: 0;
-		}
-	}
-
-	@keyframes ssPop {
-		from {
-			opacity: 0;
-			transform: scale(0.95) translateY(14px);
-		}
-		to {
-			opacity: 1;
-			transform: scale(1) translateY(0);
-		}
-	}
-
-	@keyframes ssWinnerPulse {
-		0% {
-			transform: scale(0.985);
-		}
-		55% {
-			transform: scale(1.02);
-		}
-		100% {
-			transform: scale(1);
-		}
-	}
-
-	@keyframes ssTimer {
-		from {
-			transform: scaleX(1);
-		}
-		to {
-			transform: scaleX(0);
-		}
-	}
+	@keyframes ssPop { from { opacity: 0; transform: scale(0.95) translateY(14px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+	@keyframes ssWinnerPulse { 0% { transform: scale(0.985); } 55% { transform: scale(1.02); } 100% { transform: scale(1); } }
 </style>

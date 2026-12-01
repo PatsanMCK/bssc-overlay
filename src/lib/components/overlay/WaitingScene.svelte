@@ -1,8 +1,14 @@
 <script lang="ts">
+	import { shouldShowCastersDock } from '$lib/casters';
+	import { formatScore } from '$lib/format';
 	import BroadcastTopBar from './BroadcastTopBar.svelte';
-	import type { OverlayState } from '$lib/types';
+	import CastersDock from './CastersDock.svelte';
+	import type { DiscordCastersLive, OverlayState, PlayerInfo } from '$lib/types';
 
-	let { state: overlay }: { state: OverlayState } = $props();
+	let { state: overlay, castersLive }: { state: OverlayState; castersLive?: DiscordCastersLive } =
+		$props();
+
+	const showCasters = $derived(shouldShowCastersDock(castersLive, overlay.casters, 'waiting'));
 
 	let nowMs = $state(Date.now());
 
@@ -42,49 +48,38 @@
 </script>
 
 <section class="waiting-scene">
-	<!-- Subtle geometric crosshair frame -->
-	<div class="grid-frame" aria-hidden="true">
-		<div class="v-seam"></div>
-	</div>
+	<div class="ov-grid-frame" aria-hidden="true"><div class="v-seam"></div></div>
 
-	<!-- Top Broadcast Band -->
 	<BroadcastTopBar
 		tournamentName={overlay.tournamentName}
 		roundName={overlay.roundName}
 		bestOf={overlay.bestOf}
 	/>
 
-	<!-- Main Head-to-Head Stage -->
-	<main class="matchup-stage">
-		<!-- Oversized outlined VS anchor behind the split -->
-		<div class="vs-backdrop display stroke-text-white anim-vs" aria-hidden="true">VS</div>
-
-		<!-- Player 1 Column -->
-		<article class="player-panel p1">
-			<div class="side-tag p1-tag">
-				<span class="side-dot p1-dot"></span>
-				<span>Seed #{overlay.p1.seed}</span>
-				<span class="country-chip">{overlay.p1.country}</span>
+	{#snippet playerPanel(slot: 'p1' | 'p2', player: PlayerInfo)}
+		{@const isRight = slot === 'p2'}
+		<article class="player-panel {slot}">
+			<div class="side-tag" class:right={isRight}>
+				{#if !isRight}<span class="side-dot p1-dot"></span><span>Seed #{player.seed}</span><span class="country-chip">{player.country}</span>
+				{:else}<span class="country-chip">{player.country}</span><span>Seed #{player.seed}</span><span class="side-dot p2-dot"></span>{/if}
 			</div>
-
-			<div class="portrait-wrap p1-portrait">
-				<img src={overlay.p1.avatarUrl} alt={overlay.p1.name} />
-				<div class="portrait-corner"></div>
+			<div class="portrait-wrap {slot}-portrait">
+				<img src={player.avatarUrl} alt={player.name} />
+				<div class="portrait-corner" class:right={isRight}></div>
 			</div>
-
-			<h1 class="player-title display">{overlay.p1.name}</h1>
-
-			<div class="metrics-row tabular">
-				<div class="metric">
-					<span class="metric-val display">{Math.round(overlay.p1.pp).toLocaleString()}</span>
-					<span class="metric-name">
-						{overlay.p1.source === 'beatleader' ? 'BeatLeader PP' : 'ScoreSaber PP'}
-					</span>
+			<h1 class="player-title display" class:right={isRight}>{player.name}</h1>
+			<div class="metrics-row tabular" class:right={isRight}>
+				<div class="metric" class:right={isRight}>
+					<span class="metric-val display">{formatScore(Math.round(Number(player.pp) || 0))}</span>
+					<span class="metric-name">{player.source === 'beatleader' ? 'BeatLeader PP' : 'ScoreSaber PP'}</span>
 				</div>
 			</div>
 		</article>
+	{/snippet}
 
-		<!-- Center VS Seal -->
+	<main class="matchup-stage">
+		<div class="vs-backdrop display stroke-text-white anim-vs" aria-hidden="true">VS</div>
+		{@render playerPanel('p1', overlay.p1)}
 		<div class="center-seal">
 			<div class="seal-card">
 				<span class="seal-heading">{overlay.waiting.headline}</span>
@@ -92,35 +87,11 @@
 				<img src="/saba-mark-black.png" alt="" class="seal-frog" />
 			</div>
 		</div>
-
-		<!-- Player 2 Column -->
-		<article class="player-panel p2">
-			<div class="side-tag p2-tag right">
-				<span class="country-chip">{overlay.p2.country}</span>
-				<span>Seed #{overlay.p2.seed}</span>
-				<span class="side-dot p2-dot"></span>
-			</div>
-
-			<div class="portrait-wrap p2-portrait">
-				<img src={overlay.p2.avatarUrl} alt={overlay.p2.name} />
-				<div class="portrait-corner right"></div>
-			</div>
-
-			<h1 class="player-title display right">{overlay.p2.name}</h1>
-
-			<div class="metrics-row tabular right">
-				<div class="metric right">
-					<span class="metric-val display">{Math.round(overlay.p2.pp).toLocaleString()}</span>
-					<span class="metric-name">
-						{overlay.p2.source === 'beatleader' ? 'BeatLeader PP' : 'ScoreSaber PP'}
-					</span>
-				</div>
-			</div>
-		</article>
+		{@render playerPanel('p2', overlay.p2)}
 	</main>
 
-	<!-- Bottom Countdown & Status Bar -->
-	<footer class="bottom-dock">
+	<!-- Bottom Countdown, Map Pool & Dedicated Commentary Bay -->
+	<footer class="bottom-dock" class:has-casters={showCasters}>
 		<div class="countdown-zone">
 			<div class="countdown-meta">
 				<span class="live-square" class:running={overlay.waiting.countdown.running}></span>
@@ -143,6 +114,12 @@
 				{/each}
 			</div>
 		</div>
+
+		{#if showCasters}
+			<div class="casters-zone">
+				<CastersDock settings={overlay.casters} live={castersLive} scene="waiting" variant="bay" />
+			</div>
+		{/if}
 	</footer>
 </section>
 
@@ -156,12 +133,6 @@
 		grid-template-rows: 112px 1fr 212px;
 		position: relative;
 		overflow: hidden;
-	}
-
-	.grid-frame {
-		position: absolute;
-		inset: 0;
-		pointer-events: none;
 	}
 
 	.v-seam {
@@ -385,6 +356,22 @@
 		z-index: 5;
 	}
 
+	.bottom-dock.has-casters {
+		grid-template-columns: 470px 1fr 450px;
+	}
+
+	.bottom-dock.has-casters .countdown-zone,
+	.bottom-dock.has-casters .pool-preview-strip {
+		padding: 22px 36px;
+	}
+
+	.casters-zone {
+		padding: 22px 36px;
+		border-left: 2px solid #ffffff;
+		display: flex;
+		align-items: center;
+	}
+
 	.countdown-zone {
 		padding: 22px 56px;
 		border-right: 2px solid #ffffff;
@@ -492,40 +479,9 @@
 	}
 
 	@keyframes vsZoom {
-		from {
-			opacity: 0;
-			transform: translate(-50%, -52%) scale(0.88);
-		}
-		to {
-			opacity: 0.09;
-			transform: translate(-50%, -52%) scale(1);
-		}
+		from { opacity: 0; transform: translate(-50%, -52%) scale(0.88); }
+		to { opacity: 0.09; transform: translate(-50%, -52%) scale(1); }
 	}
-
-	@keyframes frogBreathe {
-		0%,
-		100% {
-			transform: scale(1);
-		}
-		50% {
-			transform: scale(1.06);
-		}
-	}
-
-	@keyframes tallyPulse {
-		0% {
-			opacity: 1;
-		}
-		100% {
-			opacity: 0.2;
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.anim-vs,
-		.seal-frog,
-		.live-square.running {
-			animation: none;
-		}
-	}
+	@keyframes frogBreathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+	@keyframes tallyPulse { 0% { opacity: 1; } 100% { opacity: 0.2; } }
 </style>

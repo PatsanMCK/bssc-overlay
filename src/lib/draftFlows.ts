@@ -198,12 +198,25 @@ export function canApplyStepToMap(
 export function parseBeatKhanaFlowSteps(
 	parts: readonly string[],
 	resolvedDynamicActors?: ReadonlyArray<PlayerSlot | null>,
-	playedMapWinners?: ReadonlyArray<PlayerSlot | 'draw' | null>
+	playedMapWinners?: ReadonlyArray<PlayerSlot | 'draw' | null>,
+	swapStaticSides = false
 ): DraftFlowStep[] {
+	// If the flow template itself contains a `clearMaps` token, only steps after the last clearMaps
+	// align with BeatKhana's post-clear picksBans actions.
+	let startIdx = 0;
+	for (let i = 0; i < parts.length; i++) {
+		if (String(parts[i] ?? '').trim().toLowerCase() === 'clearmaps') {
+			startIdx = i + 1;
+		}
+	}
+
 	const steps: DraftFlowStep[] = [];
 	let mapStepIdx = 0;
 	let playCount = 0;
 	let priorPickCount = 0;
+
+	const s1: PlayerSlot = swapStaticSides ? 'p2' : 'p1';
+	const s2: PlayerSlot = swapStaticSides ? 'p1' : 'p2';
 
 	const resolvePrevOutcomeActor = (wantWinner: boolean, stepIdx: number): PlayerSlot | null => {
 		const recorded = resolvedDynamicActors?.[stepIdx] ?? null;
@@ -224,25 +237,25 @@ export function parseBeatKhanaFlowSteps(
 		return outcome === 'p1' ? 'p2' : 'p1';
 	};
 
-	for (const raw of parts) {
-		const token = String(raw ?? '').trim();
+	for (let i = startIdx; i < parts.length; i++) {
+		const token = String(parts[i] ?? '').trim();
 		switch (token) {
 			case 's1p':
-				steps.push({ actor: 'p1', action: 'pick' });
+				steps.push({ actor: s1, action: 'pick' });
 				mapStepIdx += 1;
 				priorPickCount += 1;
 				break;
 			case 's2p':
-				steps.push({ actor: 'p2', action: 'pick' });
+				steps.push({ actor: s2, action: 'pick' });
 				mapStepIdx += 1;
 				priorPickCount += 1;
 				break;
 			case 's1b':
-				steps.push({ actor: 'p1', action: 'ban' });
+				steps.push({ actor: s1, action: 'ban' });
 				mapStepIdx += 1;
 				break;
 			case 's2b':
-				steps.push({ actor: 'p2', action: 'ban' });
+				steps.push({ actor: s2, action: 'ban' });
 				mapStepIdx += 1;
 				break;
 			case 'tbSet':
@@ -271,7 +284,7 @@ export function parseBeatKhanaFlowSteps(
 				playCount += 1;
 				break;
 			default:
-				// Ignore decideTeams, clearMaps, and category flair picks/bans
+				// Ignore decideTeams and category flair picks/bans
 				break;
 		}
 	}

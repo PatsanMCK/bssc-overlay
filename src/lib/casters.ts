@@ -1,18 +1,9 @@
-import {
-	VALID_CORNER_POSITIONS,
-	createDefaultCornerLayoutsForScenes,
-	getDefaultCornerLayoutForScene
-} from './cornerLayout';
 import type {
 	CastersOverlaySettings,
-	CornerPosition,
-	CornerSceneLayout,
 	DiscordCasterMember,
 	DiscordCastersLive,
 	SceneId
 } from './types';
-
-export { VALID_CORNER_POSITIONS };
 
 export const CORNER_OVERLAY_SCENES: SceneId[] = [
 	'waiting',
@@ -24,53 +15,21 @@ export const CORNER_OVERLAY_SCENES: SceneId[] = [
 ];
 
 /**
- * Curated, collision-free fixed spots on the 1920x1080 canvas for the universal
- * 360px 1-caster / 2-caster Casters dock.
+ * Dedicated built-in architectural Commentary Bay for each 1920x1080 scene.
+ * When hidden or empty, each scene reclaims its bay space cleanly.
  */
-export const FIXED_CASTER_SPOTS: Record<SceneId, CornerSceneLayout & { label: string }> = {
-	waiting: { position: 'top-center', offsetX: 0, offsetY: 136, label: 'Top-Center Bay' },
-	picksbans: { position: 'top-left', offsetX: 48, offsetY: 135, label: 'Draft Bar Left' },
-	preview: { position: 'top-left', offsetX: 44, offsetY: 32, label: 'Top-Left' },
-	gameplay: { position: 'bottom-right', offsetX: 490, offsetY: 65, label: 'Bottom HUD Bay' },
-	mapend: { position: 'top-right', offsetX: 56, offsetY: 179, label: 'Map Banner Right' },
-	matchend: { position: 'bottom-center', offsetX: 0, offsetY: 18, label: 'Summary Bar Center' },
-	casters: { position: 'bottom-left', offsetX: 28, offsetY: 24, label: 'Bottom-Left' }
+export const CASTER_DOCK_BAYS: Record<SceneId, { label: string }> = {
+	waiting: { label: 'Bottom Dock Bay' },
+	picksbans: { label: 'Draft Bar Bay' },
+	preview: { label: 'Preview & Showcase Bay' },
+	gameplay: { label: 'Bottom HUD Bay' },
+	mapend: { label: 'Map Banner Bay' },
+	matchend: { label: 'Summary Bar Bay' },
+	casters: { label: 'Full Commentary Stage' }
 };
 
-export function getFixedCasterSpot(scene: SceneId): CornerSceneLayout & { label: string } {
-	return FIXED_CASTER_SPOTS[scene] ?? FIXED_CASTER_SPOTS.waiting;
-}
-
-export function getDefaultCornerLayout(
-	scene: SceneId,
-	position?: CornerPosition
-): CornerSceneLayout {
-	if (!position) {
-		const fixed = getFixedCasterSpot(scene);
-		return { position: fixed.position, offsetX: fixed.offsetX, offsetY: fixed.offsetY };
-	}
-	return getDefaultCornerLayoutForScene(scene, position);
-}
-
-export function createDefaultCornerLayouts(
-	position?: CornerPosition
-): Partial<Record<SceneId, CornerSceneLayout>> {
-	if (!position) {
-		const layouts: Partial<Record<SceneId, CornerSceneLayout>> = {};
-		for (const sc of CORNER_OVERLAY_SCENES) {
-			layouts[sc] = getDefaultCornerLayout(sc);
-		}
-		return layouts;
-	}
-	return createDefaultCornerLayoutsForScenes(CORNER_OVERLAY_SCENES, position);
-}
-
-export function resolveCornerLayout(
-	_settings: CastersOverlaySettings,
-	scene: SceneId
-): CornerSceneLayout {
-	const fixed = getFixedCasterSpot(scene);
-	return { position: fixed.position, offsetX: fixed.offsetX, offsetY: fixed.offsetY };
+export function getCasterDockBay(scene: SceneId): { label: string } {
+	return CASTER_DOCK_BAYS[scene] ?? CASTER_DOCK_BAYS.waiting;
 }
 
 export function createEmptyCastersLive(): DiscordCastersLive {
@@ -95,7 +54,14 @@ export function getVisibleCasters(
 	settings: CastersOverlaySettings
 ): DiscordCasterMember[] {
 	const excluded = new Set(settings.excludedUserIds ?? []);
-	return (live.members ?? []).filter((m) => !excluded.has(m.id));
+	const seen = new Set<string>();
+	const out: DiscordCasterMember[] = [];
+	for (const m of live.members ?? []) {
+		if (!m?.id || excluded.has(m.id) || seen.has(m.id)) continue;
+		seen.add(m.id);
+		out.push(m);
+	}
+	return out;
 }
 
 export function getCornerCasters(
@@ -130,4 +96,14 @@ export function getCornerCasters(
 	}
 
 	return picked.slice(0, 2);
+}
+
+export function shouldShowCastersDock(
+	live: DiscordCastersLive | undefined,
+	settings: CastersOverlaySettings,
+	scene: SceneId
+): boolean {
+	if (!live || !settings.cornerEnabled || scene === 'casters') return false;
+	if (!Array.isArray(settings.cornerScenes) || !settings.cornerScenes.includes(scene)) return false;
+	return getCornerCasters(live, settings).length > 0;
 }

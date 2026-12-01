@@ -9,90 +9,11 @@
 	export type { ReplayLightMode, ReplaySaberModel, ReplaySyncKind, ReplayTrailStyle };
 	export type ReplayPlayerStatus = "connecting" | "waiting" | "loading" | "buffering" | "watching" | "paused" | "reconnecting" | "error";
 
-	export interface ReplayPosition {
-		x: number;
-		y: number;
-		width: number;
-		height: number;
-	}
-
-	export interface ReplaySaberSettings {
-		showSabers?: boolean;
-		showSaberTrails?: boolean;
-		replayTrailStyle?: ReplayTrailStyle;
-		replayTrailLength?: number;
-		replayTrailThinness?: number;
-		replayTrailSamples?: number;
-		replayTrailFade?: number;
-		replayTrailOpacity?: number;
-		replayTrailMotionThreshold?: number;
-		replayTrailSmoothing?: boolean;
-		saberScale?: number;
-		saberWidth?: number;
-		saberBladeLength?: number;
-		saberBladeWidth?: number;
-		saberTipWidth?: number;
-		saberHiltLength?: number;
-		saberHiltWidth?: number;
-		saberBladeThickness?: number;
-		saberCoreThickness?: number;
-		saberCoreInset?: number;
-		saberTrailDuration?: number;
-		saberTrailWidth?: number;
-		saberTrailBrightness?: number;
-		saberGripLength?: number;
-		saberGripThickness?: number;
-		saberGuardSize?: number;
-		saberGuardThickness?: number;
-		saberCollarSize?: number;
-		saberCollarThickness?: number;
-		saberCollarSpacing?: number;
-		saberRingCount?: number;
-		saberRingSize?: number;
-		saberRingThickness?: number;
-		saberRingSpacing?: number;
-		saberPommelLength?: number;
-		saberPommelThickness?: number;
-		saberXOffset?: number;
-		saberYOffset?: number;
-		saberZOffset?: number;
-		saberXRotation?: number;
-		saberYRotation?: number;
-		saberZRotation?: number;
-	}
-
-	export interface ReplayViewerSettings extends ReplaySaberSettings {
-		qualityPreset?: "broadcast";
-		graphicsQuality?: "none" | "low" | "medium" | "high";
+	export interface ReplayPosition { x: number; y: number; width: number; height: number; }
+	export interface ReplayViewerSettings extends Record<string, unknown> {
 		renderScale?: number;
 		outputWidth?: number;
 		outputHeight?: number;
-		maxFps?: number;
-		msaaSamples?: number;
-		mirrorQuality?: "none" | "low" | "medium" | "high";
-		mirrorResolution?: number;
-		mirrorMsaaSamples?: number;
-		postBloomWidth?: number;
-		bloomFogSize?: number;
-		screenDisplacement?: boolean;
-		screenDisplacementEffects?: boolean;
-		preferReplayColors?: boolean;
-		customColors?: boolean;
-		leftColor?: string;
-		rightColor?: string;
-		obstacleColor?: string;
-		preferReplayEnvironment?: boolean;
-		preferReplayEnvironmentColors?: boolean;
-		customEnvironmentColors?: boolean;
-		useMapEnvironment?: boolean;
-		environmentLeftColor?: string;
-		environmentRightColor?: string;
-		environmentWhiteColor?: string;
-		environmentLeftBoostColor?: string;
-		environmentRightBoostColor?: string;
-		environmentWhiteBoostColor?: string;
-		syncThresholdMs?: number;
-		syncIntervalMs?: number;
 	}
 
 	export interface ReplayScore {
@@ -137,9 +58,7 @@
 		score: ReplayScore | null;
 	}
 
-	export interface ReplayPlayerState extends ReplayPlayerScore {
-		status: ReplayPlayerStatus;
-	}
+	export interface ReplayPlayerState extends ReplayPlayerScore { status: ReplayPlayerStatus; }
 
 	export interface ReplayCompositorState {
 		time: number;
@@ -218,18 +137,18 @@
 	}
 
 	const configs = $derived.by(() => {
-		if (players.length > 12) throw new RangeError("ChroViewer supports at most 12 players.");
 		const ids = new Set<string>();
-		return players.map((player) => {
-			const playerId = player.playerId.trim();
-			if (!/^\d+$/.test(playerId)) throw new TypeError("Replay playerId must be a numeric platform ID string.");
-			const id = player.id ?? playerId;
-			if (!id || ids.has(id)) throw new TypeError("Replay tile IDs must be nonempty and unique.");
+		const out = [];
+		for (const player of players.slice(0, 12)) {
+			const playerId = String(player?.playerId ?? "").trim();
+			if (!/^\d+$/.test(playerId)) continue;
+			const id = player.id || playerId;
+			if (!id || ids.has(id)) continue;
 			ids.add(id);
-			return {
+			out.push({
 				id,
 				playerId,
-				platformIds: [...new Set([playerId, ...(player.platformIds ?? [])].map((value) => value.trim()).filter(Boolean))],
+				platformIds: [...new Set([playerId, ...(player.platformIds ?? [])].map((value) => String(value ?? "").trim()).filter(Boolean))],
 				x: finite(player.x, 0),
 				y: finite(player.y, 0),
 				width: Math.max(1, finite(player.width, 1)),
@@ -251,8 +170,9 @@
 					compositorWaitSeconds: clamp(waitSeconds, 30, 1, 60),
 				},
 				score: syncScores ? (player.score ?? null) : null,
-			};
-		});
+			});
+		}
+		return out;
 	});
 	const outputWidth = $derived(Math.max(1, finite(width, Math.max(1, ...configs.map((player) => player.x + player.width)))));
 	const outputHeight = $derived(Math.max(1, finite(height, Math.max(1, ...configs.map((player) => player.y + player.height)))));
@@ -290,12 +210,23 @@
 		"error",
 	]);
 
+	function buildSignatures(msg: typeof message): { layout: string; full: string } {
+		let layout = `${msg.scores.rateHz}`;
+		let scorePart = "";
+		for (const p of msg.players) {
+			layout += `|${p.id}:${p.playerId}:${p.platformIds.join(",")}:${p.x},${p.y},${p.width},${p.height}:${p.visible ? 1 : 0}:${p.masterVolume}:${p.hitsoundVolume}:${p.disableGameUI ? 1 : 0}:${p.hidePlatform ? 1 : 0}:${p.lights}:${p.settings.saberModel}:${p.settings.compositorSyncType}:${p.settings.compositorWaitSeconds}:${p.settings.renderScale ?? ""}:${p.settings.outputWidth ?? ""}:${p.settings.outputHeight ?? ""}`;
+			const sc = p.score;
+			scorePart += sc
+				? `|${sc.songPosition ?? ""},${sc.score ?? ""},${sc.scoreWithModifiers ?? ""},${sc.accuracy ?? ""},${sc.combo ?? ""},${sc.notesMissed ?? ""},${sc.badCuts ?? ""},${sc.wallHits ?? ""},${sc.bombHits ?? ""}`
+				: "|_";
+		}
+		return { layout, full: `${layout}#${scorePart}` };
+	}
+
 	function send(force = false, flush = false) {
 		if (!ready || !frame?.contentWindow) return;
-		const snapshot = $state.snapshot(message);
-		const nextSignature = JSON.stringify(snapshot);
+		const { layout: nextLayout, full: nextSignature } = buildSignatures(message);
 		if (!force && signature === nextSignature) return;
-		const nextLayout = JSON.stringify([snapshot.scores, snapshot.players.map(({ score, ...config }) => config)]);
 		if (!force && !flush && layoutSignature === nextLayout) {
 			configTimer ??= setTimeout(() => {
 				configTimer = undefined;
@@ -307,7 +238,7 @@
 		configTimer = undefined;
 		signature = nextSignature;
 		layoutSignature = nextLayout;
-		frame.contentWindow.postMessage(snapshot, viewerOrigin);
+		frame.contentWindow.postMessage($state.snapshot(message), viewerOrigin);
 	}
 
 	function isRecord(value: unknown): value is Record<string, unknown> {
@@ -382,7 +313,7 @@
 </script>
 
 <div class="replay-compositor" style:width={`${outputWidth}px`} style:height={`${outputHeight}px`} style:background={backgroundColor}>
-	<iframe bind:this={frame} title="Synchronized replay compositor" {src} onload={() => send(true)} allow="autoplay; fullscreen"></iframe>
+	<iframe bind:this={frame} title="Synchronized replay compositor" {src} onload={() => { ready = false; signature = ""; layoutSignature = ""; }} allow="autoplay; fullscreen"></iframe>
 </div>
 
 <style>

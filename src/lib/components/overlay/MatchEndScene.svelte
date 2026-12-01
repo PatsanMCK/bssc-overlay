@@ -1,7 +1,19 @@
 <script lang="ts">
-	import type { OverlayState, PlayedMapResult } from '$lib/types';
+	import { shouldShowCastersDock } from '$lib/casters';
+	import { formatAcc, formatDifficulty, formatScore } from '$lib/format';
+	import type {
+		DiscordCastersLive,
+		MapPlayerResult,
+		OverlayState,
+		PlayedMapResult,
+		PlayerInfo
+	} from '$lib/types';
+	import CastersDock from './CastersDock.svelte';
 
-	let { state: overlay }: { state: OverlayState } = $props();
+	let { state: overlay, castersLive }: { state: OverlayState; castersLive?: DiscordCastersLive } =
+		$props();
+
+	const showCasters = $derived(shouldShowCastersDock(castersLive, overlay.casters, 'matchend'));
 
 	const winsNeeded = $derived(Math.ceil(overlay.bestOf / 2));
 	const pips = $derived(Array.from({ length: winsNeeded }, (_, i) => i));
@@ -12,38 +24,25 @@
 		return 'tie';
 	});
 
-	// Use recorded series history if present; otherwise fall back to current map result so preview is always informative
-	const overviewMaps = $derived.by((): PlayedMapResult[] => {
-		if (overlay.mapEnd.history.length > 0) {
-			return overlay.mapEnd.history;
-		}
-		return [overlay.mapEnd.currentResult];
-	});
+	const overviewMaps = $derived.by((): PlayedMapResult[] =>
+		overlay.mapEnd.history.length > 0 ? overlay.mapEnd.history : [overlay.mapEnd.currentResult]
+	);
 
 	const aggregates = $derived.by(() => {
 		const list = overviewMaps;
-		let p1Acc = 0;
-		let p2Acc = 0;
-		let p1TotalMisses = 0;
-		let p2TotalMisses = 0;
-		let p1Fcs = 0;
-		let p2Fcs = 0;
+		let p1Acc = 0, p2Acc = 0, p1TotalMisses = 0, p2TotalMisses = 0, p1Fcs = 0, p2Fcs = 0;
 		for (const m of list) {
-			p1Acc += m.p1.accuracy;
-			p2Acc += m.p2.accuracy;
-			p1TotalMisses += m.p1.misses;
-			p2TotalMisses += m.p2.misses;
+			p1Acc += Number(m.p1.accuracy) || 0;
+			p2Acc += Number(m.p2.accuracy) || 0;
+			p1TotalMisses += Number(m.p1.misses) || 0;
+			p2TotalMisses += Number(m.p2.misses) || 0;
 			if (m.p1.fullCombo) p1Fcs += 1;
 			if (m.p2.fullCombo) p2Fcs += 1;
 		}
 		const n = list.length || 1;
 		return {
-			p1AvgAcc: list.length ? p1Acc / n : 0,
-			p2AvgAcc: list.length ? p2Acc / n : 0,
-			p1TotalMisses,
-			p2TotalMisses,
-			p1Fcs,
-			p2Fcs
+			p1: { avgAcc: list.length ? p1Acc / n : 0, misses: p1TotalMisses, fcs: p1Fcs },
+			p2: { avgAcc: list.length ? p2Acc / n : 0, misses: p2TotalMisses, fcs: p2Fcs }
 		};
 	});
 
@@ -57,39 +56,80 @@
 	}
 </script>
 
-<section class="matchend-scene">
-	<!-- Top Match Result Hero Banner -->
-	<header class="match-hero">
-		<!-- Left: Player 1 -->
-		<div
-			class="hero-player p1"
-			class:winner={seriesWinner === 'p1'}
-			class:runner-up={seriesWinner === 'p2'}
-		>
+{#snippet heroPlayer(slot: 'p1' | 'p2', player: PlayerInfo)}
+	{@const isRight = slot === 'p2'}
+	{@const isWinner = seriesWinner === slot}
+	{@const isRunnerUp = seriesWinner !== 'tie' && seriesWinner !== slot}
+	<div class="hero-player" class:p2={isRight} class:winner={isWinner} class:runner-up={isRunnerUp}>
+		{#if !isRight}
 			<div class="hero-edge p1-edge"></div>
-			<div class="hero-avatar">
-				<img src={overlay.p1.avatarUrl} alt={overlay.p1.name} />
-			</div>
-			<div class="hero-info">
-				<div class="hero-status-row">
-					{#if seriesWinner === 'p1'}
-						<span class="champion-badge display">Match Winner</span>
-					{/if}
-					<span class="country-chip">{overlay.p1.country}</span>
-				</div>
-				<h1 class="hero-name display">{overlay.p1.name}</h1>
-				<div class="hero-meta tabular">
-					<span>Seed #{overlay.p1.seed}</span>
-				</div>
-			</div>
+			<div class="hero-avatar"><img src={player.avatarUrl} alt={player.name} /></div>
+		{:else}
 			<div class="hero-pips">
-				{#each pips as idx}
-					<span class="pip p1-pip" class:filled={idx < overlay.p1.score}></span>
-				{/each}
+				{#each pips as idx}<span class="pip p2-pip" class:filled={winsNeeded - 1 - idx < player.score}></span>{/each}
+			</div>
+		{/if}
+		<div class="hero-info" class:right={isRight}>
+			<div class="hero-status-row" class:right={isRight}>
+				{#if isRight}<span class="country-chip">{player.country}</span>{/if}
+				{#if isWinner}<span class="champion-badge display">Match Winner</span>{/if}
+				{#if !isRight}<span class="country-chip">{player.country}</span>{/if}
+			</div>
+			<h1 class="hero-name display" class:right={isRight}>{player.name}</h1>
+			<div class="hero-meta tabular" class:right={isRight}><span>Seed #{player.seed}</span></div>
+		</div>
+		{#if !isRight}
+			<div class="hero-pips">
+				{#each pips as idx}<span class="pip p1-pip" class:filled={idx < player.score}></span>{/each}
+			</div>
+		{:else}
+			<div class="hero-avatar"><img src={player.avatarUrl} alt={player.name} /></div>
+			<div class="hero-edge p2-edge"></div>
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet rowPlayer(slot: 'p1' | 'p2', stats: MapPlayerResult, won: boolean, lost: boolean)}
+	{@const isRight = slot === 'p2'}
+	<div class="row-player" class:right={isRight} class:win={won} class:loss={lost}>
+		{#if !isRight}<div class="row-side-bar p1-bar"></div>{/if}
+		<div class="row-stats tabular" class:right={isRight}>
+			<div class="row-acc-line" class:right={isRight}>
+				{#if isRight && won}<span class="win-tag display">WIN</span>{/if}
+				{#if isRight && stats.fullCombo}<span class="fc-pill display">FC</span>{/if}
+				<span class="row-acc display">{formatAcc(stats.accuracy)}%</span>
+				{#if !isRight && stats.fullCombo}<span class="fc-pill display">FC</span>{/if}
+				{#if !isRight && won}<span class="win-tag display">WIN</span>{/if}
+			</div>
+			<div class="row-sub-stats" class:right={isRight}>
+				{#if !isRight}
+					<span>{formatScore(stats.score)} pts</span><span class="sep">/</span><span>{stats.misses} {stats.misses === 1 ? 'miss' : 'misses'}</span>
+				{:else}
+					<span>{stats.misses} {stats.misses === 1 ? 'miss' : 'misses'}</span><span class="sep">/</span><span>{formatScore(stats.score)} pts</span>
+				{/if}
 			</div>
 		</div>
+		{#if isRight}<div class="row-side-bar p2-bar"></div>{/if}
+	</div>
+{/snippet}
 
-		<!-- Center: Inverted Final Score Plate -->
+{#snippet aggGroup(agg: { avgAcc: number; misses: number; fcs: number }, isRight: boolean)}
+	<div class="agg-group" class:right={isRight}>
+		{#if !isRight}
+			<div class="agg-item"><span class="agg-val display">{formatAcc(agg.avgAcc)}%</span><span class="agg-lbl">Avg Accuracy</span></div>
+			<div class="agg-item"><span class="agg-val display">{agg.misses}</span><span class="agg-lbl">Total Misses</span></div>
+			<div class="agg-item"><span class="agg-val display">{agg.fcs}</span><span class="agg-lbl">Full Combos</span></div>
+		{:else}
+			<div class="agg-item right"><span class="agg-val display">{agg.fcs}</span><span class="agg-lbl">Full Combos</span></div>
+			<div class="agg-item right"><span class="agg-val display">{agg.misses}</span><span class="agg-lbl">Total Misses</span></div>
+			<div class="agg-item right"><span class="agg-val display">{formatAcc(agg.avgAcc)}%</span><span class="agg-lbl">Avg Accuracy</span></div>
+		{/if}
+	</div>
+{/snippet}
+
+<section class="matchend-scene">
+	<header class="match-hero">
+		{@render heroPlayer('p1', overlay.p1)}
 		<div class="score-center">
 			<div class="center-brand">
 				<img src="/saba-mark-black.png" alt="BSSC" />
@@ -98,97 +138,36 @@
 				<span class="bo-chip tabular">Bo{overlay.bestOf}</span>
 			</div>
 			<div class="final-score display tabular">
-				<span class:win-digit={seriesWinner === 'p1'}>{overlay.p1.score}</span>
+				<span>{overlay.p1.score}</span>
 				<span class="score-dash">—</span>
-				<span class:win-digit={seriesWinner === 'p2'}>{overlay.p2.score}</span>
+				<span>{overlay.p2.score}</span>
 			</div>
 			<div class="center-sub display">Match Overview</div>
 		</div>
-
-		<!-- Right: Player 2 -->
-		<div
-			class="hero-player p2"
-			class:winner={seriesWinner === 'p2'}
-			class:runner-up={seriesWinner === 'p1'}
-		>
-			<div class="hero-pips">
-				{#each pips as idx}
-					<span class="pip p2-pip" class:filled={winsNeeded - 1 - idx < overlay.p2.score}></span>
-				{/each}
-			</div>
-			<div class="hero-info right">
-				<div class="hero-status-row right">
-					<span class="country-chip">{overlay.p2.country}</span>
-					{#if seriesWinner === 'p2'}
-						<span class="champion-badge display">Match Winner</span>
-					{/if}
-				</div>
-				<h1 class="hero-name display right">{overlay.p2.name}</h1>
-				<div class="hero-meta tabular right">
-					<span>Seed #{overlay.p2.seed}</span>
-				</div>
-			</div>
-			<div class="hero-avatar">
-				<img src={overlay.p2.avatarUrl} alt={overlay.p2.name} />
-			</div>
-			<div class="hero-edge p2-edge"></div>
-		</div>
+		{@render heroPlayer('p2', overlay.p2)}
 	</header>
 
-	<!-- Main Map-by-Map Overview List -->
 	<main class="overview-body" class:compact={compactRows}>
-		<div class="overview-columns-head">
-			<div class="col-label">Played Maps ({overviewMaps.length})</div>
-		</div>
+		<div class="overview-columns-head">Played Maps ({overviewMaps.length})</div>
 
 		<div class="maps-table">
 			{#each overviewMaps.slice(0, 7) as item, idx (`${item.mapId}-${idx}`)}
 				{@const p1Won = item.winner === 'p1'}
 				{@const p2Won = item.winner === 'p2'}
-				<article
-					class="overview-row"
-					class:p1-won={p1Won}
-					class:p2-won={p2Won}
-					style="--stagger: {idx * 75}ms"
-				>
-					<!-- P1 Side -->
-					<div class="row-player left" class:win={p1Won} class:loss={p2Won}>
-						<div class="row-side-bar p1-bar"></div>
-						<div class="row-stats tabular">
-							<div class="row-acc-line">
-								<span class="row-acc display">{item.p1.accuracy.toFixed(2)}%</span>
-								{#if item.p1.fullCombo}
-									<span class="fc-pill display">FC</span>
-								{/if}
-								{#if p1Won}
-									<span class="win-tag display">WIN</span>
-								{/if}
-							</div>
-							<div class="row-sub-stats">
-								<span>{item.p1.score.toLocaleString()} pts</span>
-								<span class="sep">/</span>
-								<span>{item.p1.misses} {item.p1.misses === 1 ? 'miss' : 'misses'}</span>
-							</div>
-						</div>
-					</div>
-
-					<!-- Center Map Info -->
+				<article class="overview-row">
+					{@render rowPlayer('p1', item.p1, p1Won, p2Won)}
 					<div class="row-map">
-						{#if item.pickedBy === 'tb'}
-							<div class="map-index display tabular">TB</div>
-						{/if}
+						{#if item.pickedBy === 'tb'}<div class="map-index display tabular">TB</div>{/if}
 						<img src={item.coverUrl} alt={item.mapName} class="map-thumb" />
 						<div class="map-meta">
 							<div class="map-title display">{item.mapName}</div>
 							<div class="map-sub">
-								<span>{item.songAuthorName}</span>
-								<span class="sep">/</span>
-								<span>{item.levelAuthorName}</span>
+								<span>{item.songAuthorName}</span><span class="sep">/</span><span>{item.levelAuthorName}</span>
 							</div>
 						</div>
 						<div class="map-tags tabular">
 							<div class="map-tags-top">
-								<span class="diff-pill">{item.difficulty === 'ExpertPlus' ? 'Expert+' : item.difficulty}</span>
+								<span class="diff-pill">{formatDifficulty(item.difficulty)}</span>
 								{#if item.modifiers && item.modifiers.length > 0}
 									<span class="mod-pill">{item.modifiers.join(' + ')}</span>
 								{/if}
@@ -196,65 +175,20 @@
 							<span class="pick-pill">{pickedTag(item)}</span>
 						</div>
 					</div>
-
-					<!-- P2 Side -->
-					<div class="row-player right" class:win={p2Won} class:loss={p1Won}>
-						<div class="row-stats right tabular">
-							<div class="row-acc-line right">
-								{#if p2Won}
-									<span class="win-tag display">WIN</span>
-								{/if}
-								{#if item.p2.fullCombo}
-									<span class="fc-pill display">FC</span>
-								{/if}
-								<span class="row-acc display">{item.p2.accuracy.toFixed(2)}%</span>
-							</div>
-							<div class="row-sub-stats right">
-								<span>{item.p2.misses} {item.p2.misses === 1 ? 'miss' : 'misses'}</span>
-								<span class="sep">/</span>
-								<span>{item.p2.score.toLocaleString()} pts</span>
-							</div>
-						</div>
-						<div class="row-side-bar p2-bar"></div>
-					</div>
+					{@render rowPlayer('p2', item.p2, p2Won, p1Won)}
 				</article>
 			{/each}
 		</div>
 	</main>
 
-	<!-- Bottom Series Aggregate Bar -->
-	<footer class="summary-bar tabular">
-		<div class="agg-group left">
-			<div class="agg-item">
-				<span class="agg-val display">{aggregates.p1AvgAcc.toFixed(2)}%</span>
-				<span class="agg-lbl">Avg Accuracy</span>
+	<footer class="summary-bar tabular" class:has-casters={showCasters}>
+		{@render aggGroup(aggregates.p1, false)}
+		{#if showCasters}
+			<div class="agg-casters-bay">
+				<CastersDock settings={overlay.casters} live={castersLive} scene="matchend" variant="compact" />
 			</div>
-			<div class="agg-item">
-				<span class="agg-val display">{aggregates.p1TotalMisses}</span>
-				<span class="agg-lbl">Total Misses</span>
-			</div>
-			<div class="agg-item">
-				<span class="agg-val display">{aggregates.p1Fcs}</span>
-				<span class="agg-lbl">Full Combos</span>
-			</div>
-		</div>
-
-		<div class="agg-casters-bay" aria-hidden="true"></div>
-
-		<div class="agg-group right">
-			<div class="agg-item right">
-				<span class="agg-val display">{aggregates.p2Fcs}</span>
-				<span class="agg-lbl">Full Combos</span>
-			</div>
-			<div class="agg-item right">
-				<span class="agg-val display">{aggregates.p2TotalMisses}</span>
-				<span class="agg-lbl">Total Misses</span>
-			</div>
-			<div class="agg-item right">
-				<span class="agg-val display">{aggregates.p2AvgAcc.toFixed(2)}%</span>
-				<span class="agg-lbl">Avg Accuracy</span>
-			</div>
-		</div>
+		{/if}
+		{@render aggGroup(aggregates.p2, true)}
 	</footer>
 </section>
 
@@ -734,15 +668,20 @@
 		border-top: 2px solid #ffffff;
 		padding: 0 56px;
 		display: grid;
-		grid-template-columns: 1fr 360px 1fr;
+		grid-template-columns: 1fr 1fr;
 		align-items: center;
 		gap: 24px;
 		background: #000000;
 	}
 
+	.summary-bar.has-casters {
+		grid-template-columns: 1fr 400px 1fr;
+	}
+
 	.agg-casters-bay {
-		width: 360px;
-		height: 1px;
+		width: 400px;
+		display: flex;
+		align-items: center;
 	}
 
 	.agg-group {

@@ -1,58 +1,35 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
-	import { formatDuration } from '$lib/format';
+	import { untrack } from 'svelte';
+	import { shouldShowCastersDock } from '$lib/casters';
+	import { formatAcc, formatDifficulty, formatDuration } from '$lib/format';
 	import { resolvePreviewFile } from '$lib/previewMedia';
-	import type { OverlayState, PreviewFileInfo } from '$lib/types';
+	import type { DiscordCastersLive, OverlayState, PlayerInfo, PreviewFileInfo } from '$lib/types';
+	import CastersDock from './CastersDock.svelte';
 
 	let {
 		state: overlay,
+		castersLive,
 		monitorMode = false,
-		availableFiles: providedFiles,
-		filesLoaded: providedFilesLoaded
+		availableFiles = [],
+		filesLoaded = true
 	}: {
 		state: OverlayState;
+		castersLive?: DiscordCastersLive;
 		monitorMode?: boolean;
 		availableFiles?: PreviewFileInfo[];
 		filesLoaded?: boolean;
 	} = $props();
 
-	let localFiles = $state<PreviewFileInfo[]>([]);
+	const showCasters = $derived(shouldShowCastersDock(castersLive, overlay.casters, 'preview'));
+
 	let videoEl = $state<HTMLVideoElement | null>(null);
 	let videoFailed = $state(false);
-	let localFilesLoaded = $state(false);
+	let autoplayMutedFallback = $state(false);
+	let pendingRestart = false;
 	let elapsedPlaybackSec = $state(0);
-
-	const effectiveFiles = $derived(providedFiles ?? localFiles);
-	const effectiveFilesLoaded = $derived(providedFilesLoaded ?? localFilesLoaded);
 
 	const winsNeeded = $derived(Math.ceil(overlay.bestOf / 2));
 	const pips = $derived(Array.from({ length: winsNeeded }, (_, i) => i));
-
-	async function refreshFiles() {
-		try {
-			const res = await fetch('/api/previews');
-			if (res.ok) {
-				const data = await res.json();
-				const next: PreviewFileInfo[] = Array.isArray(data.files) ? data.files : [];
-				const prevSig = localFiles.map((f) => `${f.filename}:${f.url}:${f.sizeBytes}`).join('|');
-				const nextSig = next.map((f) => `${f.filename}:${f.url}:${f.sizeBytes}`).join('|');
-				if (prevSig !== nextSig) {
-					localFiles = next;
-				}
-			}
-		} catch {
-			// Preserve last known file list across transient poll errors
-		} finally {
-			localFilesLoaded = true;
-		}
-	}
-
-	onMount(() => {
-		if (providedFiles !== undefined) return;
-		refreshFiles();
-		const pollFiles = setInterval(refreshFiles, 5000);
-		return () => clearInterval(pollFiles);
-	});
 
 	// Accumulate active preview playback time only while video is playing and before showcase blur activates
 	$effect(() => {
@@ -74,27 +51,48 @@
 
 	// Derive primitive file metadata so unrelated state broadcasts never retrigger video effects,
 	// while file size/version updates (e.g. finished copying or optimizing) recover cleanly
-	const resolvedFile = $derived(resolvePreviewFile(overlay, effectiveFiles));
+	const resolvedFile = $derived(resolvePreviewFile(overlay, availableFiles));
 
 	const resolvedUrl = $derived(resolvedFile?.url ?? null);
 	const resolvedSig = $derived(
 		resolvedFile ? `${resolvedFile.url}:${resolvedFile.sizeBytes}` : null
 	);
 
-	const hasVideo = $derived(effectiveFilesLoaded && resolvedUrl !== null && !videoFailed);
+	const hasVideo = $derived(filesLoaded && resolvedUrl !== null && !videoFailed);
 
 	let lastSig: string | null = null;
 	let lastRestartToken: number | null = null;
+	let lastMutedProp: boolean | null = null;
 
-	// Reset error & 20s blur timer ONLY when the actual video URL or file size changes
+	// Reset error, fallback mute, & 20s blur timer ONLY when the actual video URL or file size changes
 	$effect(() => {
 		const sig = resolvedSig;
 		if (sig !== lastSig) {
 			lastSig = sig;
 			videoFailed = false;
+			autoplayMutedFallback = false;
 			elapsedPlaybackSec = 0;
 		}
 	});
+
+	// Clear autoplay-mute fallback when operator explicitly toggles muted setting
+	$effect(() => {
+		const m = overlay.preview.muted;
+		if (lastMutedProp !== null && m !== lastMutedProp) {
+			autoplayMutedFallback = false;
+		}
+		lastMutedProp = m;
+	});
+
+	function tryPlay(el: HTMLVideoElement) {
+		el.play().catch(() => {
+			if (!el.muted) {
+				autoplayMutedFallback = true;
+				el.muted = true;
+				el.play().catch(() => {});
+			}
+		});
+	}
 
 	// Restart playback ONLY when operator explicitly bumps restartToken
 	$effect(() => {
@@ -109,11 +107,11 @@
 			elapsedPlaybackSec = 0;
 			const el = untrack(() => videoEl);
 			const shouldPlay = untrack(() => overlay.preview.playing);
-			if (el) {
+			if (el && el.readyState >= 1) {
 				el.currentTime = 0;
-				if (shouldPlay) {
-					el.play().catch(() => {});
-				}
+				if (shouldPlay) tryPlay(el);
+			} else {
+				pendingRestart = true;
 			}
 		}
 	});
@@ -122,7 +120,7 @@
 	$effect(() => {
 		const el = videoEl;
 		if (!el) return;
-		el.muted = monitorMode || overlay.preview.muted;
+		el.muted = monitorMode || overlay.preview.muted || autoplayMutedFallback;
 		el.volume = Math.max(0, Math.min(1, overlay.preview.volume));
 		el.loop = overlay.preview.loop;
 	});
@@ -135,18 +133,18 @@
 		if (!el || !url) return;
 
 		if (playing) {
-			if (el.paused) {
-				el.play().catch(() => {
-					if (!el.muted) {
-						el.muted = true;
-						el.play().catch(() => {});
-					}
-				});
-			}
+			if (el.paused) tryPlay(el);
 		} else if (!el.paused) {
 			el.pause();
 		}
 	});
+
+	function handleLoadedMetadata() {
+		if (!pendingRestart || !videoEl) return;
+		pendingRestart = false;
+		videoEl.currentTime = 0;
+		if (overlay.preview.playing) tryPlay(videoEl);
+	}
 
 	const blurDelay = $derived(
 		typeof overlay.preview.blurAfterSeconds === 'number' ? overlay.preview.blurAfterSeconds : 20
@@ -184,11 +182,17 @@
 			preload="auto"
 			playsinline
 			loop={overlay.preview.loop}
-			muted={monitorMode || overlay.preview.muted}
+			muted={monitorMode || overlay.preview.muted || autoplayMutedFallback}
+			onloadedmetadata={handleLoadedMetadata}
 			onerror={() => (videoFailed = true)}
 		></video>
 
-		<!-- Initial 0–20s Clean Preview Lower-Third & Bug (glides out smoothly when showcase activates) -->
+		<!-- Initial 0–20s Clean Preview Lower-Third, Bug & Commentary Plate -->
+		{#if showCasters}
+			<div class="preview-casters-plate" class:hud-exiting={isBlurredShowcase}>
+				<CastersDock settings={overlay.casters} live={castersLive} scene="preview" variant="plate" />
+			</div>
+		{/if}
 		{#if overlay.preview.showHud && selectedMap}
 			<div class="preview-bug" class:hud-exiting={isBlurredShowcase}>
 				<div class="bug-mark">
@@ -206,9 +210,7 @@
 				</div>
 				<div class="lt-body">
 					<div class="lt-top">
-						<span class="lt-diff">
-							{selectedMap.difficulty === 'ExpertPlus' ? 'Expert+' : selectedMap.difficulty}
-						</span>
+						<span class="lt-diff">{formatDifficulty(selectedMap.difficulty)}</span>
 						{#if selectedMap.modifiers && selectedMap.modifiers.length > 0}
 							<span class="lt-mod tabular">{selectedMap.modifiers.join(' + ')}</span>
 						{/if}
@@ -224,8 +226,8 @@
 						<span>Mapped by {selectedMap.levelAuthorName}</span>
 					</div>
 					<div class="lt-stats tabular">
-						<span>{Math.round(selectedMap.bpm)} BPM</span>
-						<span>{selectedMap.nps.toFixed(2)} NPS</span>
+						<span>{Math.round(Number(selectedMap.bpm) || 0)} BPM</span>
+						<span>{formatAcc(selectedMap.nps)} NPS</span>
 					</div>
 				</div>
 			</div>
@@ -240,9 +242,7 @@
 						<div class="smap-header">
 							<span class="smap-kicker display">Up Next</span>
 							<div class="smap-badges">
-								<span class="diff-pill">
-									{selectedMap.difficulty === 'ExpertPlus' ? 'Expert+' : selectedMap.difficulty}
-								</span>
+								<span class="diff-pill">{formatDifficulty(selectedMap.difficulty)}</span>
 								{#if selectedMap.modifiers && selectedMap.modifiers.length > 0}
 									<span class="mod-pill tabular">{selectedMap.modifiers.join(' + ')}</span>
 								{/if}
@@ -272,11 +272,11 @@
 
 						<div class="smap-metrics tabular">
 							<div class="smetric">
-								<span class="smetric-val display">{Math.round(selectedMap.bpm)}</span>
+								<span class="smetric-val display">{Math.round(Number(selectedMap.bpm) || 0)}</span>
 								<span class="smetric-lbl">BPM</span>
 							</div>
 							<div class="smetric">
-								<span class="smetric-val display">{selectedMap.nps.toFixed(2)}</span>
+								<span class="smetric-val display">{formatAcc(selectedMap.nps)}</span>
 								<span class="smetric-lbl">NPS</span>
 							</div>
 							<div class="smetric">
@@ -284,8 +284,31 @@
 								<span class="smetric-lbl">Length</span>
 							</div>
 						</div>
+
+						{#if showCasters}
+							<div class="smap-casters">
+								<CastersDock settings={overlay.casters} live={castersLive} scene="preview" variant="bay" />
+							</div>
+						{/if}
 					</article>
 				{/if}
+
+				{#snippet pvpPlayer(slot: 'p1' | 'p2', player: PlayerInfo)}
+					<div class="pvp-player {slot}">
+						<div class="pvp-edge {slot}-edge"></div>
+						<div class="pvp-avatar"><img src={player.avatarUrl} alt={player.name} /></div>
+						<div class="pvp-info">
+							<div class="pvp-name-row">
+								<span class="pvp-name display">{player.name}</span>
+								<span class="country-chip">{player.country}</span>
+							</div>
+							<div class="pvp-stats tabular"><span>Seed #{player.seed}</span></div>
+							<div class="pvp-pips">
+								{#each pips as idx}<span class="pip {slot}-pip" class:filled={idx < player.score}></span>{/each}
+							</div>
+						</div>
+					</div>
+				{/snippet}
 
 				<!-- RIGHT: PLAYER VS PLAYER -->
 				<aside class="showcase-pvp">
@@ -302,57 +325,13 @@
 							<span class="pvp-bo">Bo{overlay.bestOf}</span>
 						</div>
 					</div>
-
-					<!-- Player 1 -->
-					<div class="pvp-player p1">
-						<div class="pvp-edge p1-edge"></div>
-						<div class="pvp-avatar">
-							<img src={overlay.p1.avatarUrl} alt={overlay.p1.name} />
-						</div>
-						<div class="pvp-info">
-							<div class="pvp-name-row">
-								<span class="pvp-name display">{overlay.p1.name}</span>
-								<span class="country-chip">{overlay.p1.country}</span>
-							</div>
-							<div class="pvp-stats tabular">
-								<span>Seed #{overlay.p1.seed}</span>
-							</div>
-							<div class="pvp-pips">
-								{#each pips as idx}
-									<span class="pip p1-pip" class:filled={idx < overlay.p1.score}></span>
-								{/each}
-							</div>
-						</div>
-					</div>
-
-					<!-- VS Divider -->
+					{@render pvpPlayer('p1', overlay.p1)}
 					<div class="pvp-vs-bar">
 						<span class="vs-line"></span>
 						<span class="vs-badge display">VS</span>
 						<span class="vs-line"></span>
 					</div>
-
-					<!-- Player 2 -->
-					<div class="pvp-player p2">
-						<div class="pvp-edge p2-edge"></div>
-						<div class="pvp-avatar">
-							<img src={overlay.p2.avatarUrl} alt={overlay.p2.name} />
-						</div>
-						<div class="pvp-info">
-							<div class="pvp-name-row">
-								<span class="pvp-name display">{overlay.p2.name}</span>
-								<span class="country-chip">{overlay.p2.country}</span>
-							</div>
-							<div class="pvp-stats tabular">
-								<span>Seed #{overlay.p2.seed}</span>
-							</div>
-							<div class="pvp-pips">
-								{#each pips as idx}
-									<span class="pip p2-pip" class:filled={idx < overlay.p2.score}></span>
-								{/each}
-							</div>
-						</div>
-					</div>
+					{@render pvpPlayer('p2', overlay.p2)}
 				</aside>
 			</div>
 		{/if}
@@ -386,10 +365,10 @@
 		transition:
 			filter 1250ms cubic-bezier(0.22, 1, 0.36, 1),
 			transform 1250ms cubic-bezier(0.22, 1, 0.36, 1);
-		will-change: filter, transform;
 	}
 
 	.preview-video.blurred {
+		will-change: filter, transform;
 		filter: blur(22px) brightness(0.4) contrast(1.06);
 		transform: scale(1.06);
 	}
@@ -409,6 +388,25 @@
 	.preview-bug.hud-exiting {
 		animation: bugOut 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 		pointer-events: none;
+	}
+
+	.preview-casters-plate {
+		position: absolute;
+		top: 36px;
+		left: 44px;
+		width: 390px;
+		z-index: 6;
+		animation: bugIn 520ms var(--ease-snap) both;
+	}
+
+	.preview-casters-plate.hud-exiting {
+		animation: bugOut 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+		pointer-events: none;
+	}
+
+	.smap-casters {
+		padding-top: 22px;
+		border-top: 1.5px solid rgba(255, 255, 255, 0.22);
 	}
 
 	.bug-mark {
@@ -1034,24 +1032,6 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.preview-video,
-		.preview-bug,
-		.lower-third,
-		.showcase-layer,
-		.showcase-map,
-		.smap-header,
-		.smap-cover,
-		.smap-titles,
-		.smap-metrics,
-		.showcase-pvp,
-		.pvp-header,
-		.pvp-player.p1,
-		.pvp-player.p2,
-		.pvp-vs-bar {
-			animation: none;
-			transition: none;
-		}
-
 		.preview-bug.hud-exiting,
 		.lower-third.hud-exiting {
 			opacity: 0;

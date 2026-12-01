@@ -1,15 +1,20 @@
 <script lang="ts">
-	import { formatDifficulty } from '$lib/format';
-	import type { MapPlayerResult, OverlayState, PlayerInfo } from '$lib/types';
+	import { shouldShowCastersDock } from '$lib/casters';
+	import { formatAcc, formatDifficulty, formatScore } from '$lib/format';
+	import type { DiscordCastersLive, MapPlayerResult, OverlayState, PlayerInfo } from '$lib/types';
+	import CastersDock from './CastersDock.svelte';
 	import MatchHeader from './MatchHeader.svelte';
 
-	let { state: overlay }: { state: OverlayState } = $props();
+	let { state: overlay, castersLive }: { state: OverlayState; castersLive?: DiscordCastersLive } =
+		$props();
+
+	const showCasters = $derived(shouldShowCastersDock(castersLive, overlay.casters, 'mapend'));
 
 	const res = $derived(overlay.mapEnd.currentResult);
 	const isP1Winner = $derived(res.winner === 'p1');
 	const isP2Winner = $derived(res.winner === 'p2');
-	const accDiff = $derived(Math.abs(res.p1.accuracy - res.p2.accuracy));
-	const scoreDiff = $derived(Math.abs(res.p1.score - res.p2.score));
+	const accDiff = $derived(Math.abs((Number(res.p1.accuracy) || 0) - (Number(res.p2.accuracy) || 0)));
+	const scoreDiff = $derived(Math.abs((Number(res.p1.score) || 0) - (Number(res.p2.score) || 0)));
 
 	const pickedLabel = $derived.by(() => {
 		if (res.pickedBy === 'tb') return 'Tiebreaker';
@@ -74,7 +79,7 @@
 	/>
 
 	<!-- Map Banner -->
-	<div class="map-banner">
+	<div class="map-banner" class:has-casters={showCasters}>
 		<div class="banner-cover">
 			<img src={res.coverUrl} alt={res.mapName} />
 		</div>
@@ -94,7 +99,11 @@
 				<span>Mapped by {res.levelAuthorName}</span>
 			</div>
 		</div>
-		<div class="banner-casters-bay" aria-hidden="true"></div>
+		{#if showCasters}
+			<div class="banner-casters-bay">
+				<CastersDock settings={overlay.casters} live={castersLive} scene="mapend" variant="bay" />
+			</div>
+		{/if}
 	</div>
 
 	{#snippet resultCard(
@@ -109,7 +118,7 @@
 		<article class="result-card {slot}" class:winner={isWinner} class:loser={isLoser}>
 			{#if !isRight}<div class="card-edge p1-edge"></div>{/if}
 			<div class="card-content">
-				<div class="result-head" class:right={isRight}>
+				<div class="result-head">
 					{#if isRight}
 						{#if isWinner}
 							<div class="winner-stamp display">Map Winner</div>
@@ -143,13 +152,13 @@
 				<div class="acc-hero" class:right={isRight}>
 					{#if isRight && stats.accuracy !== otherStats.accuracy}
 						<span class="delta-pill tabular" class:positive={stats.accuracy > otherStats.accuracy}>
-							{stats.accuracy > otherStats.accuracy ? '+' : '-'}{accDiff.toFixed(2)}%
+							{stats.accuracy > otherStats.accuracy ? '+' : '-'}{formatAcc(accDiff)}%
 						</span>
 					{/if}
-					<span class="acc-big display tabular">{stats.accuracy.toFixed(2)}%</span>
+					<span class="acc-big display tabular">{formatAcc(stats.accuracy)}%</span>
 					{#if !isRight && stats.accuracy !== otherStats.accuracy}
 						<span class="delta-pill tabular" class:positive={stats.accuracy > otherStats.accuracy}>
-							{stats.accuracy > otherStats.accuracy ? '+' : '-'}{accDiff.toFixed(2)}%
+							{stats.accuracy > otherStats.accuracy ? '+' : '-'}{formatAcc(accDiff)}%
 						</span>
 					{/if}
 				</div>
@@ -157,7 +166,7 @@
 				<div class="breakdown-grid tabular">
 					{#if !isRight}
 						<div class="stat-cell">
-							<span class="stat-val display">{stats.score.toLocaleString()}</span>
+							<span class="stat-val display">{formatScore(stats.score)}</span>
 							<span class="stat-lbl">Score</span>
 						</div>
 						<div class="stat-cell">
@@ -194,7 +203,7 @@
 							<span class="stat-lbl">{stats.misses === 1 ? 'Miss' : 'Misses'}</span>
 						</div>
 						<div class="stat-cell right-align">
-							<span class="stat-val display">{stats.score.toLocaleString()}</span>
+							<span class="stat-val display">{formatScore(stats.score)}</span>
 							<span class="stat-lbl">Score</span>
 						</div>
 					{/if}
@@ -208,12 +217,11 @@
 	<main class="result-arena">
 		{@render resultCard('p1', overlay.p1, res.p1, res.p2, isP1Winner, isP2Winner)}
 
-		<!-- Center Margin Column -->
 		<div class="margin-col">
 			<div class="margin-box">
 				<span class="margin-lbl">Margin</span>
-				<span class="margin-acc display tabular">{accDiff.toFixed(2)}%</span>
-				<span class="margin-score tabular">{scoreDiff.toLocaleString()} pts</span>
+				<span class="margin-acc display tabular">{formatAcc(accDiff)}%</span>
+				<span class="margin-score tabular">{formatScore(scoreDiff)} pts</span>
 			</div>
 		</div>
 
@@ -236,9 +244,9 @@
 						<div class="strip-name">{item.name}</div>
 						<div class="strip-score tabular">
 							{#if item.p1Acc !== null && item.p2Acc !== null}
-								<span>{item.p1Acc.toFixed(2)}%</span>
+								<span>{formatAcc(item.p1Acc)}%</span>
 								<span class="sep">vs</span>
-								<span>{item.p2Acc.toFixed(2)}%</span>
+								<span>{formatAcc(item.p2Acc)}%</span>
 							{:else if item.winner === 'p1'}
 								<span>Won by {overlay.p1.name}</span>
 							{:else if item.winner === 'p2'}
@@ -270,15 +278,20 @@
 		padding: 0 56px;
 		border-bottom: 1.5px solid rgba(255, 255, 255, 0.25);
 		display: grid;
-		grid-template-columns: 124px 1fr 360px;
+		grid-template-columns: 124px 1fr;
 		align-items: center;
 		gap: 28px;
 		background: #080808;
 	}
 
+	.map-banner.has-casters {
+		grid-template-columns: 124px 1fr 400px;
+	}
+
 	.banner-casters-bay {
-		width: 360px;
-		height: 1px;
+		width: 400px;
+		display: flex;
+		align-items: center;
 	}
 
 	.banner-cover {
@@ -668,19 +681,7 @@
 	}
 
 	@keyframes stampIn {
-		from {
-			opacity: 0;
-			transform: scale(1.18);
-		}
-		to {
-			opacity: 1;
-			transform: scale(1);
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.winner-stamp {
-			animation: none;
-		}
+		from { opacity: 0; transform: scale(1.18); }
+		to { opacity: 1; transform: scale(1); }
 	}
 </style>

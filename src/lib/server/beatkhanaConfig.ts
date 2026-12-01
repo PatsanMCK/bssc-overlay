@@ -1,22 +1,17 @@
-import fs from 'node:fs/promises';
 import type { BeatKhanaRuntimeConfig } from '$lib/types';
-import { resolveProjectPath } from './security';
+import { readJsonConfigCached, writeJsonConfigAtomic } from './jsonConfigStore.mjs';
 
-function getConfigPath(): string {
-	return resolveProjectPath('beatkhana.config.json');
-}
+const CONFIG_FILE = 'beatkhana.config.json';
 
 export async function readBeatKhanaConfig(): Promise<{
 	found: boolean;
 	config: Partial<BeatKhanaRuntimeConfig>;
 }> {
-	try {
-		const raw = await fs.readFile(getConfigPath(), 'utf8');
-		const parsed = JSON.parse(raw) as Partial<BeatKhanaRuntimeConfig>;
-		return { found: true, config: parsed && typeof parsed === 'object' ? parsed : {} };
-	} catch {
-		return { found: false, config: {} };
-	}
+	return readJsonConfigCached(CONFIG_FILE, (parsed: unknown) =>
+		parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+			? (parsed as Partial<BeatKhanaRuntimeConfig>)
+			: {}
+	);
 }
 
 export function sanitizeBeatKhanaConfigForClient(
@@ -72,18 +67,11 @@ export async function updateBeatKhanaConfig(
 			String(
 				incoming.oauthScopes ?? current.oauthScopes ?? 'ws:read rest:read tournamentassistant'
 			).trim() || 'ws:read rest:read tournamentassistant',
-		taHost:
-			String(incoming.taHost ?? current.taHost ?? 'server.tournamentassistant.net').trim() ||
-			'server.tournamentassistant.net',
-		taPort: String(incoming.taPort ?? current.taPort ?? '8676').trim() || '8676',
 		authToken: resolvedAuthToken,
 		refreshToken: resolvedRefreshToken
 	};
 
-	await fs.writeFile(getConfigPath(), JSON.stringify(merged, null, 2), {
-		encoding: 'utf8',
-		mode: 0o600
-	});
+	await writeJsonConfigAtomic(CONFIG_FILE, merged);
 
 	return merged;
 }

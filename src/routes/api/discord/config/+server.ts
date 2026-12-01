@@ -5,12 +5,9 @@ import {
 	updateDiscordConfig,
 	verifyDiscordChannel
 } from '$lib/server/discordAnnouncer.mjs';
-import { assertSameOrigin } from '$lib/server/security';
+import { parseJsonBody } from '$lib/server/security';
 
-export const GET: RequestHandler = async ({ request, url }) => {
-	const originError = assertSameOrigin(request, url);
-	if (originError) return originError;
-
+export const GET: RequestHandler = async ({ url }) => {
 	const { found, config } = await getSanitizedDiscordConfig();
 	const shouldVerify = url.searchParams.get('verify') === '1';
 	const channelCheck =
@@ -18,20 +15,16 @@ export const GET: RequestHandler = async ({ request, url }) => {
 			? await verifyDiscordChannel()
 			: null;
 
-	return json({
-		found,
-		config,
-		channelCheck
-	});
+	return json({ found, config, channelCheck });
 };
 
-export const POST: RequestHandler = async ({ request, url }) => {
-	const originError = assertSameOrigin(request, url);
-	if (originError) return originError;
+export const POST: RequestHandler = async ({ request }) => {
+	const parsed = await parseJsonBody(request);
+	if (!parsed.ok) return parsed.response;
+	const body = parsed.body;
 
 	try {
-		const body = await request.json();
-		const action = typeof body?.action === 'string' ? body.action : 'save';
+		const action = typeof body.action === 'string' ? body.action : 'save';
 
 		if (action === 'verify') {
 			const { found, config } = await getSanitizedDiscordConfig();
@@ -40,11 +33,11 @@ export const POST: RequestHandler = async ({ request, url }) => {
 		}
 
 		const config = await updateDiscordConfig({
-			enabled: Boolean(body?.enabled),
-			botToken: typeof body?.botToken === 'string' ? body.botToken : '',
+			enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+			botToken: typeof body.botToken === 'string' ? body.botToken : undefined,
 			announceChannelId:
-				typeof body?.announceChannelId === 'string' ? body.announceChannelId : '',
-			clearToken: Boolean(body?.clearToken)
+				typeof body.announceChannelId === 'string' ? body.announceChannelId : undefined,
+			clearToken: Boolean(body.clearToken)
 		});
 
 		const channelCheck =
@@ -52,15 +45,9 @@ export const POST: RequestHandler = async ({ request, url }) => {
 				? await verifyDiscordChannel()
 				: null;
 
-		return json({
-			saved: true,
-			config,
-			channelCheck
-		});
+		return json({ saved: true, config, channelCheck });
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : 'Failed to update discord.config.json' },
-			{ status: 500 }
-		);
+		const msg = err instanceof Error ? err.message : 'Failed to update discord.config.json';
+		return json({ error: msg }, { status: msg.includes('snowflake') ? 400 : 500 });
 	}
 };

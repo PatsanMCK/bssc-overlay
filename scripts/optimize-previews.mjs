@@ -30,18 +30,29 @@ function parseArgs(argv) {
 		const arg = argv[i];
 		if (arg === '--dry-run') opts.dryRun = true;
 		else if (arg === '--force') opts.force = true;
-		else if (arg === '--max-bitrate' && argv[i + 1]) {
+		else if (arg === '--max-bitrate') {
 			const n = Number(argv[++i]);
-			if (Number.isFinite(n) && n > 0) opts.maxBitrateMbps = n;
-		} else if (arg === '--crf' && argv[i + 1]) {
+			if (!Number.isFinite(n) || n <= 0) {
+				console.error(`Error: invalid --max-bitrate value "${argv[i] ?? ''}"`);
+				process.exit(2);
+			}
+			opts.maxBitrateMbps = n;
+		} else if (arg === '--crf') {
 			const n = Number(argv[++i]);
-			if (Number.isFinite(n) && n >= 10 && n <= 35) opts.crf = Math.round(n);
+			if (!Number.isFinite(n) || n < 10 || n > 35) {
+				console.error(`Error: invalid --crf value "${argv[i] ?? ''}" (expected 10..35)`);
+				process.exit(2);
+			}
+			opts.crf = Math.round(n);
 		} else if (arg === '--help' || arg === '-h') {
 			console.log(
 				'Usage: node scripts/optimize-previews.mjs [dir-or-file ...] [--dry-run] [--force] [--max-bitrate 10] [--crf 22]'
 			);
 			process.exit(0);
-		} else if (!arg.startsWith('-')) {
+		} else if (arg.startsWith('-')) {
+			console.error(`Error: unknown option "${arg}"`);
+			process.exit(2);
+		} else {
 			opts.targets.push(arg);
 		}
 	}
@@ -74,13 +85,17 @@ function isMp4Faststart(filePath) {
 			if (bytesRead < 8) break;
 			let boxSize = header.readUInt32BE(0);
 			const boxType = header.toString('ascii', 4, 8);
+			let minSize = 8;
 			if (boxSize === 1) {
 				if (bytesRead < 16) break;
-				boxSize = Number(header.readBigUInt64BE(8));
+				const big = header.readBigUInt64BE(8);
+				if (big > BigInt(Number.MAX_SAFE_INTEGER)) break;
+				boxSize = Number(big);
+				minSize = 16;
 			} else if (boxSize === 0) {
 				boxSize = fileSize - offset;
 			}
-			if (boxSize < 8 || offset + boxSize > fileSize) break;
+			if (boxSize < minSize || offset + boxSize > fileSize) break;
 			if (boxType === 'moov' && moovOffset === -1) moovOffset = offset;
 			if (boxType === 'mdat' && mdatOffset === -1) mdatOffset = offset;
 			if (moovOffset !== -1 && mdatOffset !== -1) break;
@@ -105,9 +120,11 @@ function probeVideo(filePath) {
 		const data = JSON.parse(res.stdout);
 		const vStream = (data.streams || []).find((s) => s.codec_type === 'video');
 		if (!vStream) return null;
+		const aStream = (data.streams || []).find((s) => s.codec_type === 'audio');
 		const bitRate = Number(data.format?.bit_rate || vStream.bit_rate || 0);
 		return {
 			codec: String(vStream.codec_name || '').toLowerCase(),
+			audioCodec: aStream ? String(aStream.codec_name || '').toLowerCase() : null,
 			pixFmt: String(vStream.pix_fmt || '').toLowerCase(),
 			width: Number(vStream.width || 0),
 			height: Number(vStream.height || 0),
@@ -177,17 +194,27 @@ function main() {
 		}
 
 		const faststart = ext === '.mp4' ? isMp4Faststart(filePath) : false;
+		const audioOk =
+			!info.audioCodec || info.audioCodec === 'aac' || info.audioCodec === 'mp3';
 		const isStreamCodec =
 			ext === '.mp4' &&
 			info.codec === 'h264' &&
 			info.pixFmt === 'yuv420p' &&
+			audioOk &&
 			info.width <= 1920 &&
 			info.height <= 1080;
-		const withinBitrate = info.bitrateMbps > 0 && info.bitrateMbps <= opts.maxBitrateMbps;
+		const effectiveBitrateMbps =
+			info.bitrateMbps > 0
+				? info.bitrateMbps
+				: info.durationSec > 0
+					? (origStat.size * 8) / (info.durationSec * 1_000_000)
+					: 0;
+		const withinBitrate =
+			effectiveBitrateMbps > 0 && effectiveBitrateMbps <= opts.maxBitrateMbps;
 
 		if (!opts.force && isStreamCodec && withinBitrate && faststart) {
 			console.log(
-				`[skip] ${name} (${fmtMB(origStat.size)}, ${info.width}x${info.height}, ${info.bitrateMbps.toFixed(1)} Mbps, faststart)`
+				`[skip] ${name} (${fmtMB(origStat.size)}, ${info.width}x${info.height}, ${effectiveBitrateMbps.toFixed(1)} Mbps, faststart)`
 			);
 			skipped++;
 			continue;
@@ -198,10 +225,20 @@ function main() {
 			ext === '.mp4'
 				? filePath
 				: path.join(path.dirname(filePath), `${path.basename(filePath, ext)}.mp4`);
-		const tmpPath = path.join(path.dirname(outPath), `.opt-tmp-${path.basename(outPath)}`);
+		if (outPath !== filePath && fs.existsSync(outPath) && !opts.force) {
+			console.warn(
+				`[skip] ${name}: target ${path.basename(outPath)} already exists (pass --force to overwrite)`
+			);
+			skipped++;
+			continue;
+		}
+		const tmpPath = path.join(
+			path.dirname(outPath),
+			`.opt-tmp-${process.pid}-${path.basename(outPath)}.part`
+		);
 
 		console.log(
-			`[${action}] ${name} (${fmtMB(origStat.size)}, ${info.width}x${info.height}, ${info.codec}/${info.pixFmt}, ${info.bitrateMbps.toFixed(1)} Mbps, faststart=${faststart})`
+			`[${action}] ${name} (${fmtMB(origStat.size)}, ${info.width}x${info.height}, ${info.codec}/${info.pixFmt}, ${effectiveBitrateMbps.toFixed(1)} Mbps, faststart=${faststart})`
 		);
 		if (opts.dryRun) continue;
 
@@ -220,6 +257,8 @@ function main() {
 						'0:a?',
 						'-c',
 						'copy',
+						'-f',
+						'mp4',
 						'-movflags',
 						'+faststart',
 						tmpPath
@@ -253,6 +292,8 @@ function main() {
 						'aac',
 						'-b:a',
 						'160k',
+						'-f',
+						'mp4',
 						'-movflags',
 						'+faststart',
 						tmpPath

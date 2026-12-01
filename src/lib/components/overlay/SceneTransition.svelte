@@ -15,7 +15,7 @@
 {#if active && style !== 'cut'}
 	{#key keySeq}
 		{#if style === 'stinger'}
-			<div class="transition-layer stinger" aria-hidden="true">
+			<div class="transition-layer" aria-hidden="true">
 				<!-- Top and bottom stark blades slam shut -->
 				<div class="blade blade-top"></div>
 				<div class="blade blade-bottom"></div>
@@ -32,7 +32,7 @@
 				</div>
 			</div>
 		{:else if style === 'shutter'}
-			<div class="transition-layer shutter" aria-hidden="true">
+			<div class="transition-layer" aria-hidden="true">
 				<div class="shutter-panel">
 					<div class="shutter-leading"></div>
 					<img src="/saba-mark-white.png" alt="" class="shutter-mark" />
@@ -227,26 +227,8 @@
 	}
 
 	@keyframes shutterWipe {
-		0% {
-			transform: translateX(-2150px);
-		}
-		42% {
-			transform: translateX(-60px);
-		}
-		58% {
-			transform: translateX(-60px);
-		}
-		100% {
-			transform: translateX(2050px);
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.blade,
-		.sweep-band,
-		.stinger-emblem,
-		.shutter-panel {
-			animation: none;
-		}
+		0% { transform: translateX(-2150px); }
+		42%, 58% { transform: translateX(-60px); }
+		100% { transform: translateX(2050px); }
 	}
 </style>

@@ -9,11 +9,32 @@ process.chdir(ROOT_DIR);
 
 const { handler } = await import('./build/handler.js');
 
-const port = Number(process.env.PORT || 3000);
+const rawPort = process.env.PORT ?? '3000';
+const port = Number(rawPort);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+	console.error(`[BSSC Overlay] Invalid PORT "${rawPort}" — expected integer 1..65535`);
+	process.exit(1);
+}
 const host = process.env.HOST || '0.0.0.0';
 
 const server = http.createServer(handler);
-attachOverlayWebSocket(server, '/ws');
+const wss = attachOverlayWebSocket(server, '/ws');
+
+server.on('error', (err) => {
+	console.error('[BSSC Overlay] HTTP server error:', err);
+	process.exit(1);
+});
+
+const shutdown = (signal) => {
+	console.log(`[BSSC Overlay] Received ${signal}, shutting down...`);
+	try {
+		wss.close();
+	} catch {}
+	server.close(() => process.exit(0));
+	setTimeout(() => process.exit(0), 3000).unref();
+};
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
 
 server.listen(port, host, () => {
 	console.log(`[BSSC Overlay] Listening on http://${host}:${port}`);

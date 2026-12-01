@@ -257,8 +257,6 @@ export interface BeatKhanaRuntimeConfig {
 	/** Optional BeatKhana! OAuth 2.0 Client Secret (leave empty for PKCE public apps) */
 	oauthClientSecret: string;
 	oauthScopes: string;
-	taHost: string;
-	taPort: string;
 	/** BeatKhana! API Key (bk_...) or OAuth 2.0 Bearer access_token */
 	authToken: string;
 	refreshToken: string;
@@ -335,14 +333,12 @@ export interface OverlayState {
 	activeMapId: string | null;
 	waiting: {
 		headline: string;
-		ticker: string;
 		countdown: CountdownState;
 	};
 	preview: PreviewState;
 	mapEnd: {
 		currentResult: PlayedMapResult;
 		history: PlayedMapResult[];
-		revealSeq: number;
 	};
 	beatkhana: BeatKhanaRuntimeConfig;
 	gameplay: GameplayStreamState;
@@ -354,8 +350,6 @@ export interface CastersOverlaySettings {
 	headline: string;
 	subtitle: string;
 	cornerEnabled: boolean;
-	cornerPosition: CornerPosition;
-	cornerLayouts: Partial<Record<SceneId, CornerSceneLayout>>;
 	cornerScenes: SceneId[];
 	slot1UserId: string | null;
 	slot2UserId: string | null;

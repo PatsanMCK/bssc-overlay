@@ -6,31 +6,28 @@ import {
 	getDiscordRollsLive,
 	pollDiscordRollsNow
 } from '$lib/server/discordRollWatcher.mjs';
-import { assertSameOrigin } from '$lib/server/security';
+import { parseJsonBody } from '$lib/server/security';
 
-export const GET: RequestHandler = async ({ request, url }) => {
-	const originError = assertSameOrigin(request, url);
-	if (originError) return originError;
-
+export const GET: RequestHandler = async () => {
 	return json({ rolls: getDiscordRollsLive() });
 };
 
-export const POST: RequestHandler = async ({ request, url }) => {
-	const originError = assertSameOrigin(request, url);
-	if (originError) return originError;
+export const POST: RequestHandler = async ({ request }) => {
+	const parsed = await parseJsonBody(request);
+	if (!parsed.ok) return parsed.response;
+	const body = parsed.body;
 
 	try {
-		const body = await request.json();
-		const action = typeof body?.action === 'string' ? body.action : 'poll';
+		const action = typeof body.action === 'string' ? body.action : 'poll';
 
 		if (action === 'clear') {
 			return json({ ok: true, rolls: clearDiscordRolls() });
 		}
 
 		if (action === 'assign') {
-			const userId = typeof body?.userId === 'string' ? body.userId : '';
-			const slot = body?.slot === 'p1' || body?.slot === 'p2' ? body.slot : null;
-			const playerName = typeof body?.playerName === 'string' ? body.playerName : null;
+			const userId = typeof body.userId === 'string' ? body.userId : '';
+			const slot = body.slot === 'p1' || body.slot === 'p2' ? body.slot : null;
+			const playerName = typeof body.playerName === 'string' ? body.playerName : null;
 			return json({ ok: true, rolls: assignDiscordRoll(userId, slot, playerName) });
 		}
 

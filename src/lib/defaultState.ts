@@ -1,4 +1,3 @@
-import { createDefaultCornerLayouts } from './casters';
 import { createDraftFlowFromPreset } from './draftFlows';
 import { createDefaultSpotifyCornerLayouts } from './spotify';
 import type { OverlayState, PoolMap } from './types';
@@ -131,8 +130,12 @@ export const QUALIFIERS_MAPS: PoolMap[] = [
 	}
 ];
 
+export function cloneQualifiersMaps(): PoolMap[] {
+	return QUALIFIERS_MAPS.map((m) => ({ ...m, modifiers: [...m.modifiers] }));
+}
+
 export function createDefaultState(): OverlayState {
-	const maps = QUALIFIERS_MAPS.map((m) => ({ ...m }));
+	const maps = cloneQualifiersMaps();
 	const sampleMap = maps[1]; // Kobayashi Maru
 
 	return {
@@ -199,7 +202,6 @@ export function createDefaultState(): OverlayState {
 		activeMapId: sampleMap.id,
 		waiting: {
 			headline: 'Next Match',
-			ticker: 'Beat Saber Saba Cup: Stand by for live match broadcast',
 			countdown: {
 				remainingSeconds: 300,
 				running: false,
@@ -249,8 +251,7 @@ export function createDefaultState(): OverlayState {
 				},
 				winner: 'p1'
 			},
-			history: [],
-			revealSeq: 1
+			history: []
 		},
 		beatkhana: {
 			enabled: false,
@@ -263,8 +264,6 @@ export function createDefaultState(): OverlayState {
 			oauthClientId: '',
 			oauthClientSecret: '',
 			oauthScopes: 'ws:read rest:read tournamentassistant',
-			taHost: 'server.tournamentassistant.net',
-			taPort: '8676',
 			authToken: '',
 			refreshToken: ''
 		},
@@ -308,8 +307,6 @@ export function createDefaultState(): OverlayState {
 			headline: 'Commentary Desk',
 			subtitle: 'Live Broadcast Casters',
 			cornerEnabled: true,
-			cornerPosition: 'bottom-left',
-			cornerLayouts: createDefaultCornerLayouts('bottom-left'),
 			cornerScenes: ['gameplay', 'picksbans'],
 			slot1UserId: null,
 			slot2UserId: null,

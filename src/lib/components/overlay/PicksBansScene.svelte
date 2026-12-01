@@ -1,11 +1,19 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { formatActionVerb, getCurrentStep, getEffectiveSteps } from '$lib/draftFlows';
-	import { formatDifficulty, formatDuration } from '$lib/format';
-	import type { DraftActionType, OverlayState, PlayerSlot, PoolMap } from '$lib/types';
+	import { formatAcc, formatDifficulty, formatDuration } from '$lib/format';
+	import type {
+		DiscordCastersLive,
+		DraftActionType,
+		OverlayState,
+		PlayerSlot,
+		PoolMap
+	} from '$lib/types';
+	import CastersDock from './CastersDock.svelte';
 	import MatchHeader from './MatchHeader.svelte';
 
-	let { state: overlay }: { state: OverlayState } = $props();
+	let { state: overlay, castersLive }: { state: OverlayState; castersLive?: DiscordCastersLive } =
+		$props();
 
 	interface DraftAnnouncement {
 		seq: number;
@@ -29,7 +37,11 @@
 
 	$effect(() => {
 		const ev = overlay.lastDraftEvent;
-		if (!ev || ev.seq === lastSeenEventSeq) return;
+		if (!ev) {
+			lastSeenEventSeq = 0;
+			return;
+		}
+		if (ev.seq === lastSeenEventSeq) return;
 		lastSeenEventSeq = ev.seq;
 
 		if (ev.kind === 'clear') {
@@ -129,7 +141,9 @@
 
 	<!-- Draft Control & Turn Banner -->
 	<div class="draft-strip">
-		<div class="strip-spacer" aria-hidden="true"></div>
+		<div class="strip-casters-slot">
+			<CastersDock settings={overlay.casters} live={castersLive} scene="picksbans" variant="compact" />
+		</div>
 
 		<div class="turn-center">
 			{#if !isAwaitingMapPlay}
@@ -209,7 +223,7 @@
 					{#if map.status === 'picked' && map.pickOrder}
 						<div class="order-stamp display tabular">#{map.pickOrder}</div>
 					{:else if map.status === 'tiebreaker'}
-						<div class="order-stamp tb-stamp display">TB</div>
+						<div class="order-stamp display">TB</div>
 					{/if}
 
 					<div class="cover-bottom-tags">
@@ -240,10 +254,10 @@
 					</div>
 
 					<div class="telemetry-row tabular">
-						<span>{Math.round(map.bpm)} BPM</span>
-						<span class="telemetry-sep" aria-hidden="true">/</span>
-						<span>{map.nps.toFixed(2)} NPS</span>
-						<span class="telemetry-sep" aria-hidden="true">/</span>
+						<span>{Math.round(Number(map.bpm) || 0)} BPM</span>
+						<span aria-hidden="true">/</span>
+						<span>{formatAcc(map.nps)} NPS</span>
+						<span aria-hidden="true">/</span>
 						<span>{formatDuration(map.duration)}</span>
 					</div>
 
@@ -413,8 +427,11 @@
 		background: #000000;
 	}
 
-	.strip-spacer {
-		min-width: 360px;
+	.strip-casters-slot {
+		min-width: 380px;
+		max-width: 440px;
+		display: flex;
+		align-items: center;
 	}
 
 	.turn-center {
@@ -1294,46 +1311,7 @@
 		}
 	}
 
-	@keyframes taSlash {
-		from {
-			opacity: 0;
-			transform: scale(1.25);
-		}
-		to {
-			opacity: 1;
-			transform: scale(1);
-		}
-	}
-
-	@keyframes taCornerSnap {
-		from {
-			opacity: 0;
-			transform: scale(1.4);
-		}
-		to {
-			opacity: 1;
-			transform: scale(1);
-		}
-	}
-
-	@keyframes taTimer {
-		from {
-			transform: scaleX(1);
-		}
-		to {
-			transform: scaleX(0);
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.map-card,
-		.turn-banner,
-		.turn-announce-backdrop,
-		.turn-announce-card,
-		.ta-ban-slash,
-		.ta-protect-corner,
-		.ta-timer-fill {
-			animation: none;
-		}
-	}
+	@keyframes taSlash { from { opacity: 0; transform: scale(1.25); } to { opacity: 1; transform: scale(1); } }
+	@keyframes taCornerSnap { from { opacity: 0; transform: scale(1.4); } to { opacity: 1; transform: scale(1); } }
+	@keyframes taTimer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 </style>

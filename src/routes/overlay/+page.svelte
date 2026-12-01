@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { createOverlaySync } from '$lib/client/sync.svelte';
+	import { prefersReducedMotion } from '$lib/format';
 	import { resolvePreviewFile } from '$lib/previewMedia';
 	import type { PreviewFileInfo, SceneId, TransitionStyle } from '$lib/types';
 	import SceneTransition from '$lib/components/overlay/SceneTransition.svelte';
@@ -12,7 +13,6 @@
 	import MapEndScene from '$lib/components/overlay/MapEndScene.svelte';
 	import MatchEndScene from '$lib/components/overlay/MatchEndScene.svelte';
 	import CastersScene from '$lib/components/overlay/CastersScene.svelte';
-	import CastersCorner from '$lib/components/overlay/CastersCorner.svelte';
 	import SpotifyCorner from '$lib/components/overlay/SpotifyCorner.svelte';
 	import SideSelectAnimation from '$lib/components/overlay/SideSelectAnimation.svelte';
 	import ReplayCallAnimation from '$lib/components/overlay/ReplayCallAnimation.svelte';
@@ -69,7 +69,7 @@
 	}
 
 	const preloadPreviewUrl = $derived.by(() => {
-		if (isMonitor || displayedScene === 'preview') return null;
+		if (isMonitor || displayedScene === 'preview' || displayedScene === 'gameplay') return null;
 		return resolvePreviewFile(sync.state, availablePreviews)?.url ?? null;
 	});
 
@@ -80,20 +80,14 @@
 	);
 
 	function updateScale() {
-		const sw = window.innerWidth / 1920;
-		const sh = window.innerHeight / 1080;
-		scale = Math.min(sw, sh);
+		scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
 	}
 
 	function runTransition(targetScene: SceneId, style: TransitionStyle) {
 		if (swapTimer) clearTimeout(swapTimer);
 		if (endTimer) clearTimeout(endTimer);
 
-		const prefersReducedMotion =
-			typeof window !== 'undefined' &&
-			window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-		if (style === 'cut' || prefersReducedMotion) {
+		if (style === 'cut' || prefersReducedMotion()) {
 			transitionActive = false;
 			displayedScene = targetScene;
 			return;
@@ -149,10 +143,10 @@
 		updateScale();
 		window.addEventListener('resize', updateScale);
 		refreshPreviews();
-		const pollPreviews = setInterval(refreshPreviews, 8000);
+		const pollPreviews = isMonitor ? null : setInterval(refreshPreviews, 8000);
 
 		return () => {
-			clearInterval(pollPreviews);
+			if (pollPreviews) clearInterval(pollPreviews);
 			window.removeEventListener('resize', updateScale);
 			if (swapTimer) clearTimeout(swapTimer);
 			if (endTimer) clearTimeout(endTimer);
@@ -164,22 +158,23 @@
 <div class="overlay-viewport">
 	<div class="stage-root" style={stageScaleStyle}>
 		{#if displayedScene === 'waiting'}
-			<WaitingScene state={sync.state} />
+			<WaitingScene state={sync.state} castersLive={sync.castersLive} />
 		{:else if displayedScene === 'picksbans'}
-			<PicksBansScene state={sync.state} />
+			<PicksBansScene state={sync.state} castersLive={sync.castersLive} />
 		{:else if displayedScene === 'preview'}
 			<PreviewScene
 				state={sync.state}
+				castersLive={sync.castersLive}
 				monitorMode={isMonitor}
 				availableFiles={availablePreviews}
 				filesLoaded={previewsLoaded}
 			/>
 		{:else if displayedScene === 'gameplay'}
-			<GameplayScene state={sync.state} monitorMode={isMonitor} />
+			<GameplayScene state={sync.state} castersLive={sync.castersLive} monitorMode={isMonitor} />
 		{:else if displayedScene === 'mapend'}
-			<MapEndScene state={sync.state} />
+			<MapEndScene state={sync.state} castersLive={sync.castersLive} />
 		{:else if displayedScene === 'matchend'}
-			<MatchEndScene state={sync.state} />
+			<MatchEndScene state={sync.state} castersLive={sync.castersLive} />
 		{:else if displayedScene === 'casters'}
 			<CastersScene state={sync.state} live={sync.castersLive} />
 		{/if}
@@ -197,7 +192,6 @@
 
 		<BreakTimeoutOverlay timeout={sync.state.breakTimeout} />
 
-		<CastersCorner settings={sync.state.casters} live={sync.castersLive} scene={displayedScene} />
 		<SpotifyCorner settings={sync.state.spotify} live={sync.spotifyLive} scene={displayedScene} />
 
 		<SideSelectAnimation event={sync.state.lastSideSelectEvent} />

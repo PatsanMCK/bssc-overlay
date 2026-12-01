@@ -17,9 +17,7 @@
 </script>
 
 <section class="casters-scene">
-	<div class="grid-frame" aria-hidden="true">
-		<div class="v-seam"></div>
-	</div>
+	<div class="ov-grid-frame" aria-hidden="true"><div class="v-seam"></div></div>
 
 	<!-- Top Broadcast Band -->
 	<BroadcastTopBar
@@ -59,7 +57,6 @@
 					class="caster-card"
 					class:speaking={member.speaking}
 					class:no-voice={!voiceActive}
-					class:muted-vc={isMuted}
 					style="--stagger: {idx * 65}ms"
 				>
 					<div class="card-edge"></div>
@@ -87,9 +84,7 @@
 	<footer class="bottom-bar">
 		<div class="vc-pill">
 			<span class="vc-dot" class:online={live.status === 'voice_connected'}></span>
-			<span class="vc-label">
-				{live.channelName ? `BeatKhana! Casters (${live.channelName})` : 'BeatKhana! Casters'}
-			</span>
+			<span>{live.channelName ? `BeatKhana! Casters (${live.channelName})` : 'BeatKhana! Casters'}</span>
 		</div>
 	</footer>
 </section>
@@ -104,13 +99,6 @@
 		flex-direction: column;
 		position: relative;
 		overflow: hidden;
-	}
-
-	.grid-frame {
-		position: absolute;
-		inset: 0;
-		pointer-events: none;
-		z-index: 0;
 	}
 
 	.v-seam {
@@ -362,19 +350,7 @@
 	}
 
 	@keyframes cardIn {
-		from {
-			opacity: 0;
-			transform: translateY(16px);
-		}
-		to {
-			opacity: 1;
-			transform: translateY(0);
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.caster-card {
-			animation: none;
-		}
+		from { opacity: 0; transform: translateY(16px); }
+		to { opacity: 1; transform: translateY(0); }
 	}
 </style>

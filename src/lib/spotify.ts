@@ -202,10 +202,12 @@ export async function extractCoverAccentColor(url: string): Promise<string | nul
 		img.src = url;
 	});
 
-	if (coverColorCache.size >= 64) {
-		const oldest = coverColorCache.keys().next().value;
-		if (oldest) coverColorCache.delete(oldest);
+	if (resolved !== null) {
+		if (coverColorCache.size >= 64) {
+			const oldest = coverColorCache.keys().next().value;
+			if (oldest) coverColorCache.delete(oldest);
+		}
+		coverColorCache.set(url, resolved);
 	}
-	coverColorCache.set(url, resolved);
 	return resolved;
 }

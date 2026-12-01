@@ -1,8 +1,8 @@
 import { browser } from '$app/environment';
-import { CORNER_OVERLAY_SCENES, createEmptyCastersLive } from '$lib/casters';
-import { VALID_CORNER_POSITIONS, normalizeCornerLayouts } from '$lib/cornerLayout';
+import { createEmptyCastersLive } from '$lib/casters';
 import { createDefaultState } from '$lib/defaultState';
-import { SPOTIFY_OVERLAY_SCENES, createEmptySpotifyLive } from '$lib/spotify';
+import { createEmptySpotifyLive } from '$lib/spotify';
+import { normalizeState, stripSecrets } from '$lib/stateNormalize';
 import type {
 	DiscordCastersLive,
 	DiscordRollsLive,
@@ -11,6 +11,8 @@ import type {
 	SpotifyNowPlayingLive,
 	TransitionStyle
 } from '$lib/types';
+
+export { normalizeState, stripSecrets };
 
 function createEmptyDiscordRolls(): DiscordRollsLive {
 	return {
@@ -30,172 +32,6 @@ function createEmptyDiscordRolls(): DiscordRollsLive {
 const STORAGE_KEY = 'bssc_overlay_state_v1';
 const CHANNEL_NAME = 'bssc-overlay-sync-v1';
 
-function normalizeState(parsed: Partial<OverlayState>): OverlayState {
-	const base = createDefaultState();
-	const maps = Array.isArray(parsed.maps)
-		? parsed.maps.map((m) => ({
-				...m,
-				modifiers: Array.isArray(m.modifiers) ? m.modifiers : []
-			}))
-		: base.maps;
-
-	const baseResult = base.mapEnd.currentResult;
-	const rawResult = parsed.mapEnd?.currentResult;
-
-	return {
-		...base,
-		...parsed,
-		p1: {
-			...base.p1,
-			...(parsed.p1 ?? {}),
-			replaysRemaining:
-				typeof parsed.p1?.replaysRemaining === 'number' && Number.isFinite(parsed.p1.replaysRemaining)
-					? Math.max(0, Math.floor(parsed.p1.replaysRemaining))
-					: base.p1.replaysRemaining,
-			replaysMax:
-				typeof parsed.p1?.replaysMax === 'number' && Number.isFinite(parsed.p1.replaysMax)
-					? Math.max(1, Math.floor(parsed.p1.replaysMax))
-					: base.p1.replaysMax
-		},
-		p2: {
-			...base.p2,
-			...(parsed.p2 ?? {}),
-			replaysRemaining:
-				typeof parsed.p2?.replaysRemaining === 'number' && Number.isFinite(parsed.p2.replaysRemaining)
-					? Math.max(0, Math.floor(parsed.p2.replaysRemaining))
-					: base.p2.replaysRemaining,
-			replaysMax:
-				typeof parsed.p2?.replaysMax === 'number' && Number.isFinite(parsed.p2.replaysMax)
-					? Math.max(1, Math.floor(parsed.p2.replaysMax))
-					: base.p2.replaysMax
-		},
-		lastReplayCallEvent: parsed.lastReplayCallEvent ?? base.lastReplayCallEvent,
-		breakTimeout: {
-			...base.breakTimeout,
-			...(parsed.breakTimeout ?? {})
-		},
-		maps,
-		waiting: {
-			...base.waiting,
-			...(parsed.waiting ?? {}),
-			countdown: {
-				...base.waiting.countdown,
-				...(parsed.waiting?.countdown ?? {})
-			}
-		},
-		preview: {
-			...base.preview,
-			...(parsed.preview ?? {})
-		},
-		mapEnd: {
-			...base.mapEnd,
-			...(parsed.mapEnd ?? {}),
-			currentResult: rawResult
-				? {
-						...baseResult,
-						...rawResult,
-						modifiers: Array.isArray(rawResult.modifiers) ? rawResult.modifiers : [],
-						p1: { ...baseResult.p1, ...(rawResult.p1 ?? {}) },
-						p2: { ...baseResult.p2, ...(rawResult.p2 ?? {}) }
-					}
-				: baseResult,
-			history: Array.isArray(parsed.mapEnd?.history)
-				? parsed.mapEnd.history.map((h) => ({
-						...baseResult,
-						...h,
-						modifiers: Array.isArray(h?.modifiers) ? h.modifiers : [],
-						p1: { ...baseResult.p1, ...(h?.p1 ?? {}) },
-						p2: { ...baseResult.p2, ...(h?.p2 ?? {}) }
-					}))
-				: base.mapEnd.history
-		},
-		beatkhana: {
-			...base.beatkhana,
-			...(parsed.beatkhana ?? {})
-		},
-		gameplay: {
-			...base.gameplay,
-			...(parsed.gameplay ?? {}),
-			replay: {
-				...base.gameplay.replay,
-				...(parsed.gameplay?.replay ?? {})
-			},
-			p1Telemetry: {
-				...base.gameplay.p1Telemetry,
-				...(parsed.gameplay?.p1Telemetry ?? {})
-			},
-			p2Telemetry: {
-				...base.gameplay.p2Telemetry,
-				...(parsed.gameplay?.p2Telemetry ?? {})
-			}
-		},
-		draftFlow:
-			parsed.draftFlow && Array.isArray(parsed.draftFlow.steps)
-				? {
-						...base.draftFlow,
-						...parsed.draftFlow,
-						history: Array.isArray(parsed.draftFlow.history) ? parsed.draftFlow.history : []
-					}
-				: base.draftFlow,
-		casters: (() => {
-			const rawCornerPos = parsed.casters?.cornerPosition;
-			const fallbackPos =
-				rawCornerPos && VALID_CORNER_POSITIONS.includes(rawCornerPos)
-					? rawCornerPos
-					: base.casters.cornerPosition;
-			return {
-				...base.casters,
-				...(parsed.casters ?? {}),
-				cornerPosition: fallbackPos,
-				cornerLayouts: normalizeCornerLayouts(
-					parsed.casters?.cornerLayouts,
-					CORNER_OVERLAY_SCENES,
-					fallbackPos
-				),
-				cornerScenes: Array.isArray(parsed.casters?.cornerScenes)
-					? parsed.casters.cornerScenes
-					: base.casters.cornerScenes,
-				excludedUserIds: Array.isArray(parsed.casters?.excludedUserIds)
-					? parsed.casters.excludedUserIds
-					: base.casters.excludedUserIds
-			};
-		})(),
-		spotify: (() => {
-			const rawCornerPos = parsed.spotify?.cornerPosition;
-			const fallbackPos =
-				rawCornerPos && VALID_CORNER_POSITIONS.includes(rawCornerPos)
-					? rawCornerPos
-					: base.spotify.cornerPosition;
-			return {
-				...base.spotify,
-				...(parsed.spotify ?? {}),
-				cornerPosition: fallbackPos,
-				cornerLayouts: normalizeCornerLayouts(
-					parsed.spotify?.cornerLayouts,
-					SPOTIFY_OVERLAY_SCENES,
-					fallbackPos,
-					128
-				),
-				cornerScenes: Array.isArray(parsed.spotify?.cornerScenes)
-					? parsed.spotify.cornerScenes
-					: base.spotify.cornerScenes,
-				showAlbumArt:
-					typeof parsed.spotify?.showAlbumArt === 'boolean'
-						? parsed.spotify.showAlbumArt
-						: base.spotify.showAlbumArt,
-				autoPauseOnInactiveScene:
-					typeof parsed.spotify?.autoPauseOnInactiveScene === 'boolean'
-						? parsed.spotify.autoPauseOnInactiveScene
-						: base.spotify.autoPauseOnInactiveScene,
-				autoResumeOnActiveScene:
-					typeof parsed.spotify?.autoResumeOnActiveScene === 'boolean'
-						? parsed.spotify.autoResumeOnActiveScene
-						: base.spotify.autoResumeOnActiveScene
-			};
-		})()
-	};
-}
-
 function loadPersistedState(): OverlayState {
 	if (!browser) return createDefaultState();
 	try {
@@ -212,19 +48,6 @@ function loadPersistedState(): OverlayState {
 	return createDefaultState();
 }
 
-function stripSecrets(next: OverlayState): OverlayState {
-	return {
-		...next,
-		beatkhana: {
-			...next.beatkhana,
-			hasAuthToken: Boolean(next.beatkhana.authToken || next.beatkhana.hasAuthToken),
-			authToken: '',
-			refreshToken: '',
-			oauthClientSecret: ''
-		}
-	};
-}
-
 export function createOverlaySync(role: 'overlay' | 'control') {
 	let state = $state<OverlayState>(loadPersistedState());
 	let castersLive = $state<DiscordCastersLive>(createEmptyCastersLive());
@@ -238,6 +61,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 	let persistTimer: ReturnType<typeof setTimeout> | null = null;
 	let pendingPersist: OverlayState | null = null;
+	let dirtyWhileDisconnected = false;
 	let disposed = false;
 
 	function flushPersist() {
@@ -268,6 +92,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		const normalized = normalizeState(next);
 		if (role === 'control') {
 			const tokenCleared = next.beatkhana?.hasAuthToken === false;
+			const secretCleared = next.beatkhana?.hasClientSecret === false;
 			// Preserve control-desk secrets that are intentionally stripped from wire broadcasts
 			normalized.beatkhana = {
 				...normalized.beatkhana,
@@ -277,13 +102,15 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 				refreshToken: tokenCleared
 					? ''
 					: normalized.beatkhana.refreshToken || state.beatkhana.refreshToken,
-				oauthClientSecret:
-					normalized.beatkhana.oauthClientSecret || state.beatkhana.oauthClientSecret,
+				oauthClientSecret: secretCleared
+					? ''
+					: normalized.beatkhana.oauthClientSecret || state.beatkhana.oauthClientSecret,
 				hasRefreshToken: tokenCleared
 					? false
 					: normalized.beatkhana.hasRefreshToken ?? state.beatkhana.hasRefreshToken,
-				hasClientSecret:
-					normalized.beatkhana.hasClientSecret ?? state.beatkhana.hasClientSecret
+				hasClientSecret: secretCleared
+					? false
+					: normalized.beatkhana.hasClientSecret ?? state.beatkhana.hasClientSecret
 			};
 		}
 		state = normalized;
@@ -296,12 +123,18 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		const wireState = stripSecrets(next);
 		persistState(wireState);
 		if (socket && socket.readyState === WebSocket.OPEN) {
+			dirtyWhileDisconnected = false;
 			socket.send(JSON.stringify({ type: 'set_state', state: wireState }));
-		} else if (channel) {
-			try {
-				channel.postMessage({ type: 'state', state: wireState });
-			} catch {
-				// Ignore channel errors
+		} else {
+			if (role === 'control' && synced) {
+				dirtyWhileDisconnected = true;
+			}
+			if (channel) {
+				try {
+					channel.postMessage({ type: 'state', state: wireState });
+				} catch {
+					// Ignore channel errors
+				}
 			}
 		}
 	}
@@ -310,9 +143,19 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		if (!msg) return;
 		if (msg.type === 'telemetry') {
 			if (typeof msg.seq === 'number' && msg.seq !== state.sceneSeq) return;
+			if (typeof msg.mapId === 'string' && msg.mapId && state.activeMapId && msg.mapId !== state.activeMapId) {
+				return;
+			}
 			if (msg.p1) state.gameplay.p1Telemetry = msg.p1;
 			if (msg.p2) state.gameplay.p2Telemetry = msg.p2;
 		} else if (msg.type === 'state' && msg.state) {
+			if (fromSocket && role === 'control' && dirtyWhileDisconnected) {
+				// Local operator edits were made during a WS drop; push authoritative state instead of reverting
+				dirtyWhileDisconnected = false;
+				broadcastState($state.snapshot(state));
+				synced = true;
+				return;
+			}
 			applyIncoming(msg.state);
 			if (fromSocket) synced = true;
 		} else if (msg.type === 'casters_live' && msg.live) {
@@ -324,6 +167,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		} else if (fromSocket && msg.type === 'request_init') {
 			// Only the operator control desk seeds authoritative server state so OBS /overlay never clobbers saved match data
 			if (role === 'control') {
+				dirtyWhileDisconnected = false;
 				const initial = stripSecrets($state.snapshot(state));
 				socket?.send(JSON.stringify({ type: 'init_state', state: initial }));
 			}
@@ -346,7 +190,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		try {
 			socket = new WebSocket(wsUrl);
 		} catch {
-			synced = true;
+			if (role === 'control') synced = true;
 			scheduleReconnect();
 			return;
 		}
@@ -365,14 +209,14 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 
 		socket.onclose = () => {
 			connected = false;
-			synced = true;
+			if (role === 'control') synced = true;
 			socket = null;
 			scheduleReconnect();
 		};
 
 		socket.onerror = () => {
 			connected = false;
-			synced = true;
+			if (role === 'control') synced = true;
 		};
 	}
 
@@ -385,7 +229,8 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	}
 
 	function update(mutator: (draft: OverlayState) => void) {
-		const clone = structuredClone($state.snapshot(state));
+		// $state.snapshot(state) already returns a fresh detached deep clone — no second structuredClone needed
+		const clone = $state.snapshot(state) as OverlayState;
 		mutator(clone);
 		state = clone;
 		broadcastState(clone);
@@ -397,12 +242,24 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	) {
 		if (p1) state.gameplay.p1Telemetry = p1;
 		if (p2) state.gameplay.p2Telemetry = p2;
-		const payload = { type: 'set_telemetry', seq: state.sceneSeq, p1: p1 ?? null, p2: p2 ?? null };
+		const payload = {
+			type: 'set_telemetry',
+			seq: state.sceneSeq,
+			mapId: state.activeMapId ?? null,
+			p1: p1 ?? null,
+			p2: p2 ?? null
+		};
 		if (socket && socket.readyState === WebSocket.OPEN) {
 			socket.send(JSON.stringify(payload));
 		} else if (channel) {
 			try {
-				channel.postMessage({ type: 'telemetry', seq: state.sceneSeq, p1: p1 ?? null, p2: p2 ?? null });
+				channel.postMessage({
+					type: 'telemetry',
+					seq: state.sceneSeq,
+					mapId: state.activeMapId ?? null,
+					p1: p1 ?? null,
+					p2: p2 ?? null
+				});
 			} catch {
 				// Ignore channel errors
 			}
@@ -416,16 +273,12 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 			}
 			draft.scene = scene;
 			draft.sceneSeq += 1;
-			if (scene === 'mapend') {
-				draft.mapEnd.revealSeq += 1;
-			}
 		});
 	}
 
 	function resetAll(preserve?: (fresh: OverlayState) => void) {
 		const fresh = createDefaultState();
 		fresh.sceneSeq = (state.sceneSeq ?? 1) + 1;
-		fresh.mapEnd.revealSeq = (state.mapEnd?.revealSeq ?? 1) + 1;
 		preserve?.(fresh);
 		state = fresh;
 		broadcastState(fresh);

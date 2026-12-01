@@ -1,11 +1,10 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { assertSameOrigin, validateBeatKhanaApiUrl } from '$lib/server/security';
+import { fetchWithTimeout } from '$lib/server/jsonConfigStore.mjs';
+import { validateBeatKhanaApiUrl } from '$lib/server/security';
+import { parseMatchStartTimeMs } from '$lib/services/beatkhanaProcessor';
 
 export const GET: RequestHandler = async ({ url, request, fetch }) => {
-	const originError = assertSameOrigin(request, url);
-	if (originError) return originError;
-
 	const slug = (url.searchParams.get('slug') ?? '').trim();
 	const urlCheck = validateBeatKhanaApiUrl(url.searchParams.get('apiUrl'));
 	if (!urlCheck.ok) {
@@ -20,13 +19,19 @@ export const GET: RequestHandler = async ({ url, request, fetch }) => {
 
 	try {
 		const headers = bkAuth ? { Authorization: bkAuth } : undefined;
-		let res = await fetch(`${apiUrl}/tournament/${encodeURIComponent(slug)}?matches=true`, {
-			headers
-		});
+		let res = await fetchWithTimeout(
+			`${apiUrl}/tournament/${encodeURIComponent(slug)}?matches=true`,
+			{ headers, redirect: 'error' },
+			10_000,
+			fetch
+		);
 		if (res.status === 404) {
-			res = await fetch(`${apiUrl}/tournaments/${encodeURIComponent(slug)}?matches=true`, {
-				headers
-			});
+			res = await fetchWithTimeout(
+				`${apiUrl}/tournaments/${encodeURIComponent(slug)}?matches=true`,
+				{ headers, redirect: 'error' },
+				10_000,
+				fetch
+			);
 		}
 		if (!res.ok) {
 			return json({ error: `BeatKhana! API returned ${res.status}` }, { status: res.status });
@@ -53,8 +58,8 @@ export const GET: RequestHandler = async ({ url, request, fetch }) => {
 				return hasTwoTeams && !hasWinner;
 			})
 			.sort((a, b) => {
-				const ta = a.scheduledTime ? new Date(a.scheduledTime).getTime() : Number.MAX_SAFE_INTEGER;
-				const tb = b.scheduledTime ? new Date(b.scheduledTime).getTime() : Number.MAX_SAFE_INTEGER;
+				const ta = parseMatchStartTimeMs(a.scheduledTime ?? a.startTime) ?? Number.MAX_SAFE_INTEGER;
+				const tb = parseMatchStartTimeMs(b.scheduledTime ?? b.startTime) ?? Number.MAX_SAFE_INTEGER;
 				return Math.abs(ta - now) - Math.abs(tb - now);
 			});
 

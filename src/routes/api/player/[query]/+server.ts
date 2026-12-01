@@ -1,4 +1,6 @@
 import { json } from '@sveltejs/kit';
+import { collectNumericIds } from '$lib/format';
+import { fetchWithTimeout } from '$lib/server/jsonConfigStore.mjs';
 import type { RequestHandler } from './$types';
 
 interface LookupPlayer {
@@ -21,15 +23,9 @@ function safeDecode(val: string): string {
 	}
 }
 
-function collectNumericIds(...candidates: unknown[]): string[] {
-	const out: string[] = [];
-	for (const raw of candidates) {
-		const trimmed = raw != null ? String(raw).trim() : '';
-		if (/^\d+$/.test(trimmed) && !out.includes(trimmed)) {
-			out.push(trimmed);
-		}
-	}
-	return out;
+function safeNum(raw: unknown): number {
+	const n = Number(raw);
+	return Number.isFinite(n) ? n : 0;
 }
 
 function toScoreSaberPlayer(p: any): LookupPlayer {
@@ -38,19 +34,20 @@ function toScoreSaberPlayer(p: any): LookupPlayer {
 		scoresaberId: idStr,
 		platformIds: collectNumericIds(idStr),
 		source: 'scoresaber',
-		name: p.name,
-		avatarUrl: p.profilePicture,
-		country: p.country || 'XX',
-		globalRank: p.rank ?? 0,
-		countryRank: p.countryRank ?? 0,
-		pp: Math.round((p.pp ?? 0) * 100) / 100
+		name: String(p.name ?? ''),
+		avatarUrl: String(p.profilePicture ?? ''),
+		country: String(p.country || 'XX'),
+		globalRank: Math.floor(safeNum(p.rank)),
+		countryRank: Math.floor(safeNum(p.countryRank)),
+		pp: Math.round(safeNum(p.pp) * 100) / 100
 	};
 }
 
 function toBeatLeaderPlayer(p: any): LookupPlayer {
+	// Prefer linked Steam ID for scoresaberId so ScoreSaber/ReplayCompositor get the canonical platform ID
 	const ids = collectNumericIds(
-		p.id,
 		p.linkedIds?.steamId,
+		p.id,
 		p.linkedIds?.oculusPCId,
 		p.linkedIds?.questId
 	);
@@ -58,13 +55,17 @@ function toBeatLeaderPlayer(p: any): LookupPlayer {
 		scoresaberId: ids[0] ?? String(p.id),
 		platformIds: ids,
 		source: 'beatleader',
-		name: p.name,
-		avatarUrl: p.avatar,
-		country: p.country || 'XX',
-		globalRank: p.rank ?? 0,
-		countryRank: p.countryRank ?? 0,
-		pp: Math.round((p.pp ?? 0) * 100) / 100
+		name: String(p.name ?? ''),
+		avatarUrl: String(p.avatar ?? ''),
+		country: String(p.country || 'XX'),
+		globalRank: Math.floor(safeNum(p.rank)),
+		countryRank: Math.floor(safeNum(p.countryRank)),
+		pp: Math.round(safeNum(p.pp) * 100) / 100
 	};
+}
+
+function isSafePathSegment(seg: string): boolean {
+	return Boolean(seg) && seg !== '.' && seg !== '..' && !seg.includes('/') && !seg.includes('\\');
 }
 
 async function fetchScoreSaber(
@@ -72,20 +73,29 @@ async function fetchScoreSaber(
 	fetcher: typeof fetch
 ): Promise<{ player: LookupPlayer; exact: boolean } | null> {
 	if (/^\d{10,}$/.test(cleaned)) {
-		const res = await fetcher(`https://scoresaber.com/api/player/${cleaned}/basic`);
+		const res = await fetchWithTimeout(
+			`https://scoresaber.com/api/player/${cleaned}/basic`,
+			{},
+			7_000,
+			fetcher
+		);
 		if (res.ok) {
-			const p = await res.json();
+			const p = await res.json().catch(() => null);
 			if (p?.id) return { exact: true, player: toScoreSaberPlayer(p) };
 		}
+		return null;
 	}
 
-	const searchRes = await fetcher(
-		`https://scoresaber.com/api/players?search=${encodeURIComponent(cleaned)}`
+	const searchRes = await fetchWithTimeout(
+		`https://scoresaber.com/api/players?search=${encodeURIComponent(cleaned)}`,
+		{},
+		7_000,
+		fetcher
 	);
 	if (!searchRes.ok) return null;
 
-	const data = await searchRes.json();
-	const list: any[] = Array.isArray(data.players) ? data.players : [];
+	const data = await searchRes.json().catch(() => null);
+	const list: any[] = Array.isArray(data?.players) ? data.players : [];
 	if (list.length === 0) return null;
 
 	const exactMatch = list.find(
@@ -98,21 +108,31 @@ async function fetchBeatLeader(
 	cleaned: string,
 	fetcher: typeof fetch
 ): Promise<{ player: LookupPlayer; exact: boolean } | null> {
-	const directRes = await fetcher(
-		`https://api.beatleader.com/player/${encodeURIComponent(cleaned)}?stats=false`
-	);
-	if (directRes.ok) {
-		const p = await directRes.json();
-		if (p?.id) return { exact: true, player: toBeatLeaderPlayer(p) };
+	// Only hit direct /player/<id> endpoint for numeric IDs or safe non-traversal single-token aliases
+	if (isSafePathSegment(cleaned) && (/^\d{5,}$/.test(cleaned) || !/\s/.test(cleaned))) {
+		const directRes = await fetchWithTimeout(
+			`https://api.beatleader.com/player/${encodeURIComponent(cleaned)}?stats=false`,
+			{},
+			7_000,
+			fetcher
+		);
+		if (directRes.ok) {
+			const p = await directRes.json().catch(() => null);
+			if (p?.id) return { exact: true, player: toBeatLeaderPlayer(p) };
+		}
+		if (/^\d{10,}$/.test(cleaned)) return null;
 	}
 
-	const searchRes = await fetcher(
-		`https://api.beatleader.com/players?search=${encodeURIComponent(cleaned)}&count=10`
+	const searchRes = await fetchWithTimeout(
+		`https://api.beatleader.com/players?search=${encodeURIComponent(cleaned)}&count=10`,
+		{},
+		7_000,
+		fetcher
 	);
 	if (!searchRes.ok) return null;
 
-	const data = await searchRes.json();
-	const list: any[] = Array.isArray(data.data) ? data.data : [];
+	const data = await searchRes.json().catch(() => null);
+	const list: any[] = Array.isArray(data?.data) ? data.data : [];
 	if (list.length === 0) return null;
 
 	const lower = cleaned.toLowerCase();
@@ -127,6 +147,7 @@ async function fetchBeatLeader(
 const PLAYER_CACHE_TTL_MS = 5 * 60 * 1000;
 const PLAYER_CACHE_MAX = 200;
 const playerCache = new Map<string, { player: LookupPlayer; expiresAt: number }>();
+const inFlight = new Map<string, Promise<LookupPlayer | null>>();
 
 function getCachedPlayer(key: string): LookupPlayer | null {
 	const hit = playerCache.get(key);
@@ -135,14 +156,23 @@ function getCachedPlayer(key: string): LookupPlayer | null {
 		playerCache.delete(key);
 		return null;
 	}
+	// True LRU recency bump
+	playerCache.delete(key);
+	playerCache.set(key, hit);
 	return hit.player;
 }
 
 function setCachedPlayer(key: string, player: LookupPlayer) {
 	if (playerCache.has(key)) playerCache.delete(key);
 	else if (playerCache.size >= PLAYER_CACHE_MAX) {
-		const oldest = playerCache.keys().next().value;
-		if (oldest !== undefined) playerCache.delete(oldest);
+		const now = Date.now();
+		for (const [k, v] of playerCache) {
+			if (now > v.expiresAt) playerCache.delete(k);
+		}
+		if (playerCache.size >= PLAYER_CACHE_MAX) {
+			const oldest = playerCache.keys().next().value;
+			if (oldest !== undefined) playerCache.delete(oldest);
+		}
 	}
 	playerCache.set(key, { player, expiresAt: Date.now() + PLAYER_CACHE_TTL_MS });
 }
@@ -154,50 +184,60 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 		return json({ error: 'Missing query' }, { status: 400 });
 	}
 
-	const cacheKey = raw.toLowerCase();
-	const cached = getCachedPlayer(cacheKey);
-	if (cached) {
-		return json({ player: cached });
-	}
-
-	// Detect explicit BeatLeader or ScoreSaber profile URLs
 	const blUrlMatch = raw.match(/beatleader\.(?:com|xyz)\/u\/([^/?#]+)/i);
 	const ssUrlMatch = raw.match(/scoresaber\.com\/u\/([^/?#]+)/i);
+	const mode = blUrlMatch ? 'bl' : ssUrlMatch ? 'ss' : 'any';
+	const cleaned = blUrlMatch
+		? safeDecode(blUrlMatch[1]).trim()
+		: ssUrlMatch
+			? safeDecode(ssUrlMatch[1]).trim()
+			: raw;
+	if (!cleaned) {
+		return json({ error: 'Missing query' }, { status: 400 });
+	}
+
+	const cacheKey = `${mode}:${cleaned.toLowerCase()}`;
+	const cached = getCachedPlayer(cacheKey);
+	if (cached) {
+		return json({ player: cached }, { headers: { 'Cache-Control': 'public, max-age=300' } });
+	}
 
 	try {
-		// Explicit BeatLeader URL -> query BeatLeader first (fallback to ScoreSaber if missing or errored)
-		if (blUrlMatch) {
-			const handle = safeDecode(blUrlMatch[1]);
-			const bl = await fetchBeatLeader(handle, fetch).catch(() => null);
-			if (bl) {
-				setCachedPlayer(cacheKey, bl.player);
-				return json({ player: bl.player });
-			}
-			const ss = await fetchScoreSaber(handle, fetch).catch(() => null);
-			if (ss) {
-				setCachedPlayer(cacheKey, ss.player);
-				return json({ player: ss.player });
-			}
-			return json({ error: 'Player not found on BeatLeader or ScoreSaber' }, { status: 404 });
+		let pending = inFlight.get(cacheKey);
+		if (!pending) {
+			pending = (async () => {
+				if (mode === 'bl') {
+					const bl = await fetchBeatLeader(cleaned, fetch).catch(() => null);
+					if (bl) return bl.player;
+					const ss = await fetchScoreSaber(cleaned, fetch).catch(() => null);
+					return ss?.player ?? null;
+				}
+				if (mode === 'ss') {
+					const ss = await fetchScoreSaber(cleaned, fetch).catch(() => null);
+					if (ss) return ss.player;
+					const bl = await fetchBeatLeader(cleaned, fetch).catch(() => null);
+					return bl?.player ?? null;
+				}
+				const [ssRes, blRes] = await Promise.allSettled([
+					fetchScoreSaber(cleaned, fetch),
+					fetchBeatLeader(cleaned, fetch)
+				]);
+				if (ssRes.status === 'rejected' && blRes.status === 'rejected') {
+					throw ssRes.reason;
+				}
+				const ss = ssRes.status === 'fulfilled' ? ssRes.value : null;
+				const bl = blRes.status === 'fulfilled' ? blRes.value : null;
+				return ss?.exact ? ss.player : bl?.exact ? bl.player : ss?.player ?? bl?.player ?? null;
+			})().finally(() => {
+				inFlight.delete(cacheKey);
+			});
+			inFlight.set(cacheKey, pending);
 		}
 
-		const cleaned = ssUrlMatch ? safeDecode(ssUrlMatch[1]) : raw;
-
-		// Query ScoreSaber & BeatLeader concurrently; survive single-provider outages via allSettled
-		const [ssRes, blRes] = await Promise.allSettled([
-			fetchScoreSaber(cleaned, fetch),
-			fetchBeatLeader(cleaned, fetch)
-		]);
-		if (ssRes.status === 'rejected' && blRes.status === 'rejected') {
-			throw ssRes.reason;
-		}
-		const ss = ssRes.status === 'fulfilled' ? ssRes.value : null;
-		const bl = blRes.status === 'fulfilled' ? blRes.value : null;
-
-		const chosen = ss?.exact ? ss.player : bl?.exact ? bl.player : ss?.player ?? bl?.player ?? null;
+		const chosen = await pending;
 		if (chosen) {
 			setCachedPlayer(cacheKey, chosen);
-			return json({ player: chosen });
+			return json({ player: chosen }, { headers: { 'Cache-Control': 'public, max-age=300' } });
 		}
 
 		return json({ error: 'Player not found on ScoreSaber or BeatLeader' }, { status: 404 });

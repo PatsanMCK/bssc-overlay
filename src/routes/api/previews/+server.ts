@@ -1,21 +1,36 @@
 import { json } from '@sveltejs/kit';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { PREVIEW_VIDEO_EXTENSIONS } from '$lib/previewMedia';
 import { resolveProjectPath } from '$lib/server/security';
 import type { PreviewFileInfo } from '$lib/types';
 
-const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov']);
+let dirCache: { dir: string; mtimeMs: number; atMs: number; files: PreviewFileInfo[] } | null = null;
+const DIR_CACHE_TTL_MS = 2000;
 
 export async function GET() {
 	const dir = resolveProjectPath('static', 'previews');
-	const files: PreviewFileInfo[] = [];
+	const now = Date.now();
 
 	try {
+		const dirStat = await fs.stat(dir);
+		if (
+			dirCache &&
+			dirCache.dir === dir &&
+			dirCache.mtimeMs === dirStat.mtimeMs &&
+			now - dirCache.atMs < DIR_CACHE_TTL_MS
+		) {
+			return json({ files: dirCache.files }, { headers: { 'Cache-Control': 'no-cache' } });
+		}
+
 		const entries = await fs.readdir(dir, { withFileTypes: true });
 		const videoEntries = entries.filter(
-			(e) => e.isFile() && VIDEO_EXTS.has(path.extname(e.name).toLowerCase())
+			(e) =>
+				e.isFile() &&
+				!e.name.startsWith('.') &&
+				PREVIEW_VIDEO_EXTENSIONS.has(path.extname(e.name).toLowerCase())
 		);
-		const stats = await Promise.all(
+		const settled = await Promise.allSettled(
 			videoEntries.map(async (entry) => {
 				const stat = await fs.stat(path.join(dir, entry.name));
 				return {
@@ -25,11 +40,15 @@ export async function GET() {
 				};
 			})
 		);
-		files.push(...stats);
+		const files: PreviewFileInfo[] = [];
+		for (const res of settled) {
+			if (res.status === 'fulfilled') files.push(res.value);
+		}
 		files.sort((a, b) => a.filename.localeCompare(b.filename));
+		dirCache = { dir, mtimeMs: dirStat.mtimeMs, atMs: now, files };
+		return json({ files }, { headers: { 'Cache-Control': 'no-cache' } });
 	} catch {
-		// Directory missing or empty — return empty list cleanly
+		dirCache = null;
+		return json({ files: [] }, { headers: { 'Cache-Control': 'no-cache' } });
 	}
-
-	return json({ files });
 }
