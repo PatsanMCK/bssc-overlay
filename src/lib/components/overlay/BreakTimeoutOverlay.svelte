@@ -136,7 +136,11 @@
 						</div>
 
 						<div class="bt-note">
-							Match paused — players will resume once the countdown finishes or both sides are ready
+							{#if shown.kind === 'technical'}
+								Match paused due to a technical issue — we will resume shortly
+							{:else}
+								Match paused — players will resume once the countdown finishes or both sides are ready
+							{/if}
 						</div>
 					</div>
 				</div>
