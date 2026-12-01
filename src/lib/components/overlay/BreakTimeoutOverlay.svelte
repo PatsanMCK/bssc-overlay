@@ -19,10 +19,18 @@
 		timers.push(setTimeout(fn, ms));
 	}
 
-	// Only tick clock while a timeout is active or animating out
+	function isBreakLive(t: BreakTimeoutState | null | undefined, now: number): boolean {
+		if (!t || !t.active) return false;
+		if (t.kind === 'technical' || t.endsAtMs == null) return true;
+		return t.endsAtMs > now;
+	}
+
+	// Only tick clock while a timed countdown break is active or animating out
 	$effect(() => {
-		const isLive = Boolean(timeout?.active && timeout?.endsAtMs);
-		if (!isLive && !shown) return;
+		const needsClock =
+			Boolean(timeout?.active && timeout.kind !== 'technical' && timeout.endsAtMs != null) ||
+			Boolean(shown && shown.kind !== 'technical' && shown.endsAtMs != null);
+		if (!needsClock) return;
 		nowMs = Date.now();
 		const tick = setInterval(() => {
 			nowMs = Date.now();
@@ -32,10 +40,7 @@
 
 	// Manage line -> open -> closing curtain lifecycle
 	$effect(() => {
-		const target =
-			timeout && timeout.active && timeout.endsAtMs && timeout.endsAtMs > nowMs
-				? timeout
-				: null;
+		const target = isBreakLive(timeout, nowMs) ? timeout! : null;
 
 		if (target && target.guid !== shown?.guid) {
 			clearTimers();
@@ -76,18 +81,20 @@
 		clearTimers();
 	});
 
+	const hasTimer = $derived(Boolean(shown && shown.kind !== 'technical' && shown.endsAtMs != null));
+
 	const remainingSec = $derived(
-		shown?.endsAtMs ? Math.max(0, Math.ceil((shown.endsAtMs - nowMs) / 1000)) : 0
+		hasTimer && shown?.endsAtMs ? Math.max(0, Math.ceil((shown.endsAtMs - nowMs) / 1000)) : 0
 	);
 
 	const progressRatio = $derived.by(() => {
-		if (!shown?.endsAtMs) return 0;
+		if (!hasTimer || !shown?.endsAtMs) return 1;
 		const totalMs = Math.max(1000, (shown.durationSeconds || 300) * 1000);
 		const leftMs = Math.max(0, shown.endsAtMs - nowMs);
 		return Math.max(0, Math.min(1, leftMs / totalMs));
 	});
 
-	const isUrgent = $derived(phase === 'open' && remainingSec > 0 && remainingSec <= 10);
+	const isUrgent = $derived(hasTimer && phase === 'open' && remainingSec > 0 && remainingSec <= 10);
 </script>
 
 {#if shown && phase !== 'hidden'}
@@ -145,10 +152,16 @@
 					</div>
 				</div>
 
-				<div class="bt-clock">
-					<span class="bt-clock-label display">RESUMES IN</span>
-					<div class="bt-clock-digits display tabular">{formatDuration(remainingSec)}</div>
-				</div>
+				{#if hasTimer}
+					<div class="bt-clock">
+						<span class="bt-clock-label display">RESUMES IN</span>
+						<div class="bt-clock-digits display tabular">{formatDuration(remainingSec)}</div>
+					</div>
+				{:else}
+					<div class="bt-standby">
+						<span class="bt-standby-label display">STAND BY</span>
+					</div>
+				{/if}
 			</div>
 
 			<div class="bt-progress-track">
@@ -362,6 +375,21 @@
 		color: #ffffff;
 		min-width: 310px;
 		text-align: right;
+	}
+
+	.bt-standby {
+		display: flex;
+		align-items: center;
+		flex-shrink: 0;
+		padding-left: 36px;
+		border-left: 2px solid rgba(255, 255, 255, 0.24);
+	}
+
+	.bt-standby-label {
+		font-size: 32px;
+		font-weight: 900;
+		letter-spacing: 0.12em;
+		color: #ffffff;
 	}
 
 	.bt-root.urgent .bt-clock-digits {

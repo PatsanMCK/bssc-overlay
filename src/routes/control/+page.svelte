@@ -605,11 +605,18 @@
 		return () => clearInterval(tick);
 	});
 
+	const breakIsIndefinite = $derived(
+		sync.state.breakTimeout.active &&
+			(sync.state.breakTimeout.kind === 'technical' || sync.state.breakTimeout.endsAtMs == null)
+	);
+
 	const breakRemainingSec = $derived.by(() => {
 		const bt = sync.state.breakTimeout;
-		if (!bt.active || !bt.endsAtMs) return 0;
+		if (!bt.active || bt.kind === 'technical' || !bt.endsAtMs) return 0;
 		return Math.max(0, Math.ceil((bt.endsAtMs - breakClockNow) / 1000));
 	});
+
+	const breakIsActive = $derived(breakIsIndefinite || breakRemainingSec > 0);
 
 	async function startBreakTimeout(
 		kind: 'team' | 'technical',
@@ -619,20 +626,37 @@
 		if (breakBusy) return;
 		breakBusy = true;
 		breakStatusHint = '';
-		const dur = Math.max(15, Math.min(3600, Math.round(durationSeconds || 300)));
-		const label =
-			kind === 'technical'
-				? 'Technical Break'
-				: slot === 'p1'
-					? sync.state.p1.name
-					: slot === 'p2'
-						? sync.state.p2.name
-						: 'Team Break';
 
 		try {
+			const now = Date.now();
+			if (kind === 'technical') {
+				sync.update((d) => {
+					d.breakTimeout = {
+						active: true,
+						guid: `local-tech-${now}`,
+						kind: 'technical',
+						callerSlot: null,
+						callerName: 'Technical Break',
+						callerAvatar: DEFAULT_FALLBACK_AVATAR,
+						durationSeconds: 0,
+						startedAtMs: now,
+						endsAtMs: null,
+						source: 'manual',
+						calledByName: 'Operator'
+					};
+				});
+				breakStatusHint = 'Local technical break (no timer, not synced to BeatKhana!)';
+				notify('Started Technical Break (no timer)');
+				return;
+			}
+
+			const dur = Math.max(15, Math.min(3600, Math.round(durationSeconds || 300)));
+			const label =
+				slot === 'p1' ? sync.state.p1.name : slot === 'p2' ? sync.state.p2.name : 'Team Break';
+
 			if (sync.state.beatkhana.enabled && bkBridge.hasLiveMatch) {
 				const bkRes = await bkBridge.callTimeout({
-					kind,
+					kind: 'team',
 					slot,
 					durationSeconds: dur,
 					override: true
@@ -647,14 +671,13 @@
 				breakStatusHint = 'Local overlay break (connect BeatKhana! for remote sync)';
 			}
 
-			const now = Date.now();
 			const callerPlayer = slot === 'p1' ? sync.state.p1 : slot === 'p2' ? sync.state.p2 : null;
 			sync.update((d) => {
 				d.breakTimeout = {
 					active: true,
 					guid: `local-${now}`,
-					kind,
-					callerSlot: kind === 'team' ? slot : null,
+					kind: 'team',
+					callerSlot: slot,
 					callerName: label,
 					callerAvatar: callerPlayer?.avatarUrl ?? DEFAULT_FALLBACK_AVATAR,
 					durationSeconds: dur,
@@ -2660,11 +2683,15 @@
 					<option value="cut">Instant Cut</option>
 				</select>
 			</label>
-			{#if breakRemainingSec > 0}
+			{#if breakIsActive}
 				<div class="live-break-pill tabular">
 					<span class="lbp-dot"></span>
 					<span class="lbp-text">
-						BREAK {formatDuration(breakRemainingSec)} ({sync.state.breakTimeout.callerName})
+						{#if breakIsIndefinite}
+							TECHNICAL BREAK
+						{:else}
+							BREAK {formatDuration(breakRemainingSec)} ({sync.state.breakTimeout.callerName})
+						{/if}
 					</span>
 					<button class="btn danger small" disabled={breakBusy} onclick={endBreakTimeout}>
 						End Break
@@ -3479,21 +3506,28 @@
 									disabled={breakBusy}
 									onclick={() => startBreakTimeout('technical', null)}
 								>
-									Technical Break ({formatDuration(breakDurationSec)})
+									Technical Break (No Timer)
 								</button>
 							</div>
 
-							{#if breakRemainingSec > 0}
+							{#if breakIsActive}
 								<div class="ops-active-break tabular">
 									<div class="ops-active-meta">
-										<span class="ops-active-clock display">{formatDuration(breakRemainingSec)}</span>
-										<span>
-											Active: <strong>{sync.state.breakTimeout.callerName}</strong>
-											({sync.state.breakTimeout.source === 'beatkhana' ? 'BeatKhana!' : 'Manual'})
-										</span>
+										{#if breakIsIndefinite}
+											<span class="ops-active-clock display">STAND BY</span>
+											<span>Active: <strong>Technical Break</strong> (Local, no timer)</span>
+										{:else}
+											<span class="ops-active-clock display">{formatDuration(breakRemainingSec)}</span>
+											<span>
+												Active: <strong>{sync.state.breakTimeout.callerName}</strong>
+												({sync.state.breakTimeout.source === 'beatkhana' ? 'BeatKhana!' : 'Manual'})
+											</span>
+										{/if}
 									</div>
 									<div class="ops-active-btns">
-										<button class="btn small" onclick={() => extendBreakTimeout(60)}>+1:00</button>
+										{#if !breakIsIndefinite}
+											<button class="btn small" onclick={() => extendBreakTimeout(60)}>+1:00</button>
+										{/if}
 										<button
 											class="btn danger small"
 											disabled={breakBusy}

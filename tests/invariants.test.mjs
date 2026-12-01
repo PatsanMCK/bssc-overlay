@@ -478,5 +478,46 @@ describe('BeatKhana replay count, replay call event, and break/timeout invariant
 		});
 		assert.equal(state.breakTimeout.active, false);
 		assert.equal(state.breakTimeout.guid, null);
+
+		// Local open-ended technical break is NOT synced from or cleared by BeatKhana updates
+		state.breakTimeout = {
+			active: true,
+			guid: 'local-tech-1',
+			kind: 'technical',
+			callerSlot: null,
+			callerName: 'Technical Break',
+			callerAvatar: '/saba-mark-white.png',
+			durationSeconds: 0,
+			startedAtMs: Date.now(),
+			endsAtMs: null,
+			source: 'manual',
+			calledByName: 'Operator'
+		};
+		applyBeatKhanaOverlayToState(state, {
+			match: baseMatch,
+			detail: {
+				operations: {
+					serverTime: nowIso,
+					timeout: {
+						guid: 'bk-tech-ignored',
+						kind: 'technical',
+						teamGuid: null,
+						durationSeconds: 300,
+						startedAt: nowIso,
+						endsAt: endsIso
+					}
+				}
+			}
+		});
+		assert.equal(state.breakTimeout.active, true);
+		assert.equal(state.breakTimeout.guid, 'local-tech-1');
+		assert.equal(state.breakTimeout.endsAtMs, null);
+
+		applyBeatKhanaOverlayToState(state, {
+			match: baseMatch,
+			detail: { operations: { serverTime: nowIso, timeout: null } }
+		});
+		assert.equal(state.breakTimeout.active, true);
+		assert.equal(state.breakTimeout.guid, 'local-tech-1');
 	});
 });

@@ -1289,7 +1289,7 @@ export function applyBeatKhanaOverlayToState(
 		draft.draftFlow.bkReplaySignature = null;
 	}
 
-	// BeatKhana! Break / Timeout sync (operations.timeout + serverTime clock-skew correction)
+	// BeatKhana! Team Break / Timeout sync (technical breaks remain local-only without a timer)
 	const bkTimeout = operations?.timeout ?? match?.timeout ?? null;
 	const serverTimeRaw =
 		operations?.serverTime ?? bkPayload?.detail?.serverTime ?? bkPayload?.serverTime ?? null;
@@ -1299,12 +1299,20 @@ export function applyBeatKhanaOverlayToState(
 	const parsedEndsAtMs = bkTimeout?.endsAt
 		? Date.parse(String(bkTimeout.endsAt)) + clockOffsetMs
 		: Number.NaN;
+	const isLocalTechnicalBreak =
+		draft.breakTimeout.active &&
+		draft.breakTimeout.source === 'manual' &&
+		draft.breakTimeout.kind === 'technical';
 
-	if (bkTimeout && Number.isFinite(parsedEndsAtMs) && parsedEndsAtMs > nowMs) {
-		const kind: 'team' | 'technical' =
-			bkTimeout.kind === 'technical' ? 'technical' : 'team';
+	if (
+		bkTimeout &&
+		bkTimeout.kind !== 'technical' &&
+		Number.isFinite(parsedEndsAtMs) &&
+		parsedEndsAtMs > nowMs &&
+		!isLocalTechnicalBreak
+	) {
 		let callerSlot: PlayerSlot | null = null;
-		if (kind === 'team' && bkTimeout.teamGuid) {
+		if (bkTimeout.teamGuid) {
 			const tGuid = String(bkTimeout.teamGuid);
 			if (team1Guid && tGuid === team1Guid) callerSlot = 'p1';
 			else if (team2Guid && tGuid === team2Guid) callerSlot = 'p2';
@@ -1323,10 +1331,9 @@ export function applyBeatKhanaOverlayToState(
 		draft.breakTimeout = {
 			active: true,
 			guid,
-			kind,
+			kind: 'team',
 			callerSlot,
-			callerName:
-				callerPlayer?.name ?? (kind === 'technical' ? 'Technical Break' : 'Team Break'),
+			callerName: callerPlayer?.name ?? 'Team Break',
 			callerAvatar: callerPlayer?.avatarUrl ?? DEFAULT_FALLBACK_AVATAR,
 			durationSeconds,
 			startedAtMs: Number.isFinite(parsedStartedMs)
@@ -1341,7 +1348,7 @@ export function applyBeatKhanaOverlayToState(
 		(operations && 'timeout' in operations && !bkTimeout) ||
 		bkNotice?.kind === 'timeoutEnded'
 	) {
-		if (draft.breakTimeout.source === 'beatkhana' || draft.draftFlow.bkTimeoutGuid) {
+		if (draft.breakTimeout.source === 'beatkhana') {
 			draft.breakTimeout.active = false;
 			draft.breakTimeout.guid = null;
 			draft.breakTimeout.endsAtMs = null;
