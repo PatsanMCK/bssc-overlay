@@ -13,3 +13,4 @@ overlay.state.json
 static/previews/*.mp4
 static/previews/*.webm
 static/previews/*.mov
+AGENTS.md
