@@ -100,6 +100,7 @@ export function shallowStringArrayEqual(a, b) {
 export async function fetchWithTimeout(url, init = {}, timeoutMs = 10_000, fetcher = fetch) {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(new Error(`Request timed out after ${timeoutMs}ms`)), timeoutMs);
+	timer.unref?.();
 	const parentSignal = init?.signal;
 	const onParentAbort = () => controller.abort(parentSignal?.reason);
 	if (parentSignal) {

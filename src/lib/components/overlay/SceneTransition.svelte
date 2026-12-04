@@ -231,4 +231,14 @@
 		42%, 58% { transform: translateX(-60px); }
 		100% { transform: translateX(2050px); }
 	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.blade-top,
+		.blade-bottom,
+		.sweep-band,
+		.stinger-emblem,
+		.shutter-panel {
+			animation-duration: 1ms !important;
+		}
+	}
 </style>

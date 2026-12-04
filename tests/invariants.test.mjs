@@ -1,37 +1,8 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import { registerHooks } from 'node:module';
-import path from 'node:path';
 import { describe, it } from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { registerSvelteKitLibHooks } from './prop.mjs';
 
-const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SRC_LIB_DIR = path.join(ROOT_DIR, 'src', 'lib');
-
-// Resolve SvelteKit `$lib/...` and extensionless `.ts` imports natively in Node
-registerHooks({
-	resolve(specifier, context, nextResolve) {
-		const tryFile = (basePath) => {
-			for (const candidate of [basePath, `${basePath}.ts`, `${basePath}.mjs`, `${basePath}.js`]) {
-				if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-					return { url: pathToFileURL(candidate).href, shortCircuit: true };
-				}
-			}
-			return null;
-		};
-
-		if (specifier.startsWith('$lib/')) {
-			const hit = tryFile(path.join(SRC_LIB_DIR, specifier.slice(5)));
-			if (hit) return hit;
-		}
-		if ((specifier.startsWith('./') || specifier.startsWith('../')) && context.parentURL?.startsWith('file:')) {
-			const parentDir = path.dirname(fileURLToPath(context.parentURL));
-			const hit = tryFile(path.resolve(parentDir, specifier));
-			if (hit) return hit;
-		}
-		return nextResolve(specifier, context);
-	}
-});
+registerSvelteKitLibHooks();
 
 const {
 	isRollBotMessage,

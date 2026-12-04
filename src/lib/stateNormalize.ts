@@ -1,205 +1,399 @@
 import { VALID_CORNER_POSITIONS, normalizeCornerLayouts } from './cornerLayout';
 import { cloneQualifiersMaps, createDefaultState } from './defaultState';
 import { SPOTIFY_OVERLAY_SCENES } from './spotify';
-import type { OverlayState, SceneId } from './types';
+import type {
+	DraftActionType,
+	DraftStatus,
+	LivePlayerTelemetry,
+	MapPlayerResult,
+	OverlayState,
+	PlayedMapResult,
+	PlayerInfo,
+	PlayerSlot,
+	PoolMap,
+	SceneId,
+	TransitionStyle
+} from './types';
 
-const VALID_SCENES = new Set<SceneId>([
-	'waiting',
-	'picksbans',
-	'preview',
-	'gameplay',
-	'mapend',
-	'matchend',
-	'casters'
-]);
+export const VALID_SCENES_LIST: readonly SceneId[] = SPOTIFY_OVERLAY_SCENES;
+const VALID_SCENES = new Set<string>(VALID_SCENES_LIST);
+const VALID_TRANSITIONS = new Set<string>(['stinger', 'shutter', 'cut']);
+const VALID_DIFFS = new Set<string>(['Easy', 'Normal', 'Hard', 'Expert', 'ExpertPlus']);
+const VALID_STATUS = new Set<string>(['available', 'picked', 'banned', 'tiebreaker']);
+const VALID_ACTIONS = new Set<string>(['protect', 'ban', 'pick', 'tiebreaker']);
+const VALID_CORNERS = new Set<string>(VALID_CORNER_POSITIONS);
 
 const BASE_TEMPLATE = createDefaultState();
+const BASE_MAP = BASE_TEMPLATE.maps[0];
 
-function normalizePlayerSlot(
-	raw: Partial<OverlayState['p1']> | undefined,
-	basePlayer: OverlayState['p1']
-): OverlayState['p1'] {
-	const replaysMax =
-		typeof raw?.replaysMax === 'number' && Number.isFinite(raw.replaysMax)
-			? Math.max(1, Math.floor(raw.replaysMax))
-			: basePlayer.replaysMax;
-	const rawRemaining =
-		typeof raw?.replaysRemaining === 'number' && Number.isFinite(raw.replaysRemaining)
-			? Math.max(0, Math.floor(raw.replaysRemaining))
-			: basePlayer.replaysRemaining;
+const asStr = (v: unknown, fb: string): string => (typeof v === 'string' ? v : fb);
+const asBool = (v: unknown, fb: boolean): boolean => (typeof v === 'boolean' ? v : fb);
+const asNum = (v: unknown, fb: number, min = -Infinity, max = Infinity): number =>
+	typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fb;
+const asInt = (v: unknown, fb: number, min = -Infinity, max = Infinity): number =>
+	Math.floor(asNum(v, fb, min, max));
+const asSlot = (v: unknown): PlayerSlot | null => (v === 'p1' || v === 'p2' ? v : null);
+const isObj = (v: unknown): v is Record<string, any> =>
+	Boolean(v && typeof v === 'object' && !Array.isArray(v));
+const EMPTY_OBJ: Record<string, any> = Object.freeze({});
+const asObj = (v: unknown): Record<string, any> => (isObj(v) ? v : EMPTY_OBJ);
+
+function asStrArray(v: unknown, fb?: readonly string[]): string[] {
+	if (!Array.isArray(v)) return fb ? [...fb] : [];
+	const out: string[] = [];
+	for (let i = 0; i < v.length; i++) {
+		if (typeof v[i] === 'string' && v[i].length > 0) out.push(v[i]);
+	}
+	return out;
+}
+
+function normalizePlayerSlot(raw: unknown, base: PlayerInfo): PlayerInfo {
+	if (!isObj(raw)) return { ...base, platformIds: [...(base.platformIds ?? [])] };
+	const replaysMax = asInt(raw.replaysMax, base.replaysMax, 1);
+	const rawRemaining = asInt(raw.replaysRemaining, base.replaysRemaining, 0);
 	return {
-		...basePlayer,
-		...(raw ?? {}),
+		id: asStr(raw.id, base.id),
+		scoresaberId: typeof raw.scoresaberId === 'number' ? String(raw.scoresaberId) : asStr(raw.scoresaberId, base.scoresaberId),
+		platformIds: Array.isArray(raw.platformIds) ? asStrArray(raw.platformIds) : [...(base.platformIds ?? [])],
+		...(Array.isArray(raw.discordIds) ? { discordIds: asStrArray(raw.discordIds) } : {}),
+		...(Array.isArray(raw.discordNames) ? { discordNames: asStrArray(raw.discordNames) } : {}),
+		source: raw.source === 'beatleader' ? 'beatleader' : 'scoresaber',
+		name: asStr(raw.name, base.name),
+		avatarUrl: asStr(raw.avatarUrl, base.avatarUrl),
+		country: asStr(raw.country, base.country),
+		globalRank: asInt(raw.globalRank, base.globalRank, 0),
+		countryRank: asInt(raw.countryRank, base.countryRank, 0),
+		pp: asNum(raw.pp, base.pp, 0),
+		seed: asInt(raw.seed, base.seed, 0),
+		score: asInt(raw.score, base.score, 0),
 		replaysMax,
 		replaysRemaining: Math.min(rawRemaining, replaysMax)
 	};
 }
 
-export function normalizeState(parsed: Partial<OverlayState>): OverlayState {
+function normalizePoolMap(raw: Record<string, any>, idx: number): PoolMap {
+	const diff = VALID_DIFFS.has(raw.difficulty) ? (raw.difficulty as PoolMap['difficulty']) : 'ExpertPlus';
+	const status = VALID_STATUS.has(raw.status) ? (raw.status as DraftStatus) : 'available';
+	return {
+		id: asStr(raw.id, `map-${idx}`),
+		hash: asStr(raw.hash, ''),
+		key: asStr(raw.key, '—'),
+		songName: asStr(raw.songName, 'Unknown Map'),
+		songSubName: asStr(raw.songSubName, ''),
+		songAuthorName: asStr(raw.songAuthorName, ''),
+		levelAuthorName: asStr(raw.levelAuthorName, ''),
+		coverUrl: asStr(raw.coverUrl, BASE_MAP.coverUrl),
+		characteristic: asStr(raw.characteristic, 'Standard'),
+		difficulty: diff,
+		modifiers: asStrArray(raw.modifiers),
+		bpm: asNum(raw.bpm, 0, 0),
+		duration: asNum(raw.duration, 0, 0),
+		njs: asNum(raw.njs, 0, 0),
+		nps: asNum(raw.nps, 0, 0),
+		notes: asInt(raw.notes, 0, 0),
+		stars: typeof raw.stars === 'number' && Number.isFinite(raw.stars) ? raw.stars : null,
+		status,
+		actionedBy: asSlot(raw.actionedBy),
+		pickOrder: typeof raw.pickOrder === 'number' && Number.isFinite(raw.pickOrder) ? Math.floor(raw.pickOrder) : null,
+		protectedBy: asSlot(raw.protectedBy),
+		winner: asSlot(raw.winner),
+		previewFile: typeof raw.previewFile === 'string' && raw.previewFile ? raw.previewFile : null
+	};
+}
+
+function normalizeMapPlayerResult(raw: unknown, fb: MapPlayerResult): MapPlayerResult {
+	if (!isObj(raw)) return { ...fb };
+	return {
+		accuracy: asNum(raw.accuracy, fb.accuracy, 0, 100),
+		score: asInt(raw.score, fb.score, 0),
+		misses: asInt(raw.misses, fb.misses, 0),
+		badCuts: asInt(raw.badCuts, fb.badCuts, 0),
+		fullCombo: asBool(raw.fullCombo, fb.fullCombo)
+	};
+}
+
+function normalizePlayedResult(raw: unknown, base: PlayedMapResult, clearScores = false): PlayedMapResult {
+	const zero: MapPlayerResult = { accuracy: 0, score: 0, misses: 0, badCuts: 0, fullCombo: false };
+	if (!isObj(raw)) {
+		return {
+			...base,
+			modifiers: [],
+			p1: clearScores ? { ...zero } : { ...base.p1 },
+			p2: clearScores ? { ...zero } : { ...base.p2 }
+		};
+	}
+	const pickedBy = raw.pickedBy === 'p1' || raw.pickedBy === 'p2' || raw.pickedBy === 'tb' ? raw.pickedBy : null;
+	const winner = raw.winner === 'p1' || raw.winner === 'p2' || raw.winner === 'draw' ? raw.winner : null;
+	return {
+		mapId: asStr(raw.mapId, base.mapId),
+		mapName: asStr(raw.mapName, base.mapName),
+		songAuthorName: asStr(raw.songAuthorName, base.songAuthorName),
+		levelAuthorName: asStr(raw.levelAuthorName, base.levelAuthorName),
+		difficulty: VALID_DIFFS.has(raw.difficulty) ? raw.difficulty : base.difficulty,
+		modifiers: asStrArray(raw.modifiers),
+		coverUrl: asStr(raw.coverUrl, base.coverUrl),
+		key: asStr(raw.key, base.key),
+		pickedBy,
+		p1: normalizeMapPlayerResult(raw.p1, clearScores ? zero : base.p1),
+		p2: normalizeMapPlayerResult(raw.p2, clearScores ? zero : base.p2),
+		winner
+	};
+}
+
+function normalizeTelemetry(raw: unknown, base: LivePlayerTelemetry): LivePlayerTelemetry {
+	if (!isObj(raw)) return { ...base };
+	const out: LivePlayerTelemetry = {
+		accuracy: asNum(raw.accuracy, 0, 0, 100),
+		score: asInt(raw.score, 0, 0),
+		combo: asInt(raw.combo, 0, 0),
+		notesMissed: asInt(raw.notesMissed, 0, 0),
+		badCuts: asInt(raw.badCuts, 0, 0),
+		wallHits: asInt(raw.wallHits, 0, 0),
+		bombHits: asInt(raw.bombHits, 0, 0)
+	};
+	if (typeof raw.songPosition === 'number' && Number.isFinite(raw.songPosition) && raw.songPosition >= 0) out.songPosition = raw.songPosition;
+	if (typeof raw.scoreWithModifiers === 'number' && Number.isFinite(raw.scoreWithModifiers) && raw.scoreWithModifiers >= 0) out.scoreWithModifiers = Math.floor(raw.scoreWithModifiers);
+	if (typeof raw.maxScore === 'number' && Number.isFinite(raw.maxScore) && raw.maxScore >= 0) out.maxScore = Math.floor(raw.maxScore);
+	if (typeof raw.maxScoreWithModifiers === 'number' && Number.isFinite(raw.maxScoreWithModifiers) && raw.maxScoreWithModifiers >= 0) out.maxScoreWithModifiers = Math.floor(raw.maxScoreWithModifiers);
+	if (typeof raw.maxCombo === 'number' && Number.isFinite(raw.maxCombo) && raw.maxCombo >= 0) out.maxCombo = Math.floor(raw.maxCombo);
+	if (typeof raw.playerHealth === 'number' && Number.isFinite(raw.playerHealth)) out.playerHealth = Math.max(0, Math.min(1, raw.playerHealth));
+	return out;
+}
+
+export function normalizeState(parsed: Partial<OverlayState> | null | undefined): OverlayState {
+	const p = asObj(parsed);
 	const base = BASE_TEMPLATE;
-	const maps = Array.isArray(parsed.maps)
-		? parsed.maps
-				.filter((m): m is OverlayState['maps'][number] => Boolean(m && typeof m === 'object'))
-				.map((m) => ({
-					...m,
-					modifiers: Array.isArray(m.modifiers) ? [...m.modifiers] : []
-				}))
-		: cloneQualifiersMaps();
 
-	const baseResult = base.mapEnd.currentResult;
-	const rawResult = parsed.mapEnd?.currentResult;
+	let maps: PoolMap[];
+	if (Array.isArray(p.maps)) {
+		maps = [];
+		for (let i = 0; i < p.maps.length; i++) {
+			if (isObj(p.maps[i])) maps.push(normalizePoolMap(p.maps[i], maps.length));
+		}
+	} else {
+		maps = cloneQualifiersMaps();
+	}
+
 	const validScene: SceneId =
-		parsed.scene && VALID_SCENES.has(parsed.scene) ? parsed.scene : base.scene;
-	const bestOf =
-		typeof parsed.bestOf === 'number' && Number.isFinite(parsed.bestOf) && parsed.bestOf >= 1
-			? Math.floor(parsed.bestOf)
-			: base.bestOf;
+		typeof p.scene === 'string' && VALID_SCENES.has(p.scene) ? (p.scene as SceneId) : base.scene;
+	const validTransition: TransitionStyle =
+		typeof p.transition === 'string' && VALID_TRANSITIONS.has(p.transition)
+			? (p.transition as TransitionStyle)
+			: base.transition;
 
-	const rawSpotifyPos = parsed.spotify?.cornerPosition;
-	const spotifyFallbackPos =
-		rawSpotifyPos && VALID_CORNER_POSITIONS.includes(rawSpotifyPos)
-			? rawSpotifyPos
+	const rawSp = asObj(p.spotify);
+	const spotifyFallbackPos: OverlayState['spotify']['cornerPosition'] =
+		typeof rawSp.cornerPosition === 'string' && VALID_CORNERS.has(rawSp.cornerPosition)
+			? (rawSp.cornerPosition as OverlayState['spotify']['cornerPosition'])
 			: base.spotify.cornerPosition;
 
+	const rawBt = asObj(p.breakTimeout);
+	const rawWait = asObj(p.waiting);
+	const rawCd = asObj(rawWait.countdown);
+	const rawPv = asObj(p.preview);
+	const rawMe = asObj(p.mapEnd);
+	const rawBk = asObj(p.beatkhana);
+	const rawGp = asObj(p.gameplay);
+	const rawRp = asObj(rawGp.replay);
+	const rawDf = isObj(p.draftFlow) ? p.draftFlow : null;
+	const rawCas = asObj(p.casters);
+
+	const steps =
+		rawDf && Array.isArray(rawDf.steps)
+			? rawDf.steps
+					.filter((s: unknown): s is Record<string, any> => isObj(s) && VALID_ACTIONS.has(s.action))
+					.map((s) => ({
+						action: s.action as DraftActionType,
+						actor: s.action === 'tiebreaker' ? null : asSlot(s.actor)
+					}))
+			: base.draftFlow.steps.map((s) => ({ ...s }));
+
+	const history: OverlayState['mapEnd']['history'] = [];
+	if (Array.isArray(rawMe.history)) {
+		for (let i = 0; i < rawMe.history.length; i++) {
+			if (isObj(rawMe.history[i])) {
+				history.push(normalizePlayedResult(rawMe.history[i], base.mapEnd.currentResult, true));
+			}
+		}
+	}
+
 	return {
-		...base,
-		...parsed,
+		version: 1,
+		tournamentName: asStr(p.tournamentName, base.tournamentName),
+		tournamentShort: asStr(p.tournamentShort, base.tournamentShort),
+		roundName: asStr(p.roundName, base.roundName),
+		bestOf: asInt(p.bestOf, base.bestOf, 1),
 		scene: validScene,
-		bestOf,
-		p1: normalizePlayerSlot(parsed.p1, base.p1),
-		p2: normalizePlayerSlot(parsed.p2, base.p2),
-		lastReplayCallEvent: parsed.lastReplayCallEvent ?? base.lastReplayCallEvent,
+		transition: validTransition,
+		sceneSeq: asInt(p.sceneSeq, base.sceneSeq, 0),
+		lastDraftEvent: isObj(p.lastDraftEvent) && typeof p.lastDraftEvent.seq === 'number' ? p.lastDraftEvent as OverlayState['lastDraftEvent'] : null,
+		lastSideSelectEvent: isObj(p.lastSideSelectEvent) && typeof p.lastSideSelectEvent.seq === 'number' ? p.lastSideSelectEvent as OverlayState['lastSideSelectEvent'] : null,
+		lastReplayCallEvent: isObj(p.lastReplayCallEvent) && typeof p.lastReplayCallEvent.seq === 'number' ? p.lastReplayCallEvent as OverlayState['lastReplayCallEvent'] : null,
 		breakTimeout: {
-			...base.breakTimeout,
-			...(parsed.breakTimeout ?? {})
+			active: asBool(rawBt.active, false),
+			guid: typeof rawBt.guid === 'string' ? rawBt.guid : null,
+			kind: rawBt.kind === 'team' ? 'team' : 'technical',
+			callerSlot: asSlot(rawBt.callerSlot),
+			callerName: asStr(rawBt.callerName, base.breakTimeout.callerName),
+			callerAvatar: asStr(rawBt.callerAvatar, base.breakTimeout.callerAvatar),
+			durationSeconds: asInt(rawBt.durationSeconds, base.breakTimeout.durationSeconds, 0),
+			startedAtMs: typeof rawBt.startedAtMs === 'number' && Number.isFinite(rawBt.startedAtMs) ? rawBt.startedAtMs : null,
+			endsAtMs: typeof rawBt.endsAtMs === 'number' && Number.isFinite(rawBt.endsAtMs) ? rawBt.endsAtMs : null,
+			source: rawBt.source === 'beatkhana' ? 'beatkhana' : 'manual',
+			calledByName: typeof rawBt.calledByName === 'string' ? rawBt.calledByName : null
 		},
+		p1: normalizePlayerSlot(p.p1, base.p1),
+		p2: normalizePlayerSlot(p.p2, base.p2),
+		poolName: asStr(p.poolName, base.poolName),
+		poolAuthor: asStr(p.poolAuthor, base.poolAuthor),
+		draftFlow: rawDf
+			? {
+					...base.draftFlow,
+					...rawDf,
+					presetId: asStr(rawDf.presetId, base.draftFlow.presetId),
+					flowName: asStr(rawDf.flowName, base.draftFlow.flowName),
+					steps,
+					currentStepIndex: asInt(rawDf.currentStepIndex, 0, 0),
+					flipped: asBool(rawDf.flipped, false),
+					autoTiebreaker: asBool(rawDf.autoTiebreaker, true),
+					history: Array.isArray(rawDf.history) ? rawDf.history.filter(isObj) as OverlayState['draftFlow']['history'] : []
+				}
+			: {
+					...base.draftFlow,
+					steps,
+					history: []
+				},
 		maps,
+		activeMapId: typeof p.activeMapId === 'string' ? p.activeMapId : p.activeMapId === null ? null : base.activeMapId,
 		waiting: {
-			...base.waiting,
-			...(parsed.waiting ?? {}),
+			headline: asStr(rawWait.headline, base.waiting.headline),
 			countdown: {
-				...base.waiting.countdown,
-				...(parsed.waiting?.countdown ?? {})
+				remainingSeconds: asInt(rawCd.remainingSeconds, base.waiting.countdown.remainingSeconds, 0),
+				running: asBool(rawCd.running, false),
+				startedAtMs: typeof rawCd.startedAtMs === 'number' && Number.isFinite(rawCd.startedAtMs) ? rawCd.startedAtMs : null,
+				targetTimeMs: typeof rawCd.targetTimeMs === 'number' && Number.isFinite(rawCd.targetTimeMs) ? rawCd.targetTimeMs : null,
+				scheduledMatchTimeMs: typeof rawCd.scheduledMatchTimeMs === 'number' && Number.isFinite(rawCd.scheduledMatchTimeMs) ? rawCd.scheduledMatchTimeMs : null,
+				label: asStr(rawCd.label, base.waiting.countdown.label)
 			}
 		},
 		preview: {
-			...base.preview,
-			...(parsed.preview ?? {})
+			mapId: typeof rawPv.mapId === 'string' ? rawPv.mapId : rawPv.mapId === null ? null : base.preview.mapId,
+			manualFile: typeof rawPv.manualFile === 'string' && rawPv.manualFile ? rawPv.manualFile : null,
+			forceBlack: asBool(rawPv.forceBlack, false),
+			playing: asBool(rawPv.playing, base.preview.playing),
+			muted: asBool(rawPv.muted, false),
+			loop: asBool(rawPv.loop, true),
+			volume: asNum(rawPv.volume, base.preview.volume, 0, 1),
+			showHud: asBool(rawPv.showHud, true),
+			blurAfterSeconds: asNum(rawPv.blurAfterSeconds, base.preview.blurAfterSeconds, 0),
+			forceShowcase: asBool(rawPv.forceShowcase, false),
+			restartToken: asInt(rawPv.restartToken, base.preview.restartToken, 0)
 		},
 		mapEnd: {
-			currentResult: rawResult
-				? {
-						...baseResult,
-						...rawResult,
-						modifiers: Array.isArray(rawResult.modifiers) ? [...rawResult.modifiers] : [],
-						p1: { ...baseResult.p1, ...(rawResult.p1 ?? {}) },
-						p2: { ...baseResult.p2, ...(rawResult.p2 ?? {}) }
-					}
-				: {
-						...baseResult,
-						modifiers: [],
-						p1: { ...baseResult.p1 },
-						p2: { ...baseResult.p2 }
-					},
-			history: Array.isArray(parsed.mapEnd?.history)
-				? parsed.mapEnd.history
-						.filter((h): h is OverlayState['mapEnd']['currentResult'] =>
-							Boolean(h && typeof h === 'object')
-						)
-						.map((h) => ({
-							...baseResult,
-							...h,
-							modifiers: Array.isArray(h.modifiers) ? [...h.modifiers] : [],
-							p1: { ...baseResult.p1, ...(h.p1 ?? {}) },
-							p2: { ...baseResult.p2, ...(h.p2 ?? {}) }
-						}))
-				: []
+			currentResult: isObj(rawMe.currentResult)
+				? normalizePlayedResult(rawMe.currentResult, base.mapEnd.currentResult)
+				: { ...base.mapEnd.currentResult, modifiers: [], p1: { ...base.mapEnd.currentResult.p1 }, p2: { ...base.mapEnd.currentResult.p2 } },
+			history
 		},
 		beatkhana: {
-			...base.beatkhana,
-			...(parsed.beatkhana ?? {})
+			enabled: asBool(rawBk.enabled, false),
+			wsUrl: asStr(rawBk.wsUrl, base.beatkhana.wsUrl),
+			apiUrl: asStr(rawBk.apiUrl, base.beatkhana.apiUrl),
+			tournamentSlug: asStr(rawBk.tournamentSlug, ''),
+			tournamentGuid: asStr(rawBk.tournamentGuid, ''),
+			overlayGuid: asStr(rawBk.overlayGuid, ''),
+			matchGuid: asStr(rawBk.matchGuid, ''),
+			oauthClientId: asStr(rawBk.oauthClientId, ''),
+			oauthClientSecret: asStr(rawBk.oauthClientSecret, ''),
+			oauthScopes: asStr(rawBk.oauthScopes, base.beatkhana.oauthScopes),
+			authToken: asStr(rawBk.authToken, ''),
+			refreshToken: asStr(rawBk.refreshToken, ''),
+			...(typeof rawBk.hasAuthToken === 'boolean' ? { hasAuthToken: rawBk.hasAuthToken } : {}),
+			...(typeof rawBk.hasRefreshToken === 'boolean' ? { hasRefreshToken: rawBk.hasRefreshToken } : {}),
+			...(typeof rawBk.hasClientSecret === 'boolean' ? { hasClientSecret: rawBk.hasClientSecret } : {}),
+			...(typeof rawBk.swapSides === 'boolean' ? { swapSides: rawBk.swapSides } : {})
 		},
 		gameplay: {
-			...base.gameplay,
-			...(parsed.gameplay ?? {}),
 			replay: {
-				...base.gameplay.replay,
-				...(parsed.gameplay?.replay ?? {})
+				enabled: asBool(rawRp.enabled, base.gameplay.replay.enabled),
+				syncKind: rawRp.syncKind === 'wait-for-all' ? 'wait-for-all' : 'slow',
+				waitSeconds: asNum(rawRp.waitSeconds, base.gameplay.replay.waitSeconds, 1, 60),
+				saber: asStr(rawRp.saber, base.gameplay.replay.saber) as OverlayState['gameplay']['replay']['saber'],
+				lights: rawRp.lights === 'full' || rawRp.lights === 'none' ? rawRp.lights : 'static',
+				masterVolume: asNum(rawRp.masterVolume, base.gameplay.replay.masterVolume, 0, 1),
+				hitsoundVolume: asNum(rawRp.hitsoundVolume, base.gameplay.replay.hitsoundVolume, 0, 1),
+				disableGameUI: asBool(rawRp.disableGameUI, base.gameplay.replay.disableGameUI),
+				hidePlatform: asBool(rawRp.hidePlatform, base.gameplay.replay.hidePlatform)
 			},
-			p1Telemetry: {
-				...base.gameplay.p1Telemetry,
-				...(parsed.gameplay?.p1Telemetry ?? {})
-			},
-			p2Telemetry: {
-				...base.gameplay.p2Telemetry,
-				...(parsed.gameplay?.p2Telemetry ?? {})
-			}
+			isReplay: asBool(rawGp.isReplay, false),
+			replaySide: rawGp.replaySide === 'left' || rawGp.replaySide === 'right' ? rawGp.replaySide : null,
+			toBeatAccuracy: asNum(rawGp.toBeatAccuracy, 0, 0, 100),
+			toBeatScore: asInt(rawGp.toBeatScore, 0, 0),
+			simulateLive: asBool(rawGp.simulateLive, false),
+			p1Telemetry: normalizeTelemetry(rawGp.p1Telemetry, base.gameplay.p1Telemetry),
+			p2Telemetry: normalizeTelemetry(rawGp.p2Telemetry, base.gameplay.p2Telemetry)
 		},
-		draftFlow:
-			parsed.draftFlow && Array.isArray(parsed.draftFlow.steps)
-				? {
-						...base.draftFlow,
-						...parsed.draftFlow,
-						steps: parsed.draftFlow.steps.map((s) => ({ ...s })),
-						history: Array.isArray(parsed.draftFlow.history) ? [...parsed.draftFlow.history] : []
-					}
-				: {
-						...base.draftFlow,
-						steps: base.draftFlow.steps.map((s) => ({ ...s })),
-						history: []
-					},
 		casters: {
-			...base.casters,
-			...(parsed.casters ?? {}),
-			cornerScenes: Array.isArray(parsed.casters?.cornerScenes)
-				? [...parsed.casters.cornerScenes]
+			headline: asStr(rawCas.headline, base.casters.headline),
+			subtitle: asStr(rawCas.subtitle, base.casters.subtitle),
+			cornerEnabled: asBool(rawCas.cornerEnabled, base.casters.cornerEnabled),
+			cornerScenes: Array.isArray(rawCas.cornerScenes)
+				? (rawCas.cornerScenes.filter((s: unknown) => typeof s === 'string' && VALID_SCENES.has(s)) as SceneId[])
 				: [...base.casters.cornerScenes],
-			excludedUserIds: Array.isArray(parsed.casters?.excludedUserIds)
-				? [...parsed.casters.excludedUserIds]
-				: [...base.casters.excludedUserIds]
+			slot1UserId: typeof rawCas.slot1UserId === 'string' && rawCas.slot1UserId ? rawCas.slot1UserId : null,
+			slot2UserId: typeof rawCas.slot2UserId === 'string' && rawCas.slot2UserId ? rawCas.slot2UserId : null,
+			excludedUserIds: asStrArray(rawCas.excludedUserIds, base.casters.excludedUserIds)
 		},
 		spotify: {
-			...base.spotify,
-			...(parsed.spotify ?? {}),
+			cornerEnabled: asBool(rawSp.cornerEnabled, base.spotify.cornerEnabled),
 			cornerPosition: spotifyFallbackPos,
 			cornerLayouts: normalizeCornerLayouts(
-				parsed.spotify?.cornerLayouts,
+				isObj(rawSp.cornerLayouts) ? rawSp.cornerLayouts : undefined,
 				SPOTIFY_OVERLAY_SCENES,
 				spotifyFallbackPos,
 				128
 			),
-			cornerScenes: Array.isArray(parsed.spotify?.cornerScenes)
-				? [...parsed.spotify.cornerScenes]
+			cornerScenes: Array.isArray(rawSp.cornerScenes)
+				? (rawSp.cornerScenes.filter((s: unknown) => typeof s === 'string' && VALID_SCENES.has(s)) as SceneId[])
 				: [...base.spotify.cornerScenes],
-			showAlbumArt:
-				typeof parsed.spotify?.showAlbumArt === 'boolean'
-					? parsed.spotify.showAlbumArt
-					: base.spotify.showAlbumArt,
-			autoPauseOnInactiveScene:
-				typeof parsed.spotify?.autoPauseOnInactiveScene === 'boolean'
-					? parsed.spotify.autoPauseOnInactiveScene
-					: base.spotify.autoPauseOnInactiveScene,
-			autoResumeOnActiveScene:
-				typeof parsed.spotify?.autoResumeOnActiveScene === 'boolean'
-					? parsed.spotify.autoResumeOnActiveScene
-					: base.spotify.autoResumeOnActiveScene
+			hideWhenPaused: asBool(rawSp.hideWhenPaused, base.spotify.hideWhenPaused),
+			showAlbumArt: asBool(rawSp.showAlbumArt, base.spotify.showAlbumArt),
+			previewSample: asBool(rawSp.previewSample, false),
+			autoPauseOnInactiveScene: asBool(rawSp.autoPauseOnInactiveScene, base.spotify.autoPauseOnInactiveScene),
+			autoResumeOnActiveScene: asBool(rawSp.autoResumeOnActiveScene, base.spotify.autoResumeOnActiveScene)
 		}
 	};
 }
 
 export function stripSecrets(next: OverlayState): OverlayState {
+	const bk = next.beatkhana;
+	const hasAuthToken =
+		Boolean(bk.authToken) || (bk.hasAuthToken === false ? false : Boolean(bk.hasAuthToken));
+	const hasRefreshToken =
+		Boolean(bk.refreshToken) ||
+		(bk.hasRefreshToken === false ? false : Boolean(bk.hasRefreshToken));
+	const hasClientSecret =
+		Boolean(bk.oauthClientSecret) ||
+		(bk.hasClientSecret === false ? false : Boolean(bk.hasClientSecret));
+
+	if (
+		!bk.authToken &&
+		!bk.refreshToken &&
+		!bk.oauthClientSecret &&
+		bk.hasAuthToken === hasAuthToken &&
+		bk.hasRefreshToken === hasRefreshToken &&
+		bk.hasClientSecret === hasClientSecret
+	) {
+		return next;
+	}
+
 	return {
 		...next,
 		beatkhana: {
-			...next.beatkhana,
-			hasAuthToken:
-				next.beatkhana.hasAuthToken === false
-					? false
-					: Boolean(next.beatkhana.authToken || next.beatkhana.hasAuthToken),
-			hasClientSecret:
-				next.beatkhana.hasClientSecret === false
-					? false
-					: Boolean(next.beatkhana.oauthClientSecret || next.beatkhana.hasClientSecret),
+			...bk,
+			hasAuthToken,
+			hasRefreshToken,
+			hasClientSecret,
 			authToken: '',
 			refreshToken: '',
 			oauthClientSecret: ''

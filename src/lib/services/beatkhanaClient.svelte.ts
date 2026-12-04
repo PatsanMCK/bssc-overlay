@@ -390,7 +390,21 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		wsStatus = 'connecting';
 		wsMessage = 'Connecting to BeatKhana! Socket.IO...';
 
-		const url = (cfg.wsUrl || 'wss://wss.beatkhana.com').replace(/\/$/, '');
+		const rawUrl = (cfg.wsUrl || 'wss://wss.beatkhana.com').trim().replace(/\/$/, '');
+		let url = rawUrl;
+		try {
+			const parsed = new URL(rawUrl);
+			if (!['ws:', 'wss:', 'http:', 'https:'].includes(parsed.protocol)) {
+				wsStatus = 'error';
+				wsMessage = 'BeatKhana! WebSocket URL must use ws://, wss://, http://, or https://';
+				return;
+			}
+			url = parsed.toString().replace(/\/$/, '');
+		} catch {
+			wsStatus = 'error';
+			wsMessage = 'Invalid BeatKhana! WebSocket URL';
+			return;
+		}
 		socket = io(url, { transports: ['websocket'] });
 
 		const runHandshake = async (gen: number) => {

@@ -4,6 +4,7 @@
 	import { createOverlaySync } from '$lib/client/sync.svelte';
 	import { prefersReducedMotion } from '$lib/format';
 	import { resolvePreviewFile } from '$lib/previewMedia';
+	import { VALID_SCENES_LIST } from '$lib/stateNormalize';
 	import type { PreviewFileInfo, SceneId, TransitionStyle } from '$lib/types';
 	import SceneTransition from '$lib/components/overlay/SceneTransition.svelte';
 	import WaitingScene from '$lib/components/overlay/WaitingScene.svelte';
@@ -20,19 +21,10 @@
 
 	const sync = createOverlaySync('overlay');
 
-	const VALID_SCENES: SceneId[] = [
-		'waiting',
-		'picksbans',
-		'preview',
-		'gameplay',
-		'mapend',
-		'matchend',
-		'casters'
-	];
 	const queryScene = page.url.searchParams.get('scene') as SceneId | null;
 	const isMonitor = page.url.searchParams.get('monitor') === '1';
 	const initialScene: SceneId =
-		queryScene && VALID_SCENES.includes(queryScene) ? queryScene : sync.state.scene;
+		queryScene && VALID_SCENES_LIST.includes(queryScene) ? queryScene : sync.state.scene;
 
 	let displayedScene = $state<SceneId>(initialScene);
 	let lastHandledSeq = $state<number>(sync.state.sceneSeq);
@@ -48,11 +40,16 @@
 	// and the upcoming map preview can warm in browser cache ahead of time
 	let availablePreviews = $state<PreviewFileInfo[]>([]);
 	let previewsLoaded = $state(false);
+	let lastPreviewsEtag = '';
 
 	async function refreshPreviews() {
 		try {
-			const res = await fetch('/api/previews');
+			const res = await fetch('/api/previews', {
+				headers: lastPreviewsEtag ? { 'If-None-Match': lastPreviewsEtag } : undefined
+			});
+			if (res.status === 304) return;
 			if (res.ok) {
+				lastPreviewsEtag = res.headers.get('etag') ?? '';
 				const data = await res.json();
 				const next: PreviewFileInfo[] = Array.isArray(data.files) ? data.files : [];
 				const prevSig = availablePreviews.map((f) => `${f.filename}:${f.url}:${f.sizeBytes}`).join('|');
@@ -160,7 +157,7 @@
 		{#if displayedScene === 'waiting'}
 			<WaitingScene state={sync.state} castersLive={sync.castersLive} />
 		{:else if displayedScene === 'picksbans'}
-			<PicksBansScene state={sync.state} castersLive={sync.castersLive} />
+			<PicksBansScene state={sync.state} castersLive={sync.castersLive} synced={sync.synced} />
 		{:else if displayedScene === 'preview'}
 			<PreviewScene
 				state={sync.state}
@@ -194,8 +191,8 @@
 
 		<SpotifyCorner settings={sync.state.spotify} live={sync.spotifyLive} scene={displayedScene} />
 
-		<SideSelectAnimation event={sync.state.lastSideSelectEvent} />
-		<ReplayCallAnimation event={sync.state.lastReplayCallEvent} />
+		<SideSelectAnimation event={sync.state.lastSideSelectEvent} synced={sync.synced} />
+		<ReplayCallAnimation event={sync.state.lastReplayCallEvent} synced={sync.synced} />
 		<SceneTransition active={transitionActive} style={transitionStyle} keySeq={transitionKey} />
 	</div>
 </div>

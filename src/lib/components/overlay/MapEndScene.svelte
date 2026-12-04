@@ -684,4 +684,10 @@
 		from { opacity: 0; transform: scale(1.18); }
 		to { opacity: 1; transform: scale(1); }
 	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.winner-stamp {
+			animation: none;
+		}
+	}
 </style>

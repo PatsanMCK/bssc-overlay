@@ -157,7 +157,11 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 				return;
 			}
 			applyIncoming(msg.state);
-			if (fromSocket) synced = true;
+			if (fromSocket) {
+				synced = true;
+			} else if (role === 'control' && !connected && synced) {
+				dirtyWhileDisconnected = true;
+			}
 		} else if (msg.type === 'casters_live' && msg.live) {
 			castersLive = msg.live as DiscordCastersLive;
 		} else if (msg.type === 'spotify_live' && msg.live) {

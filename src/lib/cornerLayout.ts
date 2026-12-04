@@ -8,29 +8,25 @@ export const VALID_CORNER_POSITIONS: CornerPosition[] = [
 	'bottom-center',
 	'bottom-right'
 ];
+const VALID_CORNER_SET = new Set<string>(VALID_CORNER_POSITIONS);
 
 export function getDefaultCornerLayoutForScene(
 	scene: SceneId,
 	position: CornerPosition,
 	castersTopOffset = 24
 ): CornerSceneLayout {
-	const isTop = position.startsWith('top-');
 	const offsetX = position.endsWith('-center') ? 0 : 28;
 	let offsetY = 24;
-
-	if (isTop) {
+	if (position.startsWith('top-')) {
 		offsetY =
 			scene === 'picksbans' || scene === 'gameplay' || scene === 'mapend' || scene === 'matchend'
 				? 142
 				: scene === 'casters'
 					? castersTopOffset
 					: 24;
-	} else {
-		if (scene === 'picksbans') offsetY = 80;
-		else if (scene === 'gameplay') offsetY = 58;
-		else if (scene === 'waiting') offsetY = 84;
-	}
-
+	} else if (scene === 'picksbans') offsetY = 80;
+	else if (scene === 'gameplay') offsetY = 58;
+	else if (scene === 'waiting') offsetY = 84;
 	return { position, offsetX, offsetY };
 }
 
@@ -40,7 +36,8 @@ export function createDefaultCornerLayoutsForScenes(
 	castersTopOffset = 24
 ): Partial<Record<SceneId, CornerSceneLayout>> {
 	const layouts: Partial<Record<SceneId, CornerSceneLayout>> = {};
-	for (const sc of scenes) {
+	for (let i = 0; i < scenes.length; i++) {
+		const sc = scenes[i];
 		layouts[sc] = getDefaultCornerLayoutForScene(sc, position, castersTopOffset);
 	}
 	return layouts;
@@ -52,17 +49,20 @@ export function normalizeCornerLayouts(
 	fallbackPos: CornerPosition,
 	castersTopOffset = 24
 ): Partial<Record<SceneId, CornerSceneLayout>> {
-	const layouts = createDefaultCornerLayoutsForScenes(scenes, fallbackPos, castersTopOffset);
-	for (const sc of scenes) {
+	const safeFallback = VALID_CORNER_SET.has(fallbackPos) ? fallbackPos : 'bottom-right';
+	const layouts: Partial<Record<SceneId, CornerSceneLayout>> = {};
+	for (let i = 0; i < scenes.length; i++) {
+		const sc = scenes[i];
 		const raw = rawLayouts?.[sc];
-		if (raw && VALID_CORNER_POSITIONS.includes(raw.position)) {
-			const def = getDefaultCornerLayoutForScene(sc, raw.position, castersTopOffset);
-			layouts[sc] = {
-				position: raw.position,
-				offsetX: Number.isFinite(raw.offsetX) ? Math.round(raw.offsetX) : def.offsetX,
-				offsetY: Number.isFinite(raw.offsetY) ? Math.round(raw.offsetY) : def.offsetY
-			};
-		}
+		const pos = raw && VALID_CORNER_SET.has(raw.position) ? raw.position : safeFallback;
+		const def = getDefaultCornerLayoutForScene(sc, pos, castersTopOffset);
+		layouts[sc] = raw && VALID_CORNER_SET.has(raw.position)
+			? {
+					position: pos,
+					offsetX: Number.isFinite(raw.offsetX) ? Math.round(raw.offsetX) : def.offsetX,
+					offsetY: Number.isFinite(raw.offsetY) ? Math.round(raw.offsetY) : def.offsetY
+				}
+			: def;
 	}
 	return layouts;
 }
@@ -76,20 +76,19 @@ export function resolveCornerLayoutForScene(
 	defaultPosition: CornerPosition,
 	castersTopOffset = 24
 ): CornerSceneLayout {
-	const fallbackPos = VALID_CORNER_POSITIONS.includes(settings.cornerPosition)
-		? settings.cornerPosition
-		: defaultPosition;
-	const fallback = getDefaultCornerLayoutForScene(scene, fallbackPos, castersTopOffset);
 	const raw = settings.cornerLayouts?.[scene];
-	if (raw && VALID_CORNER_POSITIONS.includes(raw.position)) {
-		const posDefault = getDefaultCornerLayoutForScene(scene, raw.position, castersTopOffset);
+	if (raw && VALID_CORNER_SET.has(raw.position)) {
+		const def = getDefaultCornerLayoutForScene(scene, raw.position, castersTopOffset);
 		return {
 			position: raw.position,
-			offsetX: Number.isFinite(raw.offsetX) ? Math.round(raw.offsetX) : posDefault.offsetX,
-			offsetY: Number.isFinite(raw.offsetY) ? Math.round(raw.offsetY) : posDefault.offsetY
+			offsetX: Number.isFinite(raw.offsetX) ? Math.round(raw.offsetX) : def.offsetX,
+			offsetY: Number.isFinite(raw.offsetY) ? Math.round(raw.offsetY) : def.offsetY
 		};
 	}
-	return fallback;
+	const fallbackPos = VALID_CORNER_SET.has(settings.cornerPosition)
+		? settings.cornerPosition
+		: defaultPosition;
+	return getDefaultCornerLayoutForScene(scene, fallbackPos, castersTopOffset);
 }
 
 export function getCornerAlignMode(position: CornerPosition): 'left' | 'center' | 'right' {

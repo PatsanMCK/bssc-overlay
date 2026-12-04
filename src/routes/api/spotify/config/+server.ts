@@ -5,7 +5,8 @@ import {
 	getSanitizedSpotifyConfig,
 	pollSpotifyNow,
 	suggestSpotifyRedirectUri,
-	updateSpotifyConfig
+	updateSpotifyConfig,
+	validateSpotifyRedirectUri
 } from '$lib/server/spotifyService.mjs';
 
 export const GET: RequestHandler = async ({ request, url }) => {
@@ -32,11 +33,23 @@ export const POST: RequestHandler = async ({ request, url }) => {
 			return json({ saved: true, ...(await getSanitizedSpotifyConfig(suggested)) });
 		}
 
+		let validatedRedirectUri: string | undefined;
+		if (typeof body.redirectUri === 'string') {
+			const trimmed = body.redirectUri.trim();
+			if (trimmed) {
+				const check = validateSpotifyRedirectUri(trimmed);
+				if (!check.ok) return json({ error: check.error }, { status: 400 });
+				validatedRedirectUri = check.uri;
+			} else {
+				validatedRedirectUri = '';
+			}
+		}
+
 		await updateSpotifyConfig({
 			enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
 			clientId: typeof body.clientId === 'string' ? body.clientId : undefined,
 			clientSecret: typeof body.clientSecret === 'string' ? body.clientSecret : undefined,
-			redirectUri: typeof body.redirectUri === 'string' ? body.redirectUri : undefined,
+			redirectUri: validatedRedirectUri,
 			clearSecret: Boolean(body.clearSecret)
 		});
 

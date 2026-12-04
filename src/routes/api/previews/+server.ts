@@ -4,13 +4,15 @@ import path from 'node:path';
 import { PREVIEW_VIDEO_EXTENSIONS } from '$lib/previewMedia';
 import { resolveProjectPath } from '$lib/server/security';
 import type { PreviewFileInfo } from '$lib/types';
+import type { RequestHandler } from './$types';
 
-let dirCache: { dir: string; mtimeMs: number; atMs: number; files: PreviewFileInfo[] } | null = null;
+let dirCache: { dir: string; mtimeMs: number; atMs: number; etag: string; files: PreviewFileInfo[] } | null = null;
 const DIR_CACHE_TTL_MS = 2000;
 
-export async function GET() {
+export const GET: RequestHandler = async ({ request }) => {
 	const dir = resolveProjectPath('static', 'previews');
 	const now = Date.now();
+	const inm = request.headers.get('if-none-match')?.trim() ?? '';
 
 	try {
 		const dirStat = await fs.stat(dir);
@@ -20,7 +22,10 @@ export async function GET() {
 			dirCache.mtimeMs === dirStat.mtimeMs &&
 			now - dirCache.atMs < DIR_CACHE_TTL_MS
 		) {
-			return json({ files: dirCache.files }, { headers: { 'Cache-Control': 'no-cache' } });
+			if (inm && inm === dirCache.etag) {
+				return new Response(null, { status: 304, headers: { ETag: dirCache.etag, 'Cache-Control': 'no-cache' } });
+			}
+			return json({ files: dirCache.files }, { headers: { ETag: dirCache.etag, 'Cache-Control': 'no-cache' } });
 		}
 
 		const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -45,10 +50,20 @@ export async function GET() {
 			if (res.status === 'fulfilled') files.push(res.value);
 		}
 		files.sort((a, b) => a.filename.localeCompare(b.filename));
-		dirCache = { dir, mtimeMs: dirStat.mtimeMs, atMs: now, files };
-		return json({ files }, { headers: { 'Cache-Control': 'no-cache' } });
+		const sig = files.map((f) => f.url).join('|');
+		let hash = 2166136261;
+		for (let i = 0; i < sig.length; i++) {
+			hash ^= sig.charCodeAt(i);
+			hash = Math.imul(hash, 16777619);
+		}
+		const etag = `"pv-${files.length}-${(hash >>> 0).toString(16)}"`;
+		dirCache = { dir, mtimeMs: dirStat.mtimeMs, atMs: now, etag, files };
+		if (inm && inm === etag) {
+			return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'no-cache' } });
+		}
+		return json({ files }, { headers: { ETag: etag, 'Cache-Control': 'no-cache' } });
 	} catch {
 		dirCache = null;
 		return json({ files: [] }, { headers: { 'Cache-Control': 'no-cache' } });
 	}
-}
+};

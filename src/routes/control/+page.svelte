@@ -41,10 +41,14 @@
 		DEFAULT_FALLBACK_AVATAR,
 		applyBeatKhanaOverlayToState,
 		emptyTelemetry,
+		getTeamAvatarUrl,
+		getTeamCountry,
+		getTeamDisplayName,
 		normalizeDiff,
 		parseMatchStartTimeMs,
 		resolveMatchSides,
-		resolveSideSelectRolls
+		resolveSideSelectRolls,
+		swapOverlaySides
 	} from '$lib/services/beatkhanaProcessor';
 	import type {
 		CornerPosition,
@@ -485,6 +489,10 @@
 			img.close();
 			applyAvatar(dataUrl);
 		} catch {
+			if (!file.type.startsWith('image/') || file.size > 256 * 1024) {
+				notify('Image could not be resized and exceeds 256 KB limit');
+				return;
+			}
 			const reader = new FileReader();
 			reader.onload = () => {
 				if (typeof reader.result === 'string' && !disposed) applyAvatar(reader.result);
@@ -498,58 +506,7 @@
 	function swapPlayers() {
 		++enrichSeq.p1;
 		++enrichSeq.p2;
-		const swapSlot = (s: PlayerSlot | null): PlayerSlot | null =>
-			s === 'p1' ? 'p2' : s === 'p2' ? 'p1' : null;
-		const swapResult = (r: PlayedMapResult): PlayedMapResult => ({
-			...r,
-			pickedBy: r.pickedBy === 'p1' ? 'p2' : r.pickedBy === 'p2' ? 'p1' : r.pickedBy,
-			p1: { ...r.p2 },
-			p2: { ...r.p1 },
-			winner: r.winner === 'p1' ? 'p2' : r.winner === 'p2' ? 'p1' : r.winner
-		});
-
-		updateState((d) => {
-			const prevP1 = d.p1;
-			const prevP2 = d.p2;
-			d.p1 = { ...prevP2, id: 'p1' };
-			d.p2 = { ...prevP1, id: 'p2' };
-
-			for (const m of d.maps) {
-				m.actionedBy = swapSlot(m.actionedBy);
-				m.protectedBy = swapSlot(m.protectedBy);
-				m.winner = swapSlot(m.winner);
-			}
-
-			if (d.beatkhana.enabled) d.beatkhana.swapSides = !d.beatkhana.swapSides;
-			if (d.draftFlow.presetId === 'beatkhana') {
-				d.draftFlow.flipped = false;
-				for (const st of d.draftFlow.steps) {
-					if (st.action === 'protect') st.actor = swapSlot(st.actor);
-					else break;
-				}
-			} else {
-				d.draftFlow.flipped = !d.draftFlow.flipped;
-			}
-
-			d.draftFlow.history = d.draftFlow.history.map((h) => ({
-				...h,
-				actor: swapSlot(h.actor),
-				prevActionedBy: swapSlot(h.prevActionedBy),
-				prevProtectedBy: swapSlot(h.prevProtectedBy)
-			}));
-			if (d.lastDraftEvent) d.lastDraftEvent = { ...d.lastDraftEvent, by: swapSlot(d.lastDraftEvent.by) };
-
-			d.mapEnd.currentResult = swapResult(d.mapEnd.currentResult);
-			d.mapEnd.history = d.mapEnd.history.map(swapResult);
-
-			[d.gameplay.p1Telemetry, d.gameplay.p2Telemetry] = [d.gameplay.p2Telemetry, d.gameplay.p1Telemetry];
-			if (d.gameplay.replaySide === 'left') d.gameplay.replaySide = 'right';
-			else if (d.gameplay.replaySide === 'right') d.gameplay.replaySide = 'left';
-
-			if (d.breakTimeout.active && d.breakTimeout.kind === 'team' && d.breakTimeout.callerSlot) {
-				d.breakTimeout.callerSlot = swapSlot(d.breakTimeout.callerSlot);
-			}
-		});
+		updateState(swapOverlaySides);
 
 		playerQueries = { p1: playerQueries.p2, p2: playerQueries.p1 };
 		endForm = { p1: { ...endForm.p2 }, p2: { ...endForm.p1 } };
@@ -1394,6 +1351,12 @@
 				if (poolMap && (result.winner === 'p1' || result.winner === 'p2')) poolMap.winner = result.winner;
 				if (result.winner === 'p1') d.p1.score += 1;
 				if (result.winner === 'p2') d.p2.score += 1;
+				if (d.draftFlow.awaitingMapPlay) {
+					const playedIds = new Set(d.mapEnd.history.map((h) => h.mapId));
+					if (!d.maps.some((m) => m.status === 'picked' && !playedIds.has(m.id))) {
+						d.draftFlow.awaitingMapPlay = false;
+					}
+				}
 			}
 			if (opts.switchScene) {
 				d.scene = 'mapend';
@@ -1611,26 +1574,17 @@
 		}
 	}
 
-	function dName(team: any): string {
-		const inner = team?.team ?? team;
-		return inner?.isSolo
-			? inner?.captain?.preferredName || inner?.captain?.username || inner?.name || 'TBD'
-			: inner?.name || 'TBD';
-	}
-
 	function upcomingMatchLabel(match: any): string {
 		const { side1, side2 } = resolveMatchSides(match);
-		return `${dName(side1?.team)} vs ${dName(side2?.team)}`;
+		return `${getTeamDisplayName(side1?.team, 'TBD')} vs ${getTeamDisplayName(side2?.team, 'TBD')}`;
 	}
 
 	function applyUpcomingTeam(target: PlayerInfo, side: any, name: string, fallbackSeed: number) {
 		const t = side?.team;
 		Object.assign(target, {
 			name,
-			avatarUrl:
-				(t.isSolo ? t.captain?.avatarUrl || t.imageUrl : t.imageUrl || t.captain?.avatarUrl) ||
-				DEFAULT_FALLBACK_AVATAR,
-			country: String(t.captain?.ssCountry || t.captain?.blCountry || t.captain?.country || 'XX').toUpperCase(),
+			avatarUrl: getTeamAvatarUrl(t, DEFAULT_FALLBACK_AVATAR),
+			country: getTeamCountry(t, 'XX'),
 			scoresaberId: side?.platformId ?? '',
 			platformIds: side?.platformIds ?? [],
 			source: side?.platformSource ?? 'scoresaber',
@@ -1645,8 +1599,8 @@
 	function loadUpcomingMatchIntoWaiting(match: any) {
 		const { side1, side2 } = resolveMatchSides(match);
 		if (!side1?.team || !side2?.team) return;
-		const p1Name = dName(side1.team);
-		const p2Name = dName(side2.team);
+		const p1Name = getTeamDisplayName(side1.team, 'TBD');
+		const p2Name = getTeamDisplayName(side2.team, 'TBD');
 		const scheduledMs = parseMatchStartTimeMs(match?.scheduledTime ?? match?.startTime ?? null);
 		updateState((d) => {
 			d.waiting.countdown.scheduledMatchTimeMs = scheduledMs;
@@ -3193,7 +3147,10 @@
 								value={sync.state.beatkhana.authToken}
 								oninput={(e) => {
 									const v = (e.target as HTMLInputElement).value.trim();
-									patchDebounced('bk-tok', (d) => { d.beatkhana.authToken = v; });
+									patchDebounced('bk-tok', (d) => {
+										d.beatkhana.authToken = v;
+										if (v) d.beatkhana.hasAuthToken = true;
+									});
 								}}
 							/>
 						</label>
@@ -3218,7 +3175,10 @@
 									value={sync.state.beatkhana.oauthClientSecret}
 									oninput={(e) => {
 										const v = (e.target as HTMLInputElement).value.trim();
-										patchDebounced('bk-csec', (d) => { d.beatkhana.oauthClientSecret = v; });
+										patchDebounced('bk-csec', (d) => {
+											d.beatkhana.oauthClientSecret = v;
+											if (v) d.beatkhana.hasClientSecret = true;
+										});
 									}}
 								/>
 							</label>
@@ -3250,8 +3210,8 @@
 								</button>
 							{/if}
 							{#if sync.state.beatkhana.tournamentSlug && sync.state.beatkhana.overlayGuid}
-								<a class="btn" href={`https://beatkhana.com/overlay/manage/${sync.state.beatkhana.tournamentSlug}/${sync.state.beatkhana.overlayGuid}`} target="_blank" rel="noreferrer">Open BK Overlay Manager</a>
-								<a class="btn" href={`https://beatkhana.com/coordinate/${sync.state.beatkhana.tournamentSlug}/${sync.state.beatkhana.overlayGuid}`} target="_blank" rel="noreferrer">Open BK Coordinator</a>
+								<a class="btn" href={`https://beatkhana.com/overlay/manage/${encodeURIComponent(sync.state.beatkhana.tournamentSlug)}/${encodeURIComponent(sync.state.beatkhana.overlayGuid)}`} target="_blank" rel="noreferrer">Open BK Overlay Manager</a>
+								<a class="btn" href={`https://beatkhana.com/coordinate/${encodeURIComponent(sync.state.beatkhana.tournamentSlug)}/${encodeURIComponent(sync.state.beatkhana.overlayGuid)}`} target="_blank" rel="noreferrer">Open BK Coordinator</a>
 							{/if}
 							<button class="btn" onclick={() => (showBkAdvanced = !showBkAdvanced)}>
 								{showBkAdvanced ? 'Hide Endpoints' : 'Advanced Endpoints'}

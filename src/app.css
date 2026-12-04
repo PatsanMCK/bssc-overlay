@@ -10,6 +10,7 @@
 	--ink-muted: #8c8c8c;
 	--ink-on-invert: #000000;
 	--ink-protect: #f2cf7e;
+	--ink-danger: #f08e8e;
 
 	--line-strong: #ffffff;
 	--line-bold: rgba(255, 255, 255, 0.45);
@@ -67,7 +68,6 @@ body {
 
 /* Shared overlay primitives & keyframes */
 .ov-grid-frame { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
-.ov-v-seam { position: absolute; top: 112px; bottom: 0; width: 1px; background: var(--line-subtle); }
 
 @keyframes ovFadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes ovFadeOut { from { opacity: 1; } to { opacity: 0; } }

@@ -353,4 +353,11 @@
 		from { opacity: 0; transform: translateY(16px); }
 		to { opacity: 1; transform: translateY(0); }
 	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.caster-card {
+			animation: none;
+			transition: none;
+		}
+	}
 </style>

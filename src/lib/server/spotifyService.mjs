@@ -202,8 +202,17 @@ export async function updateSpotifyConfig(patch = {}) {
 
 	const resolvedClientId =
 		typeof patch.clientId === 'string' ? patch.clientId.trim() : current.clientId;
-	const resolvedRedirectUri =
-		typeof patch.redirectUri === 'string' ? patch.redirectUri.trim() : current.redirectUri;
+	let resolvedRedirectUri = current.redirectUri;
+	if (typeof patch.redirectUri === 'string') {
+		const candidate = patch.redirectUri.trim();
+		if (candidate) {
+			const uriCheck = validateSpotifyRedirectUri(candidate);
+			if (!uriCheck.ok) throw new Error(uriCheck.error);
+			resolvedRedirectUri = uriCheck.uri;
+		} else {
+			resolvedRedirectUri = '';
+		}
+	}
 
 	const next = {
 		enabled: typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled,
@@ -687,6 +696,18 @@ export function startSpotifyPoller() {
 		});
 	}, POLL_INTERVAL_MS);
 	runtime.timer.unref?.();
+}
+
+export function stopSpotifyPoller() {
+	const runtime = getRuntime();
+	if (runtime.timer) {
+		clearInterval(runtime.timer);
+		runtime.timer = null;
+	}
+	if (runtime.sceneActionTimer) {
+		clearTimeout(runtime.sceneActionTimer);
+		runtime.sceneActionTimer = null;
+	}
 }
 
 async function sendSpotifyPlaybackCommand(action) {

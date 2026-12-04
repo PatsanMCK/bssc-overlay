@@ -22,14 +22,32 @@ export type ParsedByteRange =
  * - Open-ended ranges (`bytes=S-`) cap each 206 response to `maxOpenEndedChunk` bytes
  *   so browsers/CDNs do not stall trying to pull an entire 100 MB file on the initial probe.
  */
+function parseDigits(s: string, from: number, to: number): number {
+	if (from >= to) return -1;
+	let val = 0;
+	for (let i = from; i < to; i++) {
+		const c = s.charCodeAt(i) - 48;
+		if (c < 0 || c > 9) return -2;
+		val = val * 10 + c;
+		if (!Number.isSafeInteger(val)) return Number.MAX_SAFE_INTEGER;
+	}
+	return val;
+}
+
 export function parseByteRange(
 	rangeHeader: string | null,
 	total: number,
 	maxOpenEndedChunk = OPEN_ENDED_CHUNK_BYTES
 ): ParsedByteRange {
 	if (!rangeHeader) return { kind: 'none' };
-	const match = rangeHeader.trim().match(/^bytes=(\d*)-(\d*)$/i);
-	if (!match || (!match[1] && !match[2])) return { kind: 'none' };
+	const trimmed = rangeHeader.trim();
+	if (trimmed.length < 7 || trimmed.slice(0, 6).toLowerCase() !== 'bytes=') return { kind: 'none' };
+	const dash = trimmed.indexOf('-', 6);
+	if (dash < 0) return { kind: 'none' };
+
+	const left = parseDigits(trimmed, 6, dash);
+	const right = parseDigits(trimmed, dash + 1, trimmed.length);
+	if (left === -2 || right === -2 || (left === -1 && right === -1)) return { kind: 'none' };
 
 	if (!Number.isFinite(total) || total <= 0) return { kind: 'unsatisfiable' };
 	const safeTotal = Math.floor(total);
@@ -38,33 +56,14 @@ export function parseByteRange(
 			? Math.floor(maxOpenEndedChunk)
 			: OPEN_ENDED_CHUNK_BYTES;
 
-	let start: number;
-	let end: number;
-
-	if (!match[1] && match[2]) {
-		const suffixLen = parseInt(match[2], 10);
-		if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
-			return { kind: 'unsatisfiable' };
-		}
-		const bounded = Math.min(suffixLen, safeTotal, cap);
-		start = safeTotal - bounded;
-		end = safeTotal - 1;
-	} else {
-		start = parseInt(match[1], 10);
-		if (!Number.isFinite(start) || start < 0 || start >= safeTotal) {
-			return { kind: 'unsatisfiable' };
-		}
-		if (match[2]) {
-			const requestedEnd = parseInt(match[2], 10);
-			if (!Number.isFinite(requestedEnd)) return { kind: 'unsatisfiable' };
-			end = Math.min(requestedEnd, safeTotal - 1);
-		} else {
-			end = Math.min(safeTotal - 1, start + cap - 1);
-		}
+	if (left === -1) {
+		if (right <= 0) return { kind: 'unsatisfiable' };
+		const bounded = Math.min(right, safeTotal, cap);
+		return { kind: 'range', start: safeTotal - bounded, end: safeTotal - 1 };
 	}
-
-	if (start > end) return { kind: 'unsatisfiable' };
-	return { kind: 'range', start, end };
+	if (left >= safeTotal) return { kind: 'unsatisfiable' };
+	const end = right >= 0 ? Math.min(right, safeTotal - 1) : Math.min(safeTotal - 1, left + cap - 1);
+	return left > end ? { kind: 'unsatisfiable' } : { kind: 'range', start: left, end };
 }
 
 const stemIndexCache = new WeakMap<PreviewFileInfo[], { byName: Map<string, PreviewFileInfo>; byStem: Map<string, PreviewFileInfo> }>();

@@ -3,7 +3,7 @@
 	import { prefersReducedMotion } from '$lib/format';
 	import type { PlayerSlot, SideSelectEvent } from '$lib/types';
 
-	let { event }: { event: SideSelectEvent | null } = $props();
+	let { event, synced = true }: { event: SideSelectEvent | null; synced?: boolean } = $props();
 
 	const ROLL_DELAYS_MS = [70, 75, 85, 95, 110, 130, 155, 185, 225, 275, 330];
 	const LOCK_HOLD_MS = 2600;
@@ -15,6 +15,7 @@
 	let displayP1Roll = $state<number | null>(null);
 	let displayP2Roll = $state<number | null>(null);
 	let lastSeenSeq = untrack(() => event?.seq ?? 0);
+	let baselineSynced = untrack(() => synced);
 	let timers: ReturnType<typeof setTimeout>[] = [];
 
 	function clearAllTimers() {
@@ -27,12 +28,20 @@
 	});
 
 	$effect(() => {
+		const seq = event?.seq ?? 0;
+		if (!baselineSynced) {
+			if (synced) {
+				baselineSynced = true;
+				lastSeenSeq = seq;
+			}
+			return;
+		}
 		if (!event) {
 			lastSeenSeq = 0;
 			return;
 		}
-		if (event.seq === lastSeenSeq) return;
-		lastSeenSeq = event.seq;
+		if (seq === lastSeenSeq) return;
+		lastSeenSeq = seq;
 		clearAllTimers();
 
 		const snapshot: SideSelectEvent = { ...event };

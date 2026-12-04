@@ -426,4 +426,12 @@
 		0%, 100% { opacity: 1; }
 		50% { opacity: 0.55; }
 	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.bt-root,
+		.bt-root * {
+			animation: none !important;
+			transition: none !important;
+		}
+	}
 </style>

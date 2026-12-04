@@ -32,6 +32,7 @@ const {
 	canApplyStepToMap,
 	computeSyncedFlowStepIndex,
 	createDraftFlowFromPreset,
+	getEffectiveSteps,
 	parseBeatKhanaFlowSteps
 } = await import('../src/lib/draftFlows.ts');
 const {
@@ -44,17 +45,18 @@ const {
 	parseMatchStartTimeMs,
 	parseRealtimeScore,
 	resolveMatchSides,
-	resolveSideSelectRolls
+	resolveSideSelectRolls,
+	swapOverlaySides
 } = await import('../src/lib/services/beatkhanaProcessor.ts');
 const { isDisallowedHost, validateBeatKhanaApiUrl } = await import('../src/lib/server/security.ts');
 const { isAllowedSameOriginHeaders, parseRetryAfterSec } = await import(
 	'../src/lib/server/jsonConfigStore.mjs'
 );
-const { extractRollValue, isRollBotMessage } = await import(
+const { extractRollValue, isRollBotMessage, matchEntryToPlayer } = await import(
 	'../src/lib/server/discordRollWatcher.mjs'
 );
 const { validateSpotifyRedirectUri } = await import('../src/lib/server/spotifyService.mjs');
-const { attachOverlayWebSocket } = await import('../src/lib/server/wsBridge.mjs');
+const { attachOverlayWebSocket, sanitizeIncomingState } = await import('../src/lib/server/wsBridge.mjs');
 
 describe('Property tests: Default state, normalization & secret stripping', () => {
 	it('createDefaultState() produces fully isolated mutable copies', () => {
@@ -108,14 +110,42 @@ describe('Property tests: Default state, normalization & secret stripping', () =
 				assert.ok(Number.isInteger(out.bestOf) && out.bestOf >= 1);
 				assert.ok(out.p1.replaysMax >= 1 && out.p1.replaysRemaining >= 0 && out.p1.replaysRemaining <= out.p1.replaysMax);
 				assert.ok(out.p2.replaysMax >= 1 && out.p2.replaysRemaining >= 0 && out.p2.replaysRemaining <= out.p2.replaysMax);
-				assert.ok(out.maps.every((m) => m && typeof m === 'object' && Array.isArray(m.modifiers)));
+				assert.ok(out.maps.every((m) => m && typeof m === 'object' && typeof m.hash === 'string' && Array.isArray(m.modifiers)));
+				assert.ok(typeof out.p1.avatarUrl === 'string' && typeof out.p2.avatarUrl === 'string');
 				assert.ok(out.mapEnd.history.every((h) => h && Array.isArray(h.modifiers)));
 				assert.ok(VALID_CORNER_POSITIONS.includes(out.spotify.cornerPosition));
 			}
 		);
 	});
 
-	it('stripSecrets() clears all raw secrets while preserving explicit false flags', () => {
+	it('I1: normalizeState() is total and guarantees downstream closure (never crashes processor or control helpers)', () => {
+		forAll(
+			150,
+			0x1004,
+			(r) => ({
+				hash: r.pick([undefined, null, 123, 'abcd']),
+				avatarUrl: r.pick([undefined, null, 42, 'data:image/png;base64,AA']),
+				status: r.pick(['available', 'picked', 'banned', 'bogus', null]),
+				actionedBy: r.pick(['p1', 'p2', 'p3', null, 99])
+			}),
+			({ hash, avatarUrl, status, actionedBy }) => {
+				const st = normalizeState({
+					p1: { name: null, avatarUrl, score: 'bad', flag: 123 },
+					p2: { name: 99, avatarUrl: null, score: NaN },
+					maps: [{ id: 'm1', hash, songName: null, status, actionedBy, modifiers: 'bad' }]
+				});
+				assert.equal(typeof st.maps[0].hash, 'string');
+				assert.equal(typeof st.p1.avatarUrl, 'string');
+				assert.equal(typeof st.p2.avatarUrl, 'string');
+				// Must not throw when downstream callers inspect strings
+				st.maps[0].hash.toUpperCase();
+				st.p1.avatarUrl.startsWith('data:');
+				assert.doesNotThrow(() => applyBeatKhanaOverlayToState(st, { match: null }));
+			}
+		);
+	});
+
+	it('I2: stripSecrets() and sanitizeIncomingState() are idempotent and monotonic in secret presence', () => {
 		forAll(
 			150,
 			0x1003,
@@ -124,6 +154,7 @@ describe('Property tests: Default state, normalization & secret stripping', () =
 				refreshToken: r.bool() ? `rt_${r.hex(16)}` : '',
 				oauthClientSecret: r.bool() ? `sec_${r.hex(16)}` : '',
 				hasAuthToken: r.pick([true, false, undefined]),
+				hasRefreshToken: r.pick([true, false, undefined]),
 				hasClientSecret: r.pick([true, false, undefined])
 			}),
 			(bk) => {
@@ -133,10 +164,20 @@ describe('Property tests: Default state, normalization & secret stripping', () =
 				assert.equal(clean.beatkhana.authToken, '');
 				assert.equal(clean.beatkhana.refreshToken, '');
 				assert.equal(clean.beatkhana.oauthClientSecret, '');
-				if (bk.hasAuthToken === false) assert.equal(clean.beatkhana.hasAuthToken, false);
-				if (bk.hasClientSecret === false) assert.equal(clean.beatkhana.hasClientSecret, false);
-				if (bk.authToken && bk.hasAuthToken !== false) assert.equal(clean.beatkhana.hasAuthToken, true);
-				if (bk.oauthClientSecret && bk.hasClientSecret !== false) assert.equal(clean.beatkhana.hasClientSecret, true);
+				assert.equal(clean.beatkhana.hasAuthToken, Boolean(bk.authToken) || bk.hasAuthToken === true);
+				assert.equal(clean.beatkhana.hasRefreshToken, Boolean(bk.refreshToken) || bk.hasRefreshToken === true);
+				assert.equal(clean.beatkhana.hasClientSecret, Boolean(bk.oauthClientSecret) || bk.hasClientSecret === true);
+				// Idempotent & zero-alloc fast path on already-clean state
+				const clean2 = stripSecrets(clean);
+				assert.deepEqual(clean2, clean);
+				// Server-side sanitizer agrees on secret stripping
+				const srv = sanitizeIncomingState(st);
+				assert.equal(srv.beatkhana.authToken, '');
+				assert.equal(srv.beatkhana.refreshToken, '');
+				assert.equal(srv.beatkhana.oauthClientSecret, '');
+				assert.equal(srv.beatkhana.hasAuthToken, clean.beatkhana.hasAuthToken);
+				assert.equal(srv.beatkhana.hasRefreshToken, clean.beatkhana.hasRefreshToken);
+				assert.equal(srv.beatkhana.hasClientSecret, clean.beatkhana.hasClientSecret);
 			}
 		);
 	});
@@ -444,7 +485,7 @@ describe('Property tests: Draft flows & BeatKhana! flow sync (1ace390, 5a2b9da, 
 			}),
 			({ protectedCount, bkActionCount, manualProtectsDone }) => {
 				const flow = {
-					...createDraftFlowFromPreset('bo5-1p-2b-4p-tb'),
+					...createDraftFlowFromPreset('bo5-7maps'),
 					bkMapActionCount: bkActionCount,
 					manualProtectsDone
 				};
@@ -457,6 +498,60 @@ describe('Property tests: Draft flows & BeatKhana! flow sync (1ace390, 5a2b9da, 
 				} else {
 					assert.equal(idx, Math.min(flow.steps.length, 2 + bkActionCount));
 				}
+			}
+		);
+	});
+
+	it('I7: parseBeatKhanaFlowSteps() resolves dynamic pwp/plp on partial play tokens without freezing on Map 1', () => {
+		const steps = parseBeatKhanaFlowSteps(['s1p', 'play', 'pwp', 'pwp'], undefined, ['p1', 'p2']);
+		assert.equal(steps.length, 3);
+		assert.equal(steps[0].actor, 'p1');
+		assert.equal(steps[1].actor, 'p1'); // after Map 1 (won by p1)
+		assert.equal(steps[2].actor, 'p2'); // after Map 2 (won by p2), not frozen on Map 1
+		// Before Map 2 is played, step 2 stays unresolved (null) instead of reusing Map 1
+		const partial = parseBeatKhanaFlowSteps(['s1p', 'play', 'pwp', 'pwp'], undefined, ['p1']);
+		assert.equal(partial[1].actor, 'p1');
+		assert.equal(partial[2].actor, null);
+	});
+
+	it('I3: swapOverlaySides() is an involution and flips BeatKhana flow step actors too', () => {
+		forAll(
+			100,
+			0x4004,
+			(r) => ({
+				preset: r.pick(['bo5-7maps', 'beatkhana']),
+				firstActor: r.pick(['p1', 'p2'])
+			}),
+			({ preset, firstActor }) => {
+				const st = createDefaultState();
+				st.p1.name = 'Alpha';
+				st.p2.name = 'Beta';
+				st.p1.score = 2;
+				st.p2.score = 1;
+				st.draftFlow.presetId = preset;
+				st.draftFlow.steps = [
+					{ actor: firstActor, action: 'protect' },
+					{ actor: firstActor === 'p1' ? 'p2' : 'p1', action: 'ban' },
+					{ actor: firstActor, action: 'pick' }
+				];
+				st.maps[0].status = 'picked';
+				st.maps[0].actionedBy = 'p1';
+				st.maps[1].protectedBy = 'p2';
+
+				const before = structuredClone(st);
+				const beforeSteps = getEffectiveSteps(before.draftFlow).map((s) => s.actor);
+				swapOverlaySides(st);
+				const swappedSteps = getEffectiveSteps(st.draftFlow).map((s) => s.actor);
+				assert.equal(st.p1.name, 'Beta');
+				assert.equal(st.p2.name, 'Alpha');
+				assert.equal(st.maps[0].actionedBy, 'p2');
+				assert.equal(st.maps[1].protectedBy, 'p1');
+				for (let i = 0; i < beforeSteps.length; i++) {
+					assert.notEqual(swappedSteps[i], beforeSteps[i], `step ${i} actor did not flip for preset ${preset}`);
+				}
+				// Involution: swapping twice restores original state
+				swapOverlaySides(st);
+				assert.deepEqual(st, before);
 			}
 		);
 	});
@@ -741,6 +836,75 @@ describe('Property tests: BeatKhana! processor, replays, breaks & realtime telem
 		assert.equal(st.breakTimeout.active, false);
 	});
 
+	it('I4/I5/I6: ReplayCallEvent handles notice-before-scores + round-2 replays, FC rejects wall/bomb hits, and mixed timestamps preserve order', () => {
+		const st = createDefaultState();
+		st.activeMapId = 'other-map';
+		st.draftFlow.bkMatchGuid = 'match-r2';
+		const side1 = { teamGuid: 't1', team: { guid: 't1', name: 'P1', isSolo: true, captain: { guid: 'u1', username: 'P1' } }, points: 0, replaysRemaining: 2, replaysUsed: 0, platformId: '', platformIds: [], platformSource: 'scoresaber', userGuids: ['u1'], discordIds: [], discordNames: [] };
+		const side2 = { teamGuid: 't2', team: { guid: 't2', name: 'P2', isSolo: true, captain: { guid: 'u2', username: 'P2' } }, points: 0, replaysRemaining: 2, replaysUsed: 0, platformId: '', platformIds: [], platformSource: 'scoresaber', userGuids: ['u2'], discordIds: [], discordNames: [] };
+
+		// I4a: Notice arrives first while activeMapId !== mapGuid, then scores arrive -> MUST NOT double-fire
+		const overlay = {
+			notice: { kind: 'replay', teamGuid: 't1', mapGuid: 'map-1' },
+			match: {
+				guid: 'match-r2',
+				maxScore: 3,
+				side1TeamGuid: 't1',
+				teams: [
+					{ teamGuid: 't1', teamIndex: 0, points: 0, replaysRemaining: 1, replaysUsed: 1, team: side1.team },
+					{ teamGuid: 't2', teamIndex: 1, points: 0, replaysRemaining: 2, replaysUsed: 0, team: side2.team }
+				],
+				mapPool: { name: 'Pool', maps: [{ guid: 'map-1', map: { guid: 'map-1', hash: 'A'.repeat(40), name: 'Map One', difficulty: 'ExpertPlus' } }] },
+				picksBans: [],
+				scores: []
+			}
+		};
+		applyBeatKhanaOverlayToState(st, overlay);
+		assert.equal(st.lastReplayCallEvent?.seq, 1);
+
+		overlay.match.scores = [
+			{ mapGuid: 'map-1', teamGuid: 't1', userGuid: 'u1', score: 400_000, accuracy: 92, isCallingReplay: true, createdAt: 1_750_000_001_000 },
+			{ mapGuid: 'map-1', teamGuid: 't2', userGuid: 'u2', score: 450_000, accuracy: 94, isCallingReplay: false, createdAt: 1_750_000_001_500 }
+		];
+		applyBeatKhanaOverlayToState(st, overlay);
+		assert.equal(st.lastReplayCallEvent?.seq, 1, 'notice-first then scores must not double-fire ReplayCallEvent');
+
+		// I4b: Round 2 replay on the SAME map by the SAME player -> MUST fire a new seq
+		overlay.notice = null;
+		overlay.match.scores.push(
+			{ mapGuid: 'map-1', teamGuid: 't1', userGuid: 'u1', score: 410_000, accuracy: 93, isCallingReplay: true, createdAt: 1_750_000_020_000 },
+			{ mapGuid: 'map-1', teamGuid: 't2', userGuid: 'u2', score: 460_000, accuracy: 95, isCallingReplay: false, createdAt: 1_750_000_020_500 }
+		);
+		applyBeatKhanaOverlayToState(st, overlay);
+		assert.equal(st.lastReplayCallEvent?.seq, 2, 'round-2 replay on same map must fire a new ReplayCallEvent');
+
+		// I5: FC soundness — wallHits > 0, bombHits > 0, or fullCombo === false MUST NOT be marked FC
+		const fcResults = buildPlayedResultsFromBeatKhana(
+			{
+				scores: [
+					{ mapGuid: 'm-fc', teamGuid: 't1', userGuid: 'u1', score: 500_000, accuracy: 96, misses: 0, badCuts: 0, wallHits: 1, bombHits: 0, isCounted: true, createdAt: 1_750_000_001_000 },
+					{ mapGuid: 'm-fc', teamGuid: 't2', userGuid: 'u2', score: 490_000, accuracy: 95, misses: 0, badCuts: 0, wallHits: 0, bombHits: 0, fullCombo: false, isCounted: true, createdAt: 1_750_000_001_500 }
+				]
+			},
+			cloneQualifiersMaps(),
+			null,
+			false,
+			{ side1, side2, swapped: false }
+		);
+		assert.equal(fcResults[0].p1.fullCombo, false, 'wallHits > 0 must not be FC');
+		assert.equal(fcResults[0].p2.fullCombo, false, 'explicit fullCombo: false must not be FC');
+
+		// I6: Mixed timestamp + timestamp-less scores preserve array order instead of jumping to 1970
+		const mixedRounds = groupScoreRounds([
+			{ mapGuid: 'm-mix', teamGuid: 't1', userGuid: 'u1', score: 100_000, createdAt: 1_750_000_000_000 },
+			{ mapGuid: 'm-mix', teamGuid: 't2', userGuid: 'u2', score: 110_000, createdAt: 1_750_000_001_000 },
+			{ mapGuid: 'm-mix', teamGuid: 't1', userGuid: 'u1', score: 200_000 }
+		]);
+		assert.equal(mixedRounds.length, 2);
+		assert.equal(mixedRounds[0][0].score, 100_000);
+		assert.equal(mixedRounds[1][0].score, 200_000);
+	});
+
 	it('parseRealtimeScore() always emits finite non-negative integers and valid accuracy/health bounds', () => {
 		forAll(
 			300,
@@ -793,12 +957,27 @@ describe('Property tests: Security, SSRF, Same-Origin, Retry-After & Spotify URI
 					`169.254.${b}.${c}`,
 					`0.${a}.${b}.${c}`,
 					`100.${cgnat}.${b}.${c}`,
+					`198.18.${b}.${c}`,
+					`224.${a}.${b}.${c}`,
+					'255.255.255.255',
+					'2130706433',
+					'0x7f000001',
+					'0177.0.0.1',
 					`::ffff:127.0.0.1`,
 					`::ffff:10.${a}.${b}.${c}`,
 					`::ffff:7f00:1`,
+					'::7f00:1',
+					'::127.0.0.1',
+					'::ffff:0:127.0.0.1',
+					'64:ff9b::10.0.0.1',
+					'2002:7f00:1::',
+					'2001:db8::1',
+					'100::1',
 					`${fe80Hex}::1`,
+					'fe80::1%eth0',
 					'fc00::1',
 					'fd12::1',
+					'ff02::1',
 					'localhost',
 					'foo.localhost',
 					'printer.local',
@@ -900,8 +1079,29 @@ describe('Property tests: Discord Roll Watcher regex invariants (c5178e7, aa5c40
 				assert.equal(extractRollValue({ content: `You rolled -${n}` }), null);
 				assert.equal(extractRollValue({ content: `You rolled ${n}.5` }), null);
 				assert.equal(extractRollValue({ content: `We rolled out ${n} new maps today` }), null);
+				assert.equal(extractRollValue({ content: `Round ${n}: You rolled` }), null);
+				assert.equal(extractRollValue({ content: `You rolled 1st place` }), null);
+				assert.equal(extractRollValue({ content: `You rolled 2x combo` }), null);
 			}
 		);
+	});
+
+	it('I10: matchEntryToPlayer() prioritizes Discord ID over username and display name', () => {
+		const state = {
+			p1: { name: 'Alpha', discordIds: ['111222333'], discordNames: ['alpha_disc'] },
+			p2: { name: 'Beta', discordIds: ['444555666'], discordNames: ['beta_disc'] }
+		};
+		const byId = matchEntryToPlayer({ userId: '111222333', username: 'beta_disc', displayName: 'Beta' }, state);
+		assert.equal(byId.slot, 'p1');
+		assert.equal(byId.priority, 3);
+		const byDiscName = matchEntryToPlayer({ userId: '999', username: 'alpha_disc', displayName: 'other' }, state);
+		assert.equal(byDiscName.slot, 'p1');
+		assert.equal(byDiscName.priority, 2);
+		const byDisplayName = matchEntryToPlayer({ userId: '999', username: 'other', displayName: 'Alpha' }, state);
+		assert.equal(byDisplayName.slot, 'p1');
+		assert.equal(byDisplayName.priority, 2);
+		const unmatched = matchEntryToPlayer({ userId: '999', username: 'gamma', displayName: 'Gamma' }, state);
+		assert.equal(unmatched.slot, null);
 	});
 
 	it('isRollBotMessage() ignores non-bot users and moderation messages', () => {
@@ -940,7 +1140,7 @@ describe('Integration invariants: WebSocket bridge (/ws vs /control/ws)', () => 
 
 	it('enforces read-only /ws, strips secrets, validates telemetry seq/mapId, and syncs racing init_state', async () => {
 		const server = http.createServer((_req, res) => res.end('ok'));
-		const wss = attachOverlayWebSocket(server);
+		const wss = attachOverlayWebSocket(server, { startPollers: false, persistState: false });
 		await new Promise((r) => server.listen(0, '127.0.0.1', r));
 		const { port } = server.address();
 		const origin = `http://127.0.0.1:${port}`;
@@ -974,10 +1174,12 @@ describe('Integration invariants: WebSocket bridge (/ws vs /control/ws)', () => 
 			const telPromise = nextMsg(overlayWs, (m) => m.type === 'telemetry');
 			control1.send(JSON.stringify({ type: 'set_telemetry', seq: 5, mapId: 'wrong-map', p1: { score: 111 } }));
 			control1.send(JSON.stringify({ type: 'set_telemetry', seq: 3, mapId: 'map-alpha', p1: { score: 333 } }));
-			control1.send(JSON.stringify({ type: 'set_telemetry', seq: 5, mapId: 'map-alpha', p1: { score: 222 } }));
+			control1.send(JSON.stringify({ type: 'set_telemetry', seq: 5, mapId: 'map-alpha', p1: { score: 222, accuracy: 999, extra: 'drop' } }));
 			const telMsg = await telPromise;
 			assert.equal(telMsg.seq, 5);
 			assert.equal(telMsg.p1.score, 222);
+			assert.equal(telMsg.p1.accuracy, 100);
+			assert.equal(telMsg.p1.extra, undefined);
 
 			// Racing second control client sending init_state gets authoritative state back
 			const control2 = await connectWs(`ws://127.0.0.1:${port}/control/ws`, { Origin: origin });
@@ -993,6 +1195,7 @@ describe('Integration invariants: WebSocket bridge (/ws vs /control/ws)', () => 
 		} finally {
 			for (const c of wss.clients) c.terminate();
 			wss.close();
+			server.closeAllConnections?.();
 			await new Promise((r) => server.close(r));
 		}
 	});

@@ -1033,6 +1033,7 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.preview-bug.hud-exiting,
+		.preview-casters-plate.hud-exiting,
 		.lower-third.hud-exiting {
 			opacity: 0;
 			visibility: hidden;

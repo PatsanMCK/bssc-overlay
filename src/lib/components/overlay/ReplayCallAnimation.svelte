@@ -3,7 +3,7 @@
 	import { formatAcc, formatScore } from '$lib/format';
 	import type { ReplayCallEvent } from '$lib/types';
 
-	let { event }: { event: ReplayCallEvent | null } = $props();
+	let { event, synced = true }: { event: ReplayCallEvent | null; synced?: boolean } = $props();
 
 	const HOLD_MS = 4200;
 	const EXIT_MS = 280;
@@ -11,6 +11,7 @@
 	let activeEvent = $state<ReplayCallEvent | null>(null);
 	let phase = $state<'entering' | 'exiting'>('entering');
 	let lastSeenSeq = untrack(() => event?.seq ?? 0);
+	let baselineSynced = untrack(() => synced);
 	let timers: ReturnType<typeof setTimeout>[] = [];
 
 	function clearAllTimers() {
@@ -21,12 +22,20 @@
 	onMount(() => () => clearAllTimers());
 
 	$effect(() => {
+		const seq = event?.seq ?? 0;
+		if (!baselineSynced) {
+			if (synced) {
+				baselineSynced = true;
+				lastSeenSeq = seq;
+			}
+			return;
+		}
 		if (!event) {
 			lastSeenSeq = 0;
 			return;
 		}
-		if (event.seq === lastSeenSeq) return;
-		lastSeenSeq = event.seq;
+		if (seq === lastSeenSeq) return;
+		lastSeenSeq = seq;
 		clearAllTimers();
 
 		activeEvent = { ...event };
@@ -412,4 +421,12 @@
 	@keyframes rcAvatarIn { from { opacity: 0; transform: scale(0.86); } to { opacity: 1; transform: scale(1); } }
 	@keyframes rcSpinPop { from { opacity: 0; transform: scale(0.4) rotate(-240deg); } to { opacity: 1; transform: scale(1) rotate(0deg); } }
 	@keyframes rcTextSlide { from { opacity: 0; transform: translateX(26px); } to { opacity: 1; transform: translateX(0); } }
+
+	@media (prefers-reduced-motion: reduce) {
+		.rc-backdrop,
+		.rc-backdrop * {
+			animation: none !important;
+			transition: none !important;
+		}
+	}
 </style>

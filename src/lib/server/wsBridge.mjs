@@ -1,39 +1,62 @@
+import fs from 'node:fs';
 import { WebSocketServer } from 'ws';
 import {
 	getDiscordRollsLive,
 	handleOverlayStateForDiscordRolls,
-	startDiscordRollWatcher
+	startDiscordRollWatcher,
+	stopDiscordRollWatcher
 } from './discordRollWatcher.mjs';
-import { isAllowedSameOriginHeaders } from './jsonConfigStore.mjs';
+import {
+	isAllowedSameOriginHeaders,
+	resolveProjectPath,
+	writeJsonConfigAtomic
+} from './jsonConfigStore.mjs';
 import {
 	getSpotifyLive,
 	handleOverlayStateForSpotify,
-	startSpotifyPoller
+	startSpotifyPoller,
+	stopSpotifyPoller
 } from './spotifyService.mjs';
 
 const ATTACHED_SERVERS = new WeakMap();
 const TELEMETRY_BACKPRESSURE_BYTES = 256 * 1024;
 const HEARTBEAT_INTERVAL_MS = 30_000;
+const STATE_SNAPSHOT_FILE = 'overlay.state.json';
 
 /** @param {unknown} v */
-function isPlainObject(v) {
-	return Boolean(v && typeof v === 'object' && !Array.isArray(v));
-}
+const isPlainObject = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
 
 /** @param {unknown} rawState */
-function sanitizeIncomingState(rawState) {
+export function sanitizeIncomingState(rawState) {
 	if (!isPlainObject(rawState)) return null;
 	const stateObj = /** @type {Record<string, any>} */ (rawState);
 	if (!isPlainObject(stateObj.beatkhana)) return stateObj;
 	const bk = stateObj.beatkhana;
-	if (!bk.authToken && !bk.refreshToken && !bk.oauthClientSecret) return stateObj;
+	const hasAuthToken =
+		Boolean(bk.authToken) || (bk.hasAuthToken === false ? false : Boolean(bk.hasAuthToken));
+	const hasRefreshToken =
+		Boolean(bk.refreshToken) ||
+		(bk.hasRefreshToken === false ? false : Boolean(bk.hasRefreshToken));
+	const hasClientSecret =
+		Boolean(bk.oauthClientSecret) ||
+		(bk.hasClientSecret === false ? false : Boolean(bk.hasClientSecret));
+	if (
+		!bk.authToken &&
+		!bk.refreshToken &&
+		!bk.oauthClientSecret &&
+		bk.hasAuthToken === hasAuthToken &&
+		bk.hasRefreshToken === hasRefreshToken &&
+		bk.hasClientSecret === hasClientSecret
+	) {
+		return stateObj;
+	}
 	return {
 		...stateObj,
 		beatkhana: {
 			...bk,
-			hasAuthToken: bk.hasAuthToken === false ? false : Boolean(bk.authToken || bk.hasAuthToken),
-			hasClientSecret:
-				bk.hasClientSecret === false ? false : Boolean(bk.oauthClientSecret || bk.hasClientSecret),
+			hasAuthToken,
+			hasRefreshToken,
+			hasClientSecret,
 			authToken: '',
 			refreshToken: '',
 			oauthClientSecret: ''
@@ -41,10 +64,52 @@ function sanitizeIncomingState(rawState) {
 	};
 }
 
-/**
- * Validate Origin / Sec-Fetch-Site on /control/ws upgrades to prevent Cross-Site WebSocket Hijacking.
- * @param {import('node:http').IncomingMessage} request
- */
+const TEL_NUM_KEYS = [
+	'accuracy',
+	'score',
+	'combo',
+	'notesMissed',
+	'badCuts',
+	'wallHits',
+	'bombHits',
+	'songPosition',
+	'scoreWithModifiers',
+	'maxScore',
+	'maxScoreWithModifiers',
+	'maxCombo',
+	'playerHealth'
+];
+
+/** @param {unknown} raw */
+function sanitizeTelemetry(raw) {
+	if (!isPlainObject(raw)) return null;
+	const src = /** @type {Record<string, unknown>} */ (raw);
+	/** @type {Record<string, number>} */
+	const out = {};
+	for (let i = 0; i < TEL_NUM_KEYS.length; i++) {
+		const k = TEL_NUM_KEYS[i];
+		const v = src[k];
+		if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+			out[k] = k === 'accuracy' ? Math.min(100, v) : k === 'playerHealth' ? Math.min(1, v) : v;
+		}
+	}
+	return out;
+}
+
+function loadPersistedServerState() {
+	try {
+		const raw = fs.readFileSync(resolveProjectPath(STATE_SNAPSHOT_FILE), 'utf8');
+		const parsed = JSON.parse(raw);
+		if (isPlainObject(parsed) && parsed.version === 1 && isPlainObject(parsed.p1) && isPlainObject(parsed.p2)) {
+			return sanitizeIncomingState(parsed);
+		}
+	} catch {
+		// No persisted state yet
+	}
+	return null;
+}
+
+/** @param {import('node:http').IncomingMessage} request */
 function isAllowedControlUpgrade(request) {
 	return isAllowedSameOriginHeaders({
 		origin: request.headers.origin,
@@ -58,50 +123,65 @@ function isAllowedControlUpgrade(request) {
 }
 
 /**
- * Shared in-memory overlay state + WebSocket broadcast hub.
- * Attached to both Vite dev server (vite.config.ts) and production Node server (server.js).
- *
- * - `overlayPath` (`/ws`): read-only stream for OBS `/overlay` clients
- * - `controlPath` (`/control/ws`): read-write channel for `/control` operators
- *
+ * Shared overlay state + WebSocket broadcast hub.
  * @param {import('node:http').Server | import('vite').HttpServer} httpServer
- * @param {string} [overlayPath='/ws']
- * @param {string} [controlPath='/control/ws']
+ * @param {string | { overlayPath?: string; controlPath?: string; startPollers?: boolean; persistState?: boolean }} [overlayPathOrOpts='/ws']
+ * @param {string} [controlPathArg='/control/ws']
+ * @param {{ startPollers?: boolean; persistState?: boolean }} [optsArg]
  */
 export function attachOverlayWebSocket(
 	httpServer,
-	overlayPath = '/ws',
-	controlPath = '/control/ws'
+	overlayPathOrOpts = '/ws',
+	controlPathArg = '/control/ws',
+	optsArg = {}
 ) {
-	if (ATTACHED_SERVERS.has(httpServer)) {
-		return ATTACHED_SERVERS.get(httpServer);
-	}
+	if (ATTACHED_SERVERS.has(httpServer)) return ATTACHED_SERVERS.get(httpServer);
+
+	const isOptsObj = typeof overlayPathOrOpts === 'object' && overlayPathOrOpts !== null;
+	const overlayPath = isOptsObj ? (overlayPathOrOpts.overlayPath ?? '/ws') : overlayPathOrOpts;
+	const controlPath = isOptsObj ? (overlayPathOrOpts.controlPath ?? '/control/ws') : controlPathArg;
+	const opts = isOptsObj ? overlayPathOrOpts : optsArg;
+
+	const enablePollers = opts.startPollers !== false;
+	const enablePersist = opts.persistState !== false && enablePollers;
 
 	/** @type {Record<string, unknown> | null} */
-	let currentState = null;
+	let currentState = enablePersist ? loadPersistedServerState() : null;
 	/** @type {string | null} */
-	let cachedStateFrame = null;
+	let cachedStateFrame = currentState ? JSON.stringify({ type: 'state', state: currentState }) : null;
 	/** @type {string | null} */
 	let cachedCastersFrame = null;
 	/** @type {string | null} */
 	let cachedSpotifyFrame = null;
 	/** @type {string | null} */
 	let cachedRollsFrame = null;
+	/** @type {ReturnType<typeof setTimeout> | null} */
+	let persistTimer = null;
 
-	const initialSpotify = getSpotifyLive();
-	if (initialSpotify) cachedSpotifyFrame = JSON.stringify({ type: 'spotify_live', live: initialSpotify });
-	const initialRolls = getDiscordRollsLive();
-	if (initialRolls) cachedRollsFrame = JSON.stringify({ type: 'discord_rolls', rolls: initialRolls });
+	function scheduleStatePersist() {
+		if (!enablePersist || !currentState) return;
+		if (persistTimer) clearTimeout(persistTimer);
+		persistTimer = setTimeout(() => {
+			persistTimer = null;
+			if (currentState) writeJsonConfigAtomic(STATE_SNAPSHOT_FILE, currentState).catch(() => {});
+		}, 400);
+		persistTimer.unref?.();
+	}
 
-	const REQUEST_INIT_FRAME = JSON.stringify({ type: 'request_init' });
+	if (enablePollers) {
+		const initialSpotify = getSpotifyLive();
+		if (initialSpotify) cachedSpotifyFrame = JSON.stringify({ type: 'spotify_live', live: initialSpotify });
+		const initialRolls = getDiscordRollsLive();
+		if (initialRolls) cachedRollsFrame = JSON.stringify({ type: 'discord_rolls', rolls: initialRolls });
+	}
+
+	const REQUEST_INIT_FRAME = '{"type":"request_init"}';
 	const wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
 	ATTACHED_SERVERS.set(httpServer, wss);
 
 	function getStateFrame() {
 		if (!currentState) return null;
-		if (!cachedStateFrame) {
-			cachedStateFrame = JSON.stringify({ type: 'state', state: currentState });
-		}
+		if (!cachedStateFrame) cachedStateFrame = JSON.stringify({ type: 'state', state: currentState });
 		return cachedStateFrame;
 	}
 
@@ -118,7 +198,7 @@ export function attachOverlayWebSocket(
 			try {
 				client.send(payload);
 			} catch {
-				// Ignore transient send errors on closing sockets
+				// Ignore closing socket errors
 			}
 		}
 	}
@@ -132,150 +212,134 @@ export function attachOverlayWebSocket(
 			/** @type {any} */ (client).__bsscAlive = false;
 			try {
 				client.ping();
-			} catch {
-				// Ignore
-			}
+			} catch {}
 		}
 	}, HEARTBEAT_INTERVAL_MS);
 	heartbeatTimer.unref?.();
 
 	wss.on('close', () => {
 		clearInterval(heartbeatTimer);
+		if (persistTimer) {
+			clearTimeout(persistTimer);
+			persistTimer = null;
+		}
+		if (!enablePollers) {
+			stopSpotifyPoller();
+			stopDiscordRollWatcher();
+		}
 	});
 
-	/** @type {any} */ (globalThis).__bsscWsHub = {
-		/** @param {Record<string, unknown>} live */
-		broadcastSpotifyLive(live) {
-			cachedSpotifyFrame = JSON.stringify({ type: 'spotify_live', live });
-			broadcastRaw(cachedSpotifyFrame);
-		},
-		/** @param {Record<string, unknown>} rolls */
-		broadcastDiscordRolls(rolls) {
-			cachedRollsFrame = JSON.stringify({ type: 'discord_rolls', rolls });
-			broadcastRaw(cachedRollsFrame);
-		}
-	};
+	if (enablePollers) {
+		/** @type {any} */ (globalThis).__bsscWsHub = {
+			/** @param {any} live */
+			broadcastSpotifyLive(live) {
+				cachedSpotifyFrame = JSON.stringify({ type: 'spotify_live', live });
+				broadcastRaw(cachedSpotifyFrame);
+			},
+			/** @param {any} rolls */
+			broadcastDiscordRolls(rolls) {
+				cachedRollsFrame = JSON.stringify({ type: 'discord_rolls', rolls });
+				broadcastRaw(cachedRollsFrame);
+			}
+		};
+		startSpotifyPoller();
+		startDiscordRollWatcher(() => currentState);
+	}
 
-	startSpotifyPoller();
-	startDiscordRollWatcher(() => currentState);
+	httpServer.on('upgrade', (request, socket, head) => {
+		try {
+			const rawUrl = request.url || '/';
+			const qIdx = rawUrl.indexOf('?');
+			const pathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
+			const isControl = pathname === controlPath;
+			const isOverlay = pathname === overlayPath;
+			if (!isControl && !isOverlay) return;
 
-	httpServer.on(
-		'upgrade',
-		(
-			/** @type {import('node:http').IncomingMessage} */ request,
-			/** @type {import('node:stream').Duplex} */ socket,
-			/** @type {Buffer} */ head
-		) => {
-			try {
-				const url = new URL(request.url || '/', 'http://localhost');
-				const isControl = url.pathname === controlPath;
-				const isOverlay = url.pathname === overlayPath;
-				if (!isControl && !isOverlay) return;
-
-				if (isControl && !isAllowedControlUpgrade(request)) {
-					socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-					socket.destroy();
-					return;
-				}
-
-				wss.handleUpgrade(request, socket, head, (ws) => {
-					wss.emit('connection', ws, request, isControl);
-				});
-			} catch {
+			if (isControl && !isAllowedControlUpgrade(request)) {
+				socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
 				socket.destroy();
+				return;
 			}
+			wss.handleUpgrade(request, socket, head, (ws) => {
+				wss.emit('connection', ws, request, isControl);
+			});
+		} catch {
+			socket.destroy();
 		}
-	);
+	});
 
-	wss.on(
-		'connection',
-		(
-			/** @type {import('ws').WebSocket} */ ws,
-			/** @type {import('node:http').IncomingMessage} */ _request,
-			/** @type {boolean} */ isControl = false
-		) => {
+	wss.on('connection', (ws, _request, isControl = false) => {
+		/** @type {any} */ (ws).__bsscAlive = true;
+		ws.on('pong', () => {
 			/** @type {any} */ (ws).__bsscAlive = true;
-			ws.on('pong', () => {
-				/** @type {any} */ (ws).__bsscAlive = true;
-			});
-			ws.on('error', () => {
-				// Prevent unhandled socket error from crashing server
-			});
+		});
+		ws.on('error', () => {});
 
-			// Immediately send cached authoritative frames (zero JSON.stringify per connect!)
-			const stateFrame = getStateFrame();
-			if (stateFrame) {
-				ws.send(stateFrame);
-			} else if (isControl) {
-				ws.send(REQUEST_INIT_FRAME);
-			}
-			if (cachedCastersFrame) ws.send(cachedCastersFrame);
-			if (cachedSpotifyFrame) ws.send(cachedSpotifyFrame);
-			if (cachedRollsFrame) ws.send(cachedRollsFrame);
+		const stateFrame = getStateFrame();
+		if (stateFrame) ws.send(stateFrame);
+		else if (isControl) ws.send(REQUEST_INIT_FRAME);
+		if (cachedCastersFrame) ws.send(cachedCastersFrame);
+		if (cachedSpotifyFrame) ws.send(cachedSpotifyFrame);
+		if (cachedRollsFrame) ws.send(cachedRollsFrame);
 
-			ws.on('message', (raw) => {
-				try {
-					const msg = JSON.parse(raw.toString());
-					if (!isPlainObject(msg)) return;
+		ws.on('message', (raw) => {
+			try {
+				if (!isControl) return;
+				const msg = JSON.parse(raw.toString());
+				if (!isPlainObject(msg)) return;
 
-					// Only /control/ws clients may mutate or seed overlay state
-					if (!isControl) return;
+				if (msg.type === 'set_telemetry') {
+					if (!currentState) return;
+					const curSeq = Number(/** @type {any} */ (currentState).sceneSeq ?? 0);
+					if (typeof msg.seq !== 'number' || msg.seq !== curSeq) return;
+					const curMapId = /** @type {any} */ (currentState).activeMapId;
+					if (typeof msg.mapId === 'string' && msg.mapId && curMapId && msg.mapId !== curMapId) return;
 
-					if (msg.type === 'set_telemetry') {
-						if (!currentState) return;
-						const curSeq = Number(/** @type {any} */ (currentState).sceneSeq ?? 0);
-						if (typeof msg.seq !== 'number' || msg.seq !== curSeq) return;
-						const curMapId = /** @type {any} */ (currentState).activeMapId;
-						if (typeof msg.mapId === 'string' && msg.mapId && curMapId && msg.mapId !== curMapId) {
-							return;
-						}
-						const gp = /** @type {any} */ (currentState).gameplay;
-						if (isPlainObject(gp)) {
-							if (isPlainObject(msg.p1)) gp.p1Telemetry = msg.p1;
-							if (isPlainObject(msg.p2)) gp.p2Telemetry = msg.p2;
-							cachedStateFrame = null; // lazily re-serialize only if a client connects
-						}
-						const payload = JSON.stringify({
+					const p1 = sanitizeTelemetry(msg.p1);
+					const p2 = sanitizeTelemetry(msg.p2);
+					const gp = /** @type {any} */ (currentState).gameplay;
+					if (isPlainObject(gp)) {
+						if (p1) gp.p1Telemetry = p1;
+						if (p2) gp.p2Telemetry = p2;
+						cachedStateFrame = null;
+					}
+					broadcastRaw(
+						JSON.stringify({
 							type: 'telemetry',
 							seq: curSeq,
 							mapId: typeof msg.mapId === 'string' ? msg.mapId : curMapId ?? null,
-							p1: isPlainObject(msg.p1) ? msg.p1 : null,
-							p2: isPlainObject(msg.p2) ? msg.p2 : null
-						});
-						broadcastRaw(payload, ws, true);
-					} else if (msg.type === 'set_state') {
-						const safeState = sanitizeIncomingState(msg.state);
-						if (!safeState) return;
-						const prevState = currentState;
-						currentState = safeState;
-						cachedStateFrame = JSON.stringify({ type: 'state', state: currentState });
-						broadcastRaw(cachedStateFrame, ws);
+							p1,
+							p2
+						}),
+						ws,
+						true
+					);
+				} else if (msg.type === 'set_state' || msg.type === 'init_state') {
+					if (msg.type === 'init_state' && currentState) {
+						const authoritative = getStateFrame();
+						if (authoritative && ws.readyState === 1) ws.send(authoritative);
+						return;
+					}
+					const safeState = sanitizeIncomingState(msg.state);
+					if (!safeState) return;
+					const prevState = currentState;
+					currentState = safeState;
+					cachedStateFrame = JSON.stringify({ type: 'state', state: currentState });
+					broadcastRaw(cachedStateFrame, ws);
+					scheduleStatePersist();
+					if (enablePollers) {
 						handleOverlayStateForSpotify(currentState, prevState);
 						handleOverlayStateForDiscordRolls(currentState, prevState);
-					} else if (msg.type === 'init_state') {
-						if (currentState) {
-							// Another control tab already initialized state — sync this tab to authoritative state
-							const authoritative = getStateFrame();
-							if (authoritative && ws.readyState === 1) ws.send(authoritative);
-							return;
-						}
-						const safeState = sanitizeIncomingState(msg.state);
-						if (!safeState) return;
-						currentState = safeState;
-						cachedStateFrame = JSON.stringify({ type: 'state', state: currentState });
-						broadcastRaw(cachedStateFrame, ws);
-						handleOverlayStateForSpotify(currentState, null);
-						handleOverlayStateForDiscordRolls(currentState, null);
-					} else if (msg.type === 'set_casters_live' && isPlainObject(msg.live)) {
-						cachedCastersFrame = JSON.stringify({ type: 'casters_live', live: msg.live });
-						broadcastRaw(cachedCastersFrame, ws);
 					}
-				} catch (err) {
-					console.error('[BSSC WS] Invalid message:', err);
+				} else if (msg.type === 'set_casters_live' && isPlainObject(msg.live)) {
+					cachedCastersFrame = JSON.stringify({ type: 'casters_live', live: msg.live });
+					broadcastRaw(cachedCastersFrame, ws);
 				}
-			});
-		}
-	);
+			} catch (err) {
+				console.error('[BSSC WS] Invalid message:', err);
+			}
+		});
+	});
 
 	return wss;
 }

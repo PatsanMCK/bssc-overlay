@@ -214,6 +214,7 @@ export function parseBeatKhanaFlowSteps(
 	let mapStepIdx = 0;
 	let playCount = 0;
 	let priorPickCount = 0;
+	let sawPlaySinceLastPick = false;
 
 	const s1: PlayerSlot = swapStaticSides ? 'p2' : 'p1';
 	const s2: PlayerSlot = swapStaticSides ? 'p1' : 'p2';
@@ -223,18 +224,14 @@ export function parseBeatKhanaFlowSteps(
 		if (recorded) return recorded;
 		if (!playedMapWinners || playedMapWinners.length === 0) return null;
 
-		let outcome: PlayerSlot | 'draw' | null = null;
-		if (playCount > 0) {
-			if (playedMapWinners.length >= playCount) {
-				outcome = playedMapWinners[playCount - 1] ?? null;
-			}
-		} else if (priorPickCount > 0 && playedMapWinners.length >= priorPickCount) {
-			outcome = playedMapWinners[priorPickCount - 1] ?? null;
-		}
+		const neededPlayed = sawPlaySinceLastPick ? playCount : Math.max(playCount, priorPickCount);
+		const outcome: PlayerSlot | 'draw' | null =
+			neededPlayed > 0 && playedMapWinners.length >= neededPlayed
+				? (playedMapWinners[neededPlayed - 1] ?? null)
+				: null;
 
 		if (outcome !== 'p1' && outcome !== 'p2') return null;
-		if (wantWinner) return outcome;
-		return outcome === 'p1' ? 'p2' : 'p1';
+		return wantWinner ? outcome : outcome === 'p1' ? 'p2' : 'p1';
 	};
 
 	for (let i = startIdx; i < parts.length; i++) {
@@ -244,11 +241,13 @@ export function parseBeatKhanaFlowSteps(
 				steps.push({ actor: s1, action: 'pick' });
 				mapStepIdx += 1;
 				priorPickCount += 1;
+				sawPlaySinceLastPick = false;
 				break;
 			case 's2p':
 				steps.push({ actor: s2, action: 'pick' });
 				mapStepIdx += 1;
 				priorPickCount += 1;
+				sawPlaySinceLastPick = false;
 				break;
 			case 's1b':
 				steps.push({ actor: s1, action: 'ban' });
@@ -266,11 +265,13 @@ export function parseBeatKhanaFlowSteps(
 				steps.push({ actor: resolvePrevOutcomeActor(true, mapStepIdx), action: 'pick' });
 				mapStepIdx += 1;
 				priorPickCount += 1;
+				sawPlaySinceLastPick = false;
 				break;
 			case 'plp':
 				steps.push({ actor: resolvePrevOutcomeActor(false, mapStepIdx), action: 'pick' });
 				mapStepIdx += 1;
 				priorPickCount += 1;
+				sawPlaySinceLastPick = false;
 				break;
 			case 'pwb':
 				steps.push({ actor: resolvePrevOutcomeActor(true, mapStepIdx), action: 'ban' });
@@ -282,9 +283,9 @@ export function parseBeatKhanaFlowSteps(
 				break;
 			case 'play':
 				playCount += 1;
+				sawPlaySinceLastPick = true;
 				break;
 			default:
-				// Ignore decideTeams and category flair picks/bans
 				break;
 		}
 	}
@@ -292,27 +293,25 @@ export function parseBeatKhanaFlowSteps(
 	return steps;
 }
 
-/**
- * Computes the active step index so the flow:
- * 1. Waits on incomplete manual Protect steps (unless `manualProtectsDone` is set), and
- * 2. Immediately jumps past any Ban/Pick/TB steps already completed on BeatKhana! once protects are done.
- */
 export function computeSyncedFlowStepIndex(flow: DraftFlowState, maps: readonly PoolMap[]): number {
-	const steps = getEffectiveSteps(flow);
+	const steps = flow.steps;
 	if (steps.length === 0) return 0;
 
-	const doneProtects = maps.filter((m) => m.protectedBy !== null).length;
-	const boardNonProtects = maps.filter(
-		(m) => m.status === 'banned' || m.status === 'picked' || m.status === 'tiebreaker'
-	).length;
+	let doneProtects = 0;
+	let boardNonProtects = 0;
+	for (let i = 0; i < maps.length; i++) {
+		const m = maps[i];
+		if (m.protectedBy !== null) doneProtects += 1;
+		if (m.status === 'banned' || m.status === 'picked' || m.status === 'tiebreaker') {
+			boardNonProtects += 1;
+		}
+	}
 	const doneNonProtects = Math.max(flow.bkMapActionCount ?? 0, boardNonProtects);
 
 	let usedProtects = 0;
 	let usedNonProtects = 0;
-
 	for (let i = 0; i < steps.length; i++) {
-		const step = steps[i];
-		if (step.action === 'protect') {
+		if (steps[i].action === 'protect') {
 			if (flow.manualProtectsDone) continue;
 			if (usedProtects < doneProtects) {
 				usedProtects += 1;
@@ -320,14 +319,12 @@ export function computeSyncedFlowStepIndex(flow: DraftFlowState, maps: readonly 
 			}
 			return i;
 		}
-
 		if (usedNonProtects < doneNonProtects) {
 			usedNonProtects += 1;
 			continue;
 		}
 		return i;
 	}
-
 	return steps.length;
 }
 

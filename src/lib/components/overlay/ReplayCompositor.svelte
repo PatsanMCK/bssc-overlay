@@ -136,10 +136,12 @@
 		return Math.max(min, Math.min(max, finite(value, fallback)));
 	}
 
-	const configs = $derived.by(() => {
+	const layoutConfigs = $derived.by(() => {
 		const ids = new Set<string>();
 		const out = [];
-		for (const player of players.slice(0, 12)) {
+		const limit = Math.min(players.length, 12);
+		for (let i = 0; i < limit; i++) {
+			const player = players[i];
 			const playerId = String(player?.playerId ?? "").trim();
 			if (!/^\d+$/.test(playerId)) continue;
 			const id = player.id || playerId;
@@ -168,14 +170,19 @@
 					saberModel: player.saber ?? saber,
 					compositorSyncType: syncKind,
 					compositorWaitSeconds: clamp(waitSeconds, 30, 1, 60),
-				},
-				score: syncScores ? (player.score ?? null) : null,
+				}
 			});
 		}
 		return out;
 	});
-	const outputWidth = $derived(Math.max(1, finite(width, Math.max(1, ...configs.map((player) => player.x + player.width)))));
-	const outputHeight = $derived(Math.max(1, finite(height, Math.max(1, ...configs.map((player) => player.y + player.height)))));
+	const configs = $derived(
+		layoutConfigs.map((cfg) => {
+			const srcPlayer = players.find((p) => (p.id || String(p.playerId ?? "").trim()) === cfg.id);
+			return { ...cfg, score: syncScores ? (srcPlayer?.score ?? null) : null };
+		})
+	);
+	const outputWidth = $derived(Math.max(1, finite(width, Math.max(1, ...layoutConfigs.map((player) => player.x + player.width)))));
+	const outputHeight = $derived(Math.max(1, finite(height, Math.max(1, ...layoutConfigs.map((player) => player.y + player.height)))));
 	const message = $derived({
 		type: "beatkhana:multiview-config",
 		version: 1,

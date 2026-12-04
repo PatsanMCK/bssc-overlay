@@ -484,4 +484,12 @@
 	}
 	@keyframes frogBreathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
 	@keyframes tallyPulse { 0% { opacity: 1; } 100% { opacity: 0.2; } }
+
+	@media (prefers-reduced-motion: reduce) {
+		.seal-frog,
+		.live-square.running,
+		.anim-vs {
+			animation: none;
+		}
+	}
 </style>

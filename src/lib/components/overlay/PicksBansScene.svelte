@@ -12,8 +12,11 @@
 	import CastersDock from './CastersDock.svelte';
 	import MatchHeader from './MatchHeader.svelte';
 
-	let { state: overlay, castersLive }: { state: OverlayState; castersLive?: DiscordCastersLive } =
-		$props();
+	let {
+		state: overlay,
+		castersLive,
+		synced = true
+	}: { state: OverlayState; castersLive?: DiscordCastersLive; synced?: boolean } = $props();
 
 	interface DraftAnnouncement {
 		seq: number;
@@ -27,6 +30,7 @@
 
 	let announcement = $state<DraftAnnouncement | null>(null);
 	let lastSeenEventSeq = untrack(() => overlay.lastDraftEvent?.seq ?? 0);
+	let baselineSynced = untrack(() => synced);
 	let hideTimer: ReturnType<typeof setTimeout> | null = null;
 
 	onMount(() => {
@@ -37,6 +41,13 @@
 
 	$effect(() => {
 		const ev = overlay.lastDraftEvent;
+		if (!baselineSynced) {
+			if (synced) {
+				baselineSynced = true;
+				lastSeenEventSeq = ev?.seq ?? 0;
+			}
+			return;
+		}
 		if (!ev) {
 			lastSeenEventSeq = 0;
 			return;
@@ -1314,4 +1325,13 @@
 	@keyframes taSlash { from { opacity: 0; transform: scale(1.25); } to { opacity: 1; transform: scale(1); } }
 	@keyframes taCornerSnap { from { opacity: 0; transform: scale(1.4); } to { opacity: 1; transform: scale(1); } }
 	@keyframes taTimer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+	@media (prefers-reduced-motion: reduce) {
+		.turn-banner,
+		.ta-overlay,
+		.ta-overlay * {
+			animation: none !important;
+			transition: none !important;
+		}
+	}
 </style>
