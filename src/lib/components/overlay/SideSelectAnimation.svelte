@@ -171,7 +171,7 @@
 									{rollWin === slot ? 'WON ROLL / CHOSE TEAM 2' : 'TEAM 2'}
 								{/if}
 							{:else}
-								{highlightSlot === slot ? 'CANDIDATE' : 'STANDBY'}
+								{highlightSlot === slot ? 'TEAM 1' : 'TEAM 2'}
 							{/if}
 						</div>
 					</div>
