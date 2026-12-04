@@ -7,9 +7,11 @@ export const saberOptions = [
 	{ value: 'default', label: 'Default' },
 	{ value: 'beatkhana', label: 'BeatKhana' },
 	{ value: 'cg5', label: 'CG5' },
-	{ value: 'cube-community-new', label: 'Cube Community, this is incomplete' },
-	{ value: 'cube-community-v1', label: 'Cube Community V1, this is incomplete' },
+	{ value: 'cube-community-new', label: 'Cube Community' },
+	{ value: 'cube-community-v1', label: 'Cube Community V1' },
 	{ value: 'euc', label: 'European Championship' },
+	{ value: 'sc-saber', label: 'SC Saber' },
+	{ value: 'sc-saber-cc', label: 'SC Saber CC' },
 	{ value: 'spider-slider-sticks', label: 'Spider Slider Sticks' }
 ] as const;
 

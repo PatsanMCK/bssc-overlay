@@ -1,5 +1,6 @@
 import { VALID_CORNER_POSITIONS, normalizeCornerLayouts } from './cornerLayout';
 import { cloneQualifiersMaps, createDefaultState } from './defaultState';
+import { saberOptions, type ReplaySaberModel } from './replayOptions';
 import { SPOTIFY_OVERLAY_SCENES } from './spotify';
 import type {
 	DraftActionType,
@@ -22,6 +23,7 @@ const VALID_DIFFS = new Set<string>(['Easy', 'Normal', 'Hard', 'Expert', 'Expert
 const VALID_STATUS = new Set<string>(['available', 'picked', 'banned', 'tiebreaker']);
 const VALID_ACTIONS = new Set<string>(['protect', 'ban', 'pick', 'tiebreaker']);
 const VALID_CORNERS = new Set<string>(VALID_CORNER_POSITIONS);
+const VALID_SABERS = new Set<string>(saberOptions.map((o) => o.value));
 
 const BASE_TEMPLATE = createDefaultState();
 const BASE_MAP = BASE_TEMPLATE.maps[0];
@@ -318,7 +320,10 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 				enabled: asBool(rawRp.enabled, base.gameplay.replay.enabled),
 				syncKind: rawRp.syncKind === 'wait-for-all' ? 'wait-for-all' : 'slow',
 				waitSeconds: asNum(rawRp.waitSeconds, base.gameplay.replay.waitSeconds, 1, 60),
-				saber: asStr(rawRp.saber, base.gameplay.replay.saber) as OverlayState['gameplay']['replay']['saber'],
+				saber:
+					typeof rawRp.saber === 'string' && VALID_SABERS.has(rawRp.saber)
+						? (rawRp.saber as ReplaySaberModel)
+						: base.gameplay.replay.saber,
 				lights: rawRp.lights === 'full' || rawRp.lights === 'none' ? rawRp.lights : 'static',
 				masterVolume: asNum(rawRp.masterVolume, base.gameplay.replay.masterVolume, 0, 1),
 				hitsoundVolume: asNum(rawRp.hitsoundVolume, base.gameplay.replay.hitsoundVolume, 0, 1),

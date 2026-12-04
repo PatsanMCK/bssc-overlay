@@ -1,3 +1,5 @@
+import type { ReplayLightMode, ReplaySaberModel, ReplaySyncKind } from './replayOptions';
+
 export type SceneId = 'waiting' | 'picksbans' | 'preview' | 'gameplay' | 'mapend' | 'matchend' | 'casters';
 
 export type CornerPosition =
@@ -270,17 +272,10 @@ export interface BeatKhanaRuntimeConfig {
 
 export interface ReplayCompositorConfig {
 	enabled: boolean;
-	syncKind: 'slow' | 'wait-for-all';
+	syncKind: ReplaySyncKind;
 	waitSeconds: number;
-	saber:
-		| 'default'
-		| 'beatkhana'
-		| 'cg5'
-		| 'cube-community-new'
-		| 'cube-community-v1'
-		| 'euc'
-		| 'spider-slider-sticks';
-	lights: 'full' | 'static' | 'none';
+	saber: ReplaySaberModel;
+	lights: ReplayLightMode;
 	masterVolume: number;
 	hitsoundVolume: number;
 	disableGameUI: boolean;
