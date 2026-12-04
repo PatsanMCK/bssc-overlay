@@ -82,9 +82,8 @@
 
 	<!-- Bottom Broadcast Strip -->
 	<footer class="bottom-bar">
-		<div class="vc-pill">
+		<div class="vc-pill" aria-label={live.status === 'voice_connected' ? 'Voice connected' : 'Voice disconnected'}>
 			<span class="vc-dot" class:online={live.status === 'voice_connected'}></span>
-			<span>{live.channelName ? `BeatKhana! Casters (${live.channelName})` : 'BeatKhana! Casters'}</span>
 		</div>
 	</footer>
 </section>
