@@ -52,7 +52,7 @@
 				phase = 'line';
 				schedule(() => {
 					phase = 'open';
-				}, 360);
+				}, 520);
 			}
 		} else if (target && shown && target.guid === shown.guid) {
 			if (
@@ -73,7 +73,7 @@
 				schedule(() => {
 					phase = 'hidden';
 					shown = null;
-				}, 440);
+				}, 680);
 			}
 		}
 	});
@@ -198,9 +198,14 @@
 	.bt-scrim {
 		position: absolute;
 		inset: 0;
-		background: rgba(0, 0, 0, 0.56);
+		background: rgba(0, 0, 0, 0.58);
 		opacity: 0;
-		transition: opacity 420ms ease;
+		transition: opacity 680ms cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.bt-root.phase-line .bt-scrim {
+		opacity: 0.45;
+		animation: btScrimIn 520ms ease-out both;
 	}
 
 	.bt-root.phase-open .bt-scrim {
@@ -209,7 +214,7 @@
 
 	.bt-root.phase-closing .bt-scrim {
 		opacity: 0;
-		transition-duration: 360ms;
+		transition-duration: 580ms;
 	}
 
 	.bt-curtain {
@@ -222,13 +227,13 @@
 		transform-origin: center center;
 		box-shadow: 0 22px 60px rgba(0, 0, 0, 0.72);
 		transition:
-			transform 460ms cubic-bezier(0.16, 1, 0.3, 1),
-			opacity 360ms ease;
+			transform 680ms cubic-bezier(0.22, 1, 0.36, 1),
+			opacity 520ms ease;
 	}
 
 	.bt-root.phase-line .bt-curtain {
-		transform: scaleY(0.015);
-		animation: btLineDraw 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+		transform: scaleX(1) scaleY(0.012);
+		animation: btLineDraw 520ms cubic-bezier(0.4, 0, 0.2, 1) both;
 	}
 
 	.bt-root.phase-open .bt-curtain {
@@ -237,11 +242,11 @@
 	}
 
 	.bt-root.phase-closing .bt-curtain {
-		transform: scaleY(0.015);
+		transform: scaleX(1) scaleY(0.012);
 		opacity: 0;
 		transition:
-			transform 360ms cubic-bezier(0.55, 0, 1, 0.45),
-			opacity 320ms ease 100ms;
+			transform 540ms cubic-bezier(0.4, 0, 0.2, 1),
+			opacity 420ms ease 180ms;
 	}
 
 	.bt-band {
@@ -252,10 +257,10 @@
 		justify-content: space-between;
 		gap: 40px;
 		opacity: 0;
-		transform: translateY(12px);
+		transform: translateY(14px);
 		transition:
-			opacity 320ms ease 120ms,
-			transform 360ms cubic-bezier(0.16, 1, 0.3, 1) 120ms;
+			opacity 480ms ease 220ms,
+			transform 560ms cubic-bezier(0.22, 1, 0.36, 1) 220ms;
 	}
 
 	.bt-root.phase-open .bt-band {
@@ -265,8 +270,9 @@
 
 	.bt-root.phase-closing .bt-band {
 		opacity: 0;
+		transform: translateY(-6px);
 		transition-delay: 0ms;
-		transition-duration: 180ms;
+		transition-duration: 240ms;
 	}
 
 	.bt-edge {
@@ -413,12 +419,26 @@
 		will-change: transform;
 	}
 
-	@keyframes btLineDraw {
+	@keyframes btScrimIn {
 		from {
-			transform: scaleX(0) scaleY(0.015);
+			opacity: 0;
 		}
 		to {
-			transform: scaleX(1) scaleY(0.015);
+			opacity: 0.45;
+		}
+	}
+
+	@keyframes btLineDraw {
+		from {
+			transform: scaleX(0) scaleY(0.012);
+			opacity: 0;
+		}
+		20% {
+			opacity: 1;
+		}
+		to {
+			transform: scaleX(1) scaleY(0.012);
+			opacity: 1;
 		}
 	}
 
