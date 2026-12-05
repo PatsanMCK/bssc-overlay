@@ -11,13 +11,17 @@
 		castersLive,
 		monitorMode = false,
 		availableFiles = [],
-		filesLoaded = true
+		filesLoaded = true,
+		fadeOutMs = 0,
+		audioTail = false
 	}: {
 		state: OverlayState;
 		castersLive?: DiscordCastersLive;
 		monitorMode?: boolean;
 		availableFiles?: PreviewFileInfo[];
 		filesLoaded?: boolean;
+		fadeOutMs?: number;
+		audioTail?: boolean;
 	} = $props();
 
 	const showCasters = $derived(shouldShowCastersDock(castersLive, overlay.casters, 'preview'));
@@ -116,13 +120,43 @@
 		}
 	});
 
-	// Sync mute, volume, loop without restarting playback
+	// Sync mute, volume, loop without restarting playback (yields volume control during active fade-out)
 	$effect(() => {
 		const el = videoEl;
 		if (!el) return;
 		el.muted = monitorMode || overlay.preview.muted || autoplayMutedFallback;
-		el.volume = Math.max(0, Math.min(1, overlay.preview.volume));
 		el.loop = overlay.preview.loop;
+		if (fadeOutMs <= 0) {
+			el.volume = Math.max(0, Math.min(1, overlay.preview.volume));
+		}
+	});
+
+	// Smooth perceptual (quadratic ease-out) audio fade-out when transitioning away from Preview
+	$effect(() => {
+		const durationMs = fadeOutMs;
+		const el = untrack(() => videoEl);
+		if (!el || durationMs <= 0 || el.muted || el.volume <= 0) return;
+
+		const startVol = el.volume;
+		const startedAt = performance.now();
+		let rafId = 0;
+
+		const step = (now: number) => {
+			const t = Math.min(1, Math.max(0, (now - startedAt) / durationMs));
+			const gain = (1 - t) * (1 - t);
+			el.volume = Math.max(0, Math.min(1, startVol * gain));
+			if (t < 1) {
+				rafId = requestAnimationFrame(step);
+			} else {
+				el.volume = 0;
+				el.pause();
+			}
+		};
+
+		rafId = requestAnimationFrame(step);
+		return () => {
+			if (rafId) cancelAnimationFrame(rafId);
+		};
 	});
 
 	// Sync play/pause state only when videoEl, resolvedUrl, or playing flag changes
@@ -172,7 +206,7 @@
 	});
 </script>
 
-<section class="preview-scene">
+<section class="preview-scene" class:audio-tail={audioTail} aria-hidden={audioTail || undefined}>
 	{#if hasVideo && resolvedUrl}
 		<video
 			bind:this={videoEl}
@@ -187,6 +221,7 @@
 			onerror={() => (videoFailed = true)}
 		></video>
 
+		{#if !audioTail}
 		<!-- Initial 0–20s Clean Preview Lower-Third, Bug & Commentary Plate -->
 		{#if showCasters}
 			<div class="preview-casters-plate" class:hud-exiting={isBlurredShowcase}>
@@ -335,7 +370,8 @@
 				</aside>
 			</div>
 		{/if}
-	{:else}
+		{/if}
+	{:else if !audioTail}
 		<!-- Strict pure black screen when no local .mp4 is present -->
 		<div class="black-fallback" aria-label="No map preview video available"></div>
 	{/if}
@@ -348,6 +384,15 @@
 		background: #000000;
 		position: relative;
 		overflow: hidden;
+	}
+
+	.preview-scene.audio-tail {
+		position: absolute;
+		width: 0;
+		height: 0;
+		opacity: 0;
+		pointer-events: none;
+		z-index: -1;
 	}
 
 	.black-fallback {

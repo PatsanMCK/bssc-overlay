@@ -32,9 +32,12 @@
 	let transitionActive = $state(false);
 	let transitionStyle = $state<TransitionStyle>('stinger');
 	let transitionKey = $state(0);
+	let previewFadeOutMs = $state(0);
+	let previewAudioTail = $state(false);
 
 	let swapTimer: ReturnType<typeof setTimeout> | null = null;
 	let endTimer: ReturnType<typeof setTimeout> | null = null;
+	let audioTailTimer: ReturnType<typeof setTimeout> | null = null;
 
 	// Hoisted preview file list so PreviewScene has zero fetch delay on switch
 	// and the upcoming map preview can warm in browser cache ahead of time
@@ -80,12 +83,37 @@
 		scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
 	}
 
+	function clearPreviewFade() {
+		if (audioTailTimer) {
+			clearTimeout(audioTailTimer);
+			audioTailTimer = null;
+		}
+		previewFadeOutMs = 0;
+		previewAudioTail = false;
+	}
+
 	function runTransition(targetScene: SceneId, style: TransitionStyle) {
 		if (swapTimer) clearTimeout(swapTimer);
 		if (endTimer) clearTimeout(endTimer);
 
+		const leavingPreview = displayedScene === 'preview' && targetScene !== 'preview';
+		if (targetScene === 'preview') {
+			clearPreviewFade();
+		}
+
 		if (style === 'cut' || prefersReducedMotion()) {
 			transitionActive = false;
+			if (leavingPreview && !isMonitor) {
+				const tailMs = 450;
+				previewFadeOutMs = tailMs;
+				previewAudioTail = true;
+				if (audioTailTimer) clearTimeout(audioTailTimer);
+				audioTailTimer = setTimeout(() => {
+					previewAudioTail = false;
+					previewFadeOutMs = 0;
+					audioTailTimer = null;
+				}, tailMs + 40);
+			}
 			displayedScene = targetScene;
 			return;
 		}
@@ -97,8 +125,16 @@
 		const swapAtMs = style === 'shutter' ? 520 : 700;
 		const endAtMs = style === 'shutter' ? 1120 : 1520;
 
+		if (leavingPreview && !isMonitor) {
+			previewFadeOutMs = Math.max(120, swapAtMs - 30);
+			previewAudioTail = false;
+		}
+
 		swapTimer = setTimeout(() => {
 			displayedScene = targetScene;
+			if (leavingPreview) {
+				previewFadeOutMs = 0;
+			}
 		}, swapAtMs);
 
 		endTimer = setTimeout(() => {
@@ -147,6 +183,7 @@
 			window.removeEventListener('resize', updateScale);
 			if (swapTimer) clearTimeout(swapTimer);
 			if (endTimer) clearTimeout(endTimer);
+			if (audioTailTimer) clearTimeout(audioTailTimer);
 			sync.destroy();
 		};
 	});
@@ -158,14 +195,6 @@
 			<WaitingScene state={sync.state} castersLive={sync.castersLive} />
 		{:else if displayedScene === 'picksbans'}
 			<PicksBansScene state={sync.state} castersLive={sync.castersLive} synced={sync.synced} />
-		{:else if displayedScene === 'preview'}
-			<PreviewScene
-				state={sync.state}
-				castersLive={sync.castersLive}
-				monitorMode={isMonitor}
-				availableFiles={availablePreviews}
-				filesLoaded={previewsLoaded}
-			/>
 		{:else if displayedScene === 'gameplay'}
 			<GameplayScene state={sync.state} castersLive={sync.castersLive} monitorMode={isMonitor} />
 		{:else if displayedScene === 'mapend'}
@@ -174,6 +203,18 @@
 			<MatchEndScene state={sync.state} castersLive={sync.castersLive} />
 		{:else if displayedScene === 'casters'}
 			<CastersScene state={sync.state} live={sync.castersLive} />
+		{/if}
+
+		{#if displayedScene === 'preview' || previewAudioTail}
+			<PreviewScene
+				state={sync.state}
+				castersLive={sync.castersLive}
+				monitorMode={isMonitor}
+				availableFiles={availablePreviews}
+				filesLoaded={previewsLoaded}
+				fadeOutMs={previewFadeOutMs}
+				audioTail={displayedScene !== 'preview' && previewAudioTail}
+			/>
 		{/if}
 
 		{#if preloadPreviewUrl}
