@@ -48,7 +48,12 @@
 	const REPLAY_RENDER_SETTINGS = {
 		renderScale: 1,
 		outputWidth: REPLAY_RENDER_WIDTH,
-		outputHeight: REPLAY_RENDER_HEIGHT
+		outputHeight: REPLAY_RENDER_HEIGHT,
+		useMapEnvironment: false,
+		preferReplayEnvironment: false,
+		overrideEnvironment: true,
+		environmentOverrideId: 'DefaultEnvironment',
+		staticLights: true
 	} as const;
 
 	let compositorReady = $state(false);
@@ -352,7 +357,7 @@
 						syncKind={replayCfg.syncKind}
 						waitSeconds={replayCfg.waitSeconds}
 						saber={replayCfg.saber}
-						lights={replayCfg.lights}
+						lights="static"
 						masterVolume={replayCfg.masterVolume}
 						hitsoundVolume={replayCfg.hitsoundVolume}
 						disableGameUI={replayCfg.disableGameUI}

@@ -14,6 +14,11 @@
 		renderScale?: number;
 		outputWidth?: number;
 		outputHeight?: number;
+		useMapEnvironment?: boolean;
+		preferReplayEnvironment?: boolean;
+		overrideEnvironment?: boolean;
+		environmentOverrideId?: string;
+		staticLights?: boolean;
 	}
 
 	export interface ReplayScore {
@@ -221,7 +226,7 @@
 		let layout = `${msg.scores.rateHz}`;
 		let scorePart = "";
 		for (const p of msg.players) {
-			layout += `|${p.id}:${p.playerId}:${p.platformIds.join(",")}:${p.x},${p.y},${p.width},${p.height}:${p.visible ? 1 : 0}:${p.masterVolume}:${p.hitsoundVolume}:${p.disableGameUI ? 1 : 0}:${p.hidePlatform ? 1 : 0}:${p.lights}:${p.settings.saberModel}:${p.settings.compositorSyncType}:${p.settings.compositorWaitSeconds}:${p.settings.renderScale ?? ""}:${p.settings.outputWidth ?? ""}:${p.settings.outputHeight ?? ""}`;
+			layout += `|${p.id}:${p.playerId}:${p.platformIds.join(",")}:${p.x},${p.y},${p.width},${p.height}:${p.visible ? 1 : 0}:${p.masterVolume}:${p.hitsoundVolume}:${p.disableGameUI ? 1 : 0}:${p.hidePlatform ? 1 : 0}:${p.lights}:${p.settings.saberModel}:${p.settings.compositorSyncType}:${p.settings.compositorWaitSeconds}:${p.settings.renderScale ?? ""}:${p.settings.outputWidth ?? ""}:${p.settings.outputHeight ?? ""}:${p.settings.overrideEnvironment ? 1 : 0}:${p.settings.environmentOverrideId ?? ""}:${p.settings.staticLights ? 1 : 0}`;
 			const sc = p.score;
 			scorePart += sc
 				? `|${sc.songPosition ?? ""},${sc.score ?? ""},${sc.scoreWithModifiers ?? ""},${sc.accuracy ?? ""},${sc.combo ?? ""},${sc.notesMissed ?? ""},${sc.badCuts ?? ""},${sc.wallHits ?? ""},${sc.bombHits ?? ""}`
