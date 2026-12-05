@@ -179,12 +179,21 @@
 				overlay.lastDraftEvent.kind !== 'clear' &&
 				overlay.lastDraftEvent.mapId === map.id}
 
+			{@const hasStatus = Boolean(
+				protector ||
+					(map.status === 'picked' && actor) ||
+					(map.status === 'banned' && actor) ||
+					map.status === 'tiebreaker' ||
+					winnerPlayer
+			)}
+
 			<article
 				class="map-card"
 				class:picked={map.status === 'picked'}
 				class:banned={map.status === 'banned'}
 				class:tiebreaker={map.status === 'tiebreaker'}
 				class:protected={map.protectedBy !== null}
+				class:has-status={hasStatus}
 				class:p1-actor={map.actionedBy === 'p1'}
 				class:p2-actor={map.actionedBy === 'p2'}
 				class:just-hit={justUpdated}
@@ -259,7 +268,7 @@
 						</div>
 
 						<!-- Status Footer (Protect / Pick / Ban / Winner) -->
-						{#if protector || (map.status === 'picked' && actor) || (map.status === 'banned' && actor) || map.status === 'tiebreaker' || winnerPlayer}
+						{#if hasStatus}
 							<div class="status-row">
 								{#if protector}
 									<div class="badge protect-badge">
@@ -629,11 +638,11 @@
 
 	.map-card {
 		width: 586px;
-		height: 214px;
+		height: 172px;
 		background: #0b0b0b;
 		border: 2px solid rgba(255, 255, 255, 0.34);
 		display: grid;
-		grid-template-columns: 206px 1fr;
+		grid-template-columns: 172px 1fr;
 		position: relative;
 		overflow: hidden;
 		animation: cardEnter 480ms var(--ease-snap) both;
@@ -647,8 +656,8 @@
 
 	.pool-stage.compact .map-card {
 		width: 580px;
-		height: 184px;
-		grid-template-columns: 168px 1fr;
+		height: 162px;
+		grid-template-columns: 162px 1fr;
 	}
 
 	/* States */
@@ -785,23 +794,23 @@
 
 	/* Card Body */
 	.card-body {
-		padding: 15px 18px;
+		padding: 13px 16px;
 		display: flex;
 		flex-direction: column;
 		justify-content: space-between;
-		gap: 10px;
+		gap: 8px;
 		min-width: 0;
 	}
 
 	.pool-stage.compact .card-body {
-		padding: 12px 15px;
-		gap: 7px;
+		padding: 11px 14px;
+		gap: 6px;
 	}
 
 	.card-head {
 		display: flex;
 		flex-direction: column;
-		gap: 3px;
+		gap: 2px;
 		min-width: 0;
 	}
 
@@ -817,7 +826,7 @@
 		font-size: 22px;
 		font-weight: 700;
 		color: #ffffff;
-		line-height: 1.16;
+		line-height: 1.15;
 		display: -webkit-box;
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
@@ -825,6 +834,11 @@
 		overflow: hidden;
 		min-width: 0;
 		flex: 1;
+	}
+
+	.map-card.has-status .song-name {
+		-webkit-line-clamp: 1;
+		line-clamp: 1;
 	}
 
 	.pool-stage.compact .song-name {
@@ -880,12 +894,12 @@
 	.card-footer {
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
+		gap: 7px;
 		min-width: 0;
 	}
 
 	.pool-stage.compact .card-footer {
-		gap: 6px;
+		gap: 5px;
 	}
 
 	.telemetry-grid {
@@ -896,10 +910,10 @@
 	}
 
 	.tel-cell {
-		padding: 6px 9px;
+		padding: 8px 10px;
 		display: flex;
 		flex-direction: column;
-		gap: 2px;
+		gap: 3px;
 		border-right: 1px solid rgba(255, 255, 255, 0.14);
 		min-width: 0;
 	}
@@ -908,8 +922,10 @@
 		border-right: none;
 	}
 
+	.map-card.has-status .tel-cell,
 	.pool-stage.compact .tel-cell {
-		padding: 4px 7px;
+		padding: 4px 8px;
+		gap: 1px;
 	}
 
 	.tel-lbl {
@@ -921,13 +937,14 @@
 	}
 
 	.tel-val {
-		font-size: 15.5px;
+		font-size: 17px;
 		font-weight: 700;
 		color: #ffffff;
 		line-height: 1.15;
 		white-space: nowrap;
 	}
 
+	.map-card.has-status .tel-val,
 	.pool-stage.compact .tel-val {
 		font-size: 14px;
 	}
