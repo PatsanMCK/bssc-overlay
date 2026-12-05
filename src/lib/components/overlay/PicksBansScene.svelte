@@ -246,42 +246,40 @@
 					</div>
 
 					<!-- Status Footer (Protect / Pick / Ban / Winner) -->
-					<div class="status-row">
-						{#if protector}
-							<div class="badge protect-badge">
-								<svg class="shield-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-									<path d="M8 1L2 3.5V8c0 3.7 2.6 6.5 6 7.5 3.4-1 6-3.8 6-7.5V3.5L8 1z" />
-								</svg>
-								<span>Protected: {protector.name}</span>
-							</div>
-						{/if}
+					{#if protector || (map.status === 'picked' && actor) || (map.status === 'banned' && actor) || map.status === 'tiebreaker' || winnerPlayer}
+						<div class="status-row">
+							{#if protector}
+								<div class="badge protect-badge">
+									<svg class="shield-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+										<path d="M8 1L2 3.5V8c0 3.7 2.6 6.5 6 7.5 3.4-1 6-3.8 6-7.5V3.5L8 1z" />
+									</svg>
+									<span>Protected: {protector.name}</span>
+								</div>
+							{/if}
 
-						{#if map.status === 'picked' && actor}
-							<div class="badge pick-badge {map.actionedBy}">
-								<img src={actor.avatarUrl} alt="" class="badge-pfp" />
-								<span>Picked: {actor.name}</span>
-							</div>
-						{:else if map.status === 'banned' && actor}
-							<div class="badge ban-badge {map.actionedBy}">
-								<img src={actor.avatarUrl} alt="" class="badge-pfp" />
-								<span>Banned: {actor.name}</span>
-							</div>
-						{:else if map.status === 'tiebreaker'}
-							<div class="badge tb-badge">
-								<span>Tiebreaker Decider</span>
-							</div>
-						{:else if !protector}
-							<div class="badge open-badge">
-								<span>Available</span>
-							</div>
-						{/if}
+							{#if map.status === 'picked' && actor}
+								<div class="badge pick-badge {map.actionedBy}">
+									<img src={actor.avatarUrl} alt="" class="badge-pfp" />
+									<span>Picked: {actor.name}</span>
+								</div>
+							{:else if map.status === 'banned' && actor}
+								<div class="badge ban-badge {map.actionedBy}">
+									<img src={actor.avatarUrl} alt="" class="badge-pfp" />
+									<span>Banned: {actor.name}</span>
+								</div>
+							{:else if map.status === 'tiebreaker'}
+								<div class="badge tb-badge">
+									<span>Tiebreaker Decider</span>
+								</div>
+							{/if}
 
-						{#if winnerPlayer}
-							<div class="badge winner-badge {map.winner}">
-								<span>Won: {winnerPlayer.name}</span>
-							</div>
-						{/if}
-					</div>
+							{#if winnerPlayer}
+								<div class="badge winner-badge {map.winner}">
+									<span>Won: {winnerPlayer.name}</span>
+								</div>
+							{/if}
+						</div>
+					{/if}
 				</div>
 			</article>
 		{/each}
@@ -881,11 +879,6 @@
 	.shield-icon {
 		width: 14px;
 		height: 14px;
-	}
-
-	.open-badge {
-		border: 1px solid rgba(255, 255, 255, 0.24);
-		color: var(--ink-muted);
 	}
 
 	.protect-badge {
