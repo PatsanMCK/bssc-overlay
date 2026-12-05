@@ -49,14 +49,42 @@ export function createEmptyCastersLive(): DiscordCastersLive {
 	};
 }
 
+export const MOCK_CASTERS_MEMBERS: readonly DiscordCasterMember[] = [
+	{
+		id: 'mock-caster-1',
+		username: 'caster1',
+		displayName: 'Caster 1',
+		avatarUrl: '/saba-mark-white.png',
+		selfMute: false,
+		selfDeaf: false,
+		serverMute: false,
+		serverDeaf: false,
+		speaking: true,
+		inChannel: true
+	},
+	{
+		id: 'mock-caster-2',
+		username: 'caster2',
+		displayName: 'Caster 2',
+		avatarUrl: '/saba-mark-white.png',
+		selfMute: false,
+		selfDeaf: false,
+		serverMute: false,
+		serverDeaf: false,
+		speaking: false,
+		inChannel: true
+	}
+];
+
 export function getVisibleCasters(
-	live: DiscordCastersLive,
+	live: DiscordCastersLive | undefined,
 	settings: CastersOverlaySettings
 ): DiscordCasterMember[] {
+	const source = settings.mockEnabled ? MOCK_CASTERS_MEMBERS : (live?.members ?? []);
 	const excluded = new Set(settings.excludedUserIds ?? []);
 	const seen = new Set<string>();
 	const out: DiscordCasterMember[] = [];
-	for (const m of live.members ?? []) {
+	for (const m of source) {
 		if (!m?.id || excluded.has(m.id) || seen.has(m.id)) continue;
 		seen.add(m.id);
 		out.push(m);
@@ -65,7 +93,7 @@ export function getVisibleCasters(
 }
 
 export function getCornerCasters(
-	live: DiscordCastersLive,
+	live: DiscordCastersLive | undefined,
 	settings: CastersOverlaySettings
 ): DiscordCasterMember[] {
 	const visible = getVisibleCasters(live, settings);
@@ -103,7 +131,7 @@ export function shouldShowCastersDock(
 	settings: CastersOverlaySettings,
 	scene: SceneId
 ): boolean {
-	if (!live || !settings.cornerEnabled || scene === 'casters') return false;
+	if ((!live && !settings.mockEnabled) || !settings.cornerEnabled || scene === 'casters') return false;
 	if (!Array.isArray(settings.cornerScenes) || !settings.cornerScenes.includes(scene)) return false;
 	return getCornerCasters(live, settings).length > 0;
 }

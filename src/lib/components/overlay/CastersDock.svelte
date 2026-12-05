@@ -15,8 +15,8 @@
 	} = $props();
 
 	const visible = $derived(shouldShowCastersDock(live, settings, scene));
-	const casters = $derived(live && visible ? getCornerCasters(live, settings).slice(0, 2) : []);
-	const voiceActive = $derived(live?.status === 'voice_connected');
+	const casters = $derived(visible ? getCornerCasters(live, settings).slice(0, 2) : []);
+	const voiceActive = $derived(Boolean(settings.mockEnabled || live?.status === 'voice_connected'));
 	const anySpeaking = $derived(voiceActive && casters.some((m) => m.speaking));
 	const slotCount = $derived(casters.length >= 2 ? 2 : 1);
 </script>

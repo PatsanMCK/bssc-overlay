@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { browser } from '$app/environment';
 	import { env } from '$env/dynamic/public';
-	import { getCasterDockBay } from '$lib/casters';
+	import { getCasterDockBay, MOCK_CASTERS_MEMBERS } from '$lib/casters';
 	import {
 		createDefaultSpotifyCornerLayouts,
 		getDefaultSpotifyCornerLayout,
@@ -3284,6 +3284,7 @@
 
 			{#if activeTab === 'casters'}
 				{@const liveVc = sync.castersLive}
+				{@const rosterMembers = sync.state.casters.mockEnabled ? MOCK_CASTERS_MEMBERS : liveVc.members}
 				<div class="panel">
 					<div class="panel-head">
 						<div>
@@ -3314,6 +3315,13 @@
 							>
 								Casters Dock: {sync.state.casters.cornerEnabled ? 'On' : 'Off'}
 							</button>
+							<button
+								class="btn"
+								class:active-toggle={Boolean(sync.state.casters.mockEnabled)}
+								onclick={() => updateState((d) => { d.casters.mockEnabled = !d.casters.mockEnabled; })}
+							>
+								Mock Casters: {sync.state.casters.mockEnabled ? 'On' : 'Off'}
+							</button>
 						</div>
 						<div class="col-sm">
 							{#each SCENES.filter((s) => s.id !== 'casters') as sc (sc.id)}
@@ -3336,17 +3344,19 @@
 
 					<div class="sub-box">
 						<div class="row-between">
-							<span class="field-label">BeatKhana! Casters Roster ({liveVc.members.length})</span>
+							<span class="field-label">
+								{sync.state.casters.mockEnabled ? 'Mock Casters Roster' : 'BeatKhana! Casters Roster'} ({rosterMembers.length})
+							</span>
 							<div class="row-wrap">
 								<button class="btn" onclick={() => updateState((d) => { d.casters.slot1UserId = null; d.casters.slot2UserId = null; })}>Auto Slots</button>
 								<button class="btn" onclick={() => updateState((d) => { [d.casters.slot1UserId, d.casters.slot2UserId] = [d.casters.slot2UserId, d.casters.slot1UserId]; })}>Swap Slot 1 / 2</button>
 							</div>
 						</div>
-						{#if liveVc.members.length === 0}
+						{#if rosterMembers.length === 0}
 							<p class="muted">No casters reported yet — enable BeatKhana! Live Mode on a match with a Casters Channel or assigned casters.</p>
 						{:else}
 							<div class="col-sm">
-								{#each liveVc.members as m (m.id)}
+								{#each rosterMembers as m (m.id)}
 									{@const isExcluded = sync.state.casters.excludedUserIds.includes(m.id)}
 									{@const isSlot1 = sync.state.casters.slot1UserId === m.id}
 									{@const isSlot2 = sync.state.casters.slot2UserId === m.id}

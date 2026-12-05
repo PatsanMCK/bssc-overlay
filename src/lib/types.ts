@@ -349,6 +349,7 @@ export interface CastersOverlaySettings {
 	slot1UserId: string | null;
 	slot2UserId: string | null;
 	excludedUserIds: string[];
+	mockEnabled?: boolean;
 }
 
 export interface DiscordCasterMember {

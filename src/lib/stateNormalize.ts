@@ -347,7 +347,8 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 				: [...base.casters.cornerScenes],
 			slot1UserId: typeof rawCas.slot1UserId === 'string' && rawCas.slot1UserId ? rawCas.slot1UserId : null,
 			slot2UserId: typeof rawCas.slot2UserId === 'string' && rawCas.slot2UserId ? rawCas.slot2UserId : null,
-			excludedUserIds: asStrArray(rawCas.excludedUserIds, base.casters.excludedUserIds)
+			excludedUserIds: asStrArray(rawCas.excludedUserIds, base.casters.excludedUserIds),
+			mockEnabled: asBool(rawCas.mockEnabled, false)
 		},
 		spotify: {
 			cornerEnabled: asBool(rawSp.cornerEnabled, base.spotify.cornerEnabled),

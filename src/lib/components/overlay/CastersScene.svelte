@@ -13,7 +13,7 @@
 
 	const casters = $derived(getVisibleCasters(live, overlay.casters));
 	const isCompact = $derived(casters.length > 3);
-	const voiceActive = $derived(live.status === 'voice_connected');
+	const voiceActive = $derived(Boolean(overlay.casters.mockEnabled || live.status === 'voice_connected'));
 </script>
 
 <section class="casters-scene">
@@ -82,8 +82,8 @@
 
 	<!-- Bottom Broadcast Strip -->
 	<footer class="bottom-bar">
-		<div class="vc-pill" aria-label={live.status === 'voice_connected' ? 'Voice connected' : 'Voice disconnected'}>
-			<span class="vc-dot" class:online={live.status === 'voice_connected'}></span>
+		<div class="vc-pill" aria-label={voiceActive ? 'Voice connected' : 'Voice disconnected'}>
+			<span class="vc-dot" class:online={voiceActive}></span>
 		</div>
 	</footer>
 </section>
