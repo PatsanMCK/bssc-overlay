@@ -221,7 +221,10 @@
 				<!-- Card Body -->
 				<div class="card-body">
 					<div class="card-head">
-						<h2 class="song-name display">{map.songName}</h2>
+						<div class="card-top">
+							<h2 class="song-name display">{map.songName}</h2>
+							<div class="key-pill tabular">!bsr {map.key}</div>
+						</div>
 						<div class="song-artist">
 							{map.songAuthorName}
 							{#if map.songSubName}
@@ -234,15 +237,25 @@
 					</div>
 
 					<div class="card-footer">
-						<div class="meta-bar tabular">
-							<div class="telemetry-row">
-								<span>{Math.round(Number(map.bpm) || 0)} BPM</span>
-								<span aria-hidden="true">/</span>
-								<span>{formatAcc(map.nps)} NPS</span>
-								<span aria-hidden="true">/</span>
-								<span>{formatDuration(map.duration)}</span>
+						<div class="telemetry-grid tabular">
+							<div class="tel-cell">
+								<span class="tel-lbl">BPM</span>
+								<span class="tel-val">{Math.round(Number(map.bpm) || 0)}</span>
 							</div>
-							<div class="key-pill">!bsr {map.key}</div>
+							<div class="tel-cell">
+								<span class="tel-lbl">NPS</span>
+								<span class="tel-val">{formatAcc(map.nps)}</span>
+							</div>
+							<div class="tel-cell">
+								<span class="tel-lbl">NJS</span>
+								<span class="tel-val">
+									{Number(map.njs) > 0 ? Number(map.njs).toFixed(1).replace(/\.0$/, '') : '—'}
+								</span>
+							</div>
+							<div class="tel-cell">
+								<span class="tel-lbl">LEN</span>
+								<span class="tel-val">{formatDuration(map.duration)}</span>
+							</div>
 						</div>
 
 						<!-- Status Footer (Protect / Pick / Ban / Winner) -->
@@ -616,7 +629,7 @@
 
 	.map-card {
 		width: 586px;
-		height: 226px;
+		height: 214px;
 		background: #0b0b0b;
 		border: 2px solid rgba(255, 255, 255, 0.34);
 		display: grid;
@@ -772,7 +785,7 @@
 
 	/* Card Body */
 	.card-body {
-		padding: 16px 20px;
+		padding: 15px 18px;
 		display: flex;
 		flex-direction: column;
 		justify-content: space-between;
@@ -781,8 +794,8 @@
 	}
 
 	.pool-stage.compact .card-body {
-		padding: 13px 16px;
-		gap: 6px;
+		padding: 12px 15px;
+		gap: 7px;
 	}
 
 	.card-head {
@@ -792,29 +805,43 @@
 		min-width: 0;
 	}
 
+	.card-top {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 10px;
+		min-width: 0;
+	}
+
 	.song-name {
-		font-size: 20px;
+		font-size: 22px;
 		font-weight: 700;
 		color: #ffffff;
-		line-height: 1.2;
+		line-height: 1.16;
 		display: -webkit-box;
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
+		min-width: 0;
+		flex: 1;
 	}
 
 	.pool-stage.compact .song-name {
-		font-size: 18px;
+		font-size: 19px;
 	}
 
 	.song-artist {
-		font-size: 15px;
+		font-size: 15.5px;
 		font-weight: 500;
 		color: var(--ink-secondary);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+
+	.pool-stage.compact .song-artist {
+		font-size: 14px;
 	}
 
 	.subname {
@@ -823,39 +850,21 @@
 	}
 
 	.mapper-line {
-		margin-top: 2px;
-		font-size: 13.5px;
+		margin-top: 1px;
+		font-size: 14px;
 		color: var(--ink-muted);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
 
+	.pool-stage.compact .mapper-line {
+		font-size: 13px;
+	}
+
 	.mapper-line strong {
 		color: var(--ink-secondary);
 		font-weight: 600;
-	}
-
-	.card-footer {
-		display: flex;
-		flex-direction: column;
-		gap: 9px;
-		padding-top: 10px;
-		border-top: 1px solid rgba(255, 255, 255, 0.16);
-		min-width: 0;
-	}
-
-	.pool-stage.compact .card-footer {
-		gap: 7px;
-		padding-top: 8px;
-	}
-
-	.meta-bar {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 10px;
-		min-width: 0;
 	}
 
 	.key-pill {
@@ -868,15 +877,59 @@
 		flex-shrink: 0;
 	}
 
-	.telemetry-row {
-		font-size: 13.5px;
-		font-weight: 600;
-		color: var(--ink-secondary);
+	.card-footer {
 		display: flex;
-		align-items: center;
-		gap: 7px;
+		flex-direction: column;
+		gap: 8px;
 		min-width: 0;
+	}
+
+	.pool-stage.compact .card-footer {
+		gap: 6px;
+	}
+
+	.telemetry-grid {
+		display: grid;
+		grid-template-columns: repeat(4, 1fr);
+		border: 1px solid rgba(255, 255, 255, 0.18);
+		background: #060606;
+	}
+
+	.tel-cell {
+		padding: 6px 9px;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		border-right: 1px solid rgba(255, 255, 255, 0.14);
+		min-width: 0;
+	}
+
+	.tel-cell:last-child {
+		border-right: none;
+	}
+
+	.pool-stage.compact .tel-cell {
+		padding: 4px 7px;
+	}
+
+	.tel-lbl {
+		font-size: 10px;
+		font-weight: 700;
+		letter-spacing: 0.08em;
+		color: var(--ink-muted);
+		line-height: 1;
+	}
+
+	.tel-val {
+		font-size: 15.5px;
+		font-weight: 700;
+		color: #ffffff;
+		line-height: 1.15;
 		white-space: nowrap;
+	}
+
+	.pool-stage.compact .tel-val {
+		font-size: 14px;
 	}
 
 	/* Status Badges */
