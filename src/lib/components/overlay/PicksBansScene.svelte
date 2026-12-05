@@ -220,66 +220,67 @@
 
 				<!-- Card Body -->
 				<div class="card-body">
-					<div class="card-top">
-						<div class="title-wrap">
-							<h2 class="song-name display">{map.songName}</h2>
-							<div class="song-artist">
-								{map.songAuthorName}
-								{#if map.songSubName}
-									<span class="subname">{map.songSubName}</span>
+					<div class="card-head">
+						<h2 class="song-name display">{map.songName}</h2>
+						<div class="song-artist">
+							{map.songAuthorName}
+							{#if map.songSubName}
+								<span class="subname">{map.songSubName}</span>
+							{/if}
+						</div>
+						<div class="mapper-line">
+							<span>Mapped by <strong>{map.levelAuthorName}</strong></span>
+						</div>
+					</div>
+
+					<div class="card-footer">
+						<div class="meta-bar tabular">
+							<div class="telemetry-row">
+								<span>{Math.round(Number(map.bpm) || 0)} BPM</span>
+								<span aria-hidden="true">/</span>
+								<span>{formatAcc(map.nps)} NPS</span>
+								<span aria-hidden="true">/</span>
+								<span>{formatDuration(map.duration)}</span>
+							</div>
+							<div class="key-pill">!bsr {map.key}</div>
+						</div>
+
+						<!-- Status Footer (Protect / Pick / Ban / Winner) -->
+						{#if protector || (map.status === 'picked' && actor) || (map.status === 'banned' && actor) || map.status === 'tiebreaker' || winnerPlayer}
+							<div class="status-row">
+								{#if protector}
+									<div class="badge protect-badge">
+										<svg class="shield-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+											<path d="M8 1L2 3.5V8c0 3.7 2.6 6.5 6 7.5 3.4-1 6-3.8 6-7.5V3.5L8 1z" />
+										</svg>
+										<span>Protected: {protector.name}</span>
+									</div>
+								{/if}
+
+								{#if map.status === 'picked' && actor}
+									<div class="badge pick-badge {map.actionedBy}">
+										<img src={actor.avatarUrl} alt="" class="badge-pfp" />
+										<span>Picked: {actor.name}</span>
+									</div>
+								{:else if map.status === 'banned' && actor}
+									<div class="badge ban-badge {map.actionedBy}">
+										<img src={actor.avatarUrl} alt="" class="badge-pfp" />
+										<span>Banned: {actor.name}</span>
+									</div>
+								{:else if map.status === 'tiebreaker'}
+									<div class="badge tb-badge">
+										<span>Tiebreaker Decider</span>
+									</div>
+								{/if}
+
+								{#if winnerPlayer}
+									<div class="badge winner-badge {map.winner}">
+										<span>Won: {winnerPlayer.name}</span>
+									</div>
 								{/if}
 							</div>
-						</div>
-						<div class="key-pill tabular">!bsr {map.key}</div>
+						{/if}
 					</div>
-
-					<div class="mapper-line">
-						<span>Mapped by <strong>{map.levelAuthorName}</strong></span>
-					</div>
-
-					<div class="telemetry-row tabular">
-						<span>{Math.round(Number(map.bpm) || 0)} BPM</span>
-						<span aria-hidden="true">/</span>
-						<span>{formatAcc(map.nps)} NPS</span>
-						<span aria-hidden="true">/</span>
-						<span>{formatDuration(map.duration)}</span>
-					</div>
-
-					<!-- Status Footer (Protect / Pick / Ban / Winner) -->
-					{#if protector || (map.status === 'picked' && actor) || (map.status === 'banned' && actor) || map.status === 'tiebreaker' || winnerPlayer}
-						<div class="status-row">
-							{#if protector}
-								<div class="badge protect-badge">
-									<svg class="shield-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-										<path d="M8 1L2 3.5V8c0 3.7 2.6 6.5 6 7.5 3.4-1 6-3.8 6-7.5V3.5L8 1z" />
-									</svg>
-									<span>Protected: {protector.name}</span>
-								</div>
-							{/if}
-
-							{#if map.status === 'picked' && actor}
-								<div class="badge pick-badge {map.actionedBy}">
-									<img src={actor.avatarUrl} alt="" class="badge-pfp" />
-									<span>Picked: {actor.name}</span>
-								</div>
-							{:else if map.status === 'banned' && actor}
-								<div class="badge ban-badge {map.actionedBy}">
-									<img src={actor.avatarUrl} alt="" class="badge-pfp" />
-									<span>Banned: {actor.name}</span>
-								</div>
-							{:else if map.status === 'tiebreaker'}
-								<div class="badge tb-badge">
-									<span>Tiebreaker Decider</span>
-								</div>
-							{/if}
-
-							{#if winnerPlayer}
-								<div class="badge winner-badge {map.winner}">
-									<span>Won: {winnerPlayer.name}</span>
-								</div>
-							{/if}
-						</div>
-					{/if}
 				</div>
 			</article>
 		{/each}
@@ -771,23 +772,24 @@
 
 	/* Card Body */
 	.card-body {
-		padding: 18px 20px;
+		padding: 16px 20px;
 		display: flex;
 		flex-direction: column;
 		justify-content: space-between;
+		gap: 10px;
 		min-width: 0;
 	}
 
-	.card-top {
+	.pool-stage.compact .card-body {
+		padding: 13px 16px;
+		gap: 6px;
+	}
+
+	.card-head {
 		display: flex;
-		justify-content: space-between;
-		align-items: flex-start;
-		gap: 12px;
-	}
-
-	.title-wrap {
+		flex-direction: column;
+		gap: 3px;
 		min-width: 0;
-		flex: 1;
 	}
 
 	.song-name {
@@ -802,8 +804,11 @@
 		overflow: hidden;
 	}
 
+	.pool-stage.compact .song-name {
+		font-size: 18px;
+	}
+
 	.song-artist {
-		margin-top: 4px;
 		font-size: 15px;
 		font-weight: 500;
 		color: var(--ink-secondary);
@@ -817,18 +822,9 @@
 		margin-left: 4px;
 	}
 
-	.key-pill {
-		font-size: 13px;
-		font-weight: 700;
-		padding: 4px 8px;
-		border: 1.5px solid rgba(255, 255, 255, 0.35);
-		color: #ffffff;
-		white-space: nowrap;
-		flex-shrink: 0;
-	}
-
 	.mapper-line {
-		font-size: 14px;
+		margin-top: 2px;
+		font-size: 13.5px;
 		color: var(--ink-muted);
 		white-space: nowrap;
 		overflow: hidden;
@@ -840,13 +836,47 @@
 		font-weight: 600;
 	}
 
+	.card-footer {
+		display: flex;
+		flex-direction: column;
+		gap: 9px;
+		padding-top: 10px;
+		border-top: 1px solid rgba(255, 255, 255, 0.16);
+		min-width: 0;
+	}
+
+	.pool-stage.compact .card-footer {
+		gap: 7px;
+		padding-top: 8px;
+	}
+
+	.meta-bar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		min-width: 0;
+	}
+
+	.key-pill {
+		font-size: 12.5px;
+		font-weight: 700;
+		padding: 3px 8px;
+		border: 1.5px solid rgba(255, 255, 255, 0.35);
+		color: #ffffff;
+		white-space: nowrap;
+		flex-shrink: 0;
+	}
+
 	.telemetry-row {
-		font-size: 14px;
+		font-size: 13.5px;
 		font-weight: 600;
 		color: var(--ink-secondary);
 		display: flex;
 		align-items: center;
-		gap: 8px;
+		gap: 7px;
+		min-width: 0;
+		white-space: nowrap;
 	}
 
 	/* Status Badges */
@@ -855,8 +885,6 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
-		padding-top: 10px;
-		border-top: 1px solid rgba(255, 255, 255, 0.16);
 	}
 
 	.badge {
