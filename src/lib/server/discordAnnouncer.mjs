@@ -179,7 +179,7 @@ export async function announceDiscordProtectReminder({ team1Name, team2Name }) {
 	const t1 = String(team1Name || '').trim() || 'Team 1';
 	const t2 = String(team2Name || '').trim() || 'Team 2';
 	return postDiscordChannelMessage(
-		`**Team 1 Selected: ${t1}** (Team 2: ${t2}) — **Don't forget your Protects!** (${t1} protects first, then ${t2}.)`
+		`**Team 1 Selected: ${t1}** (Team 2: ${t2}) — **Don't forget your Protects!**`
 	);
 }
 
