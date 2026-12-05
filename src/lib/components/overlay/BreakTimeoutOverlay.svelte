@@ -6,7 +6,7 @@
 	let { timeout }: { timeout: BreakTimeoutState | null | undefined } = $props();
 
 	let nowMs = $state(Date.now());
-	let phase = $state<'hidden' | 'line' | 'open' | 'closing'>('hidden');
+	let phase = $state<'hidden' | 'open' | 'closing'>('hidden');
 	let shown = $state<BreakTimeoutState | null>(null);
 	let timers: ReturnType<typeof setTimeout>[] = [];
 
@@ -46,14 +46,7 @@
 		if (target && target.guid !== shown?.guid) {
 			clearTimers();
 			shown = { ...target };
-			if (prefersReducedMotion()) {
-				phase = 'open';
-			} else {
-				phase = 'line';
-				schedule(() => {
-					phase = 'open';
-				}, 520);
-			}
+			phase = 'open';
 		} else if (target && shown && target.guid === shown.guid) {
 			if (
 				target.endsAtMs !== shown.endsAtMs ||
@@ -103,7 +96,6 @@
 	{@const isP2 = shown.kind === 'team' && shown.callerSlot === 'p2'}
 	<div
 		class="bt-root"
-		class:phase-line={phase === 'line'}
 		class:phase-open={phase === 'open'}
 		class:phase-closing={phase === 'closing'}
 		class:accent-p1={isP1}
@@ -200,21 +192,14 @@
 		inset: 0;
 		background: rgba(0, 0, 0, 0.58);
 		opacity: 0;
-		transition: opacity 680ms cubic-bezier(0.22, 1, 0.36, 1);
-	}
-
-	.bt-root.phase-line .bt-scrim {
-		opacity: 0.45;
-		animation: btScrimIn 520ms ease-out both;
 	}
 
 	.bt-root.phase-open .bt-scrim {
-		opacity: 1;
+		animation: btScrimIn 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 	}
 
 	.bt-root.phase-closing .bt-scrim {
-		opacity: 0;
-		transition-duration: 580ms;
+		animation: btScrimOut 580ms ease forwards;
 	}
 
 	.bt-curtain {
@@ -226,27 +211,15 @@
 		overflow: hidden;
 		transform-origin: center center;
 		box-shadow: 0 22px 60px rgba(0, 0, 0, 0.72);
-		transition:
-			transform 680ms cubic-bezier(0.22, 1, 0.36, 1),
-			opacity 520ms ease;
-	}
-
-	.bt-root.phase-line .bt-curtain {
-		transform: scaleX(1) scaleY(0.012);
-		animation: btLineDraw 520ms cubic-bezier(0.4, 0, 0.2, 1) both;
+		will-change: transform, opacity;
 	}
 
 	.bt-root.phase-open .bt-curtain {
-		transform: scaleX(1) scaleY(1);
-		opacity: 1;
+		animation: btCurtainOpen 1220ms cubic-bezier(0.4, 0, 0.2, 1) both;
 	}
 
 	.bt-root.phase-closing .bt-curtain {
-		transform: scaleX(1) scaleY(0.012);
-		opacity: 0;
-		transition:
-			transform 540ms cubic-bezier(0.4, 0, 0.2, 1),
-			opacity 420ms ease 180ms;
+		animation: btCurtainClose 640ms cubic-bezier(0.4, 0, 0.2, 1) both;
 	}
 
 	.bt-band {
@@ -257,22 +230,15 @@
 		justify-content: space-between;
 		gap: 40px;
 		opacity: 0;
-		transform: translateY(14px);
-		transition:
-			opacity 480ms ease 220ms,
-			transform 560ms cubic-bezier(0.22, 1, 0.36, 1) 220ms;
+		transform: translateY(16px);
 	}
 
 	.bt-root.phase-open .bt-band {
-		opacity: 1;
-		transform: translateY(0);
+		animation: btBandIn 560ms cubic-bezier(0.22, 1, 0.36, 1) 660ms both;
 	}
 
 	.bt-root.phase-closing .bt-band {
-		opacity: 0;
-		transform: translateY(-6px);
-		transition-delay: 0ms;
-		transition-duration: 240ms;
+		animation: btBandOut 240ms ease both;
 	}
 
 	.bt-edge {
@@ -424,21 +390,73 @@
 			opacity: 0;
 		}
 		to {
-			opacity: 0.45;
+			opacity: 1;
 		}
 	}
 
-	@keyframes btLineDraw {
+	@keyframes btScrimOut {
 		from {
-			transform: scaleX(0) scaleY(0.012);
-			opacity: 0;
-		}
-		20% {
 			opacity: 1;
 		}
 		to {
+			opacity: 0;
+		}
+	}
+
+	@keyframes btCurtainOpen {
+		0% {
+			transform: scaleX(0) scaleY(0.012);
+			opacity: 0;
+		}
+		8% {
+			transform: scaleX(0.14) scaleY(0.012);
+			opacity: 1;
+		}
+		42% {
 			transform: scaleX(1) scaleY(0.012);
 			opacity: 1;
+			animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+		}
+		100% {
+			transform: scaleX(1) scaleY(1);
+			opacity: 1;
+		}
+	}
+
+	@keyframes btCurtainClose {
+		0% {
+			transform: scaleX(1) scaleY(1);
+			opacity: 1;
+		}
+		62% {
+			transform: scaleX(1) scaleY(0.012);
+			opacity: 1;
+		}
+		100% {
+			transform: scaleX(0) scaleY(0.012);
+			opacity: 0;
+		}
+	}
+
+	@keyframes btBandIn {
+		from {
+			opacity: 0;
+			transform: translateY(16px);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0);
+		}
+	}
+
+	@keyframes btBandOut {
+		from {
+			opacity: 1;
+			transform: translateY(0);
+		}
+		to {
+			opacity: 0;
+			transform: translateY(-6px);
 		}
 	}
 
@@ -452,6 +470,11 @@
 		.bt-root * {
 			animation: none !important;
 			transition: none !important;
+		}
+		.bt-root.phase-open .bt-scrim,
+		.bt-root.phase-open .bt-band {
+			opacity: 1;
+			transform: none;
 		}
 	}
 </style>
