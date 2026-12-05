@@ -359,7 +359,7 @@
 		height: auto;
 		max-width: none;
 		display: block;
-		transform-origin: 50% 64%;
+		transform-origin: 50% 50%;
 		will-change: transform;
 		backface-visibility: hidden;
 		transform: translate3d(0, 0, 0) scale3d(0.25, 0.25, 1) rotateZ(0.02deg);
