@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { WebSocketServer } from 'ws';
+import { handleOverlayStateForDiscordAnnouncer } from './discordAnnouncer.mjs';
 import {
 	getDiscordRollsLive,
 	handleOverlayStateForDiscordRolls,
@@ -330,6 +331,9 @@ export function attachOverlayWebSocket(
 					if (enablePollers) {
 						handleOverlayStateForSpotify(currentState, prevState);
 						handleOverlayStateForDiscordRolls(currentState, prevState);
+						if (msg.type === 'set_state') {
+							handleOverlayStateForDiscordAnnouncer(currentState, prevState);
+						}
 					}
 				} else if (msg.type === 'set_casters_live' && isPlainObject(msg.live)) {
 					cachedCastersFrame = JSON.stringify({ type: 'casters_live', live: msg.live });

@@ -107,7 +107,7 @@ export async function verifyDiscordChannel(preloadedConfig = null) {
 	}
 }
 
-export async function announceDiscordProtect({ slot, playerName, mapName, mapCode }) {
+async function postDiscordChannelMessage(rawContent) {
 	const { config } = await readDiscordConfigCached();
 	if (!config.enabled || !config.botToken || !config.announceChannelId) {
 		return { sent: false, skipped: true, content: null, messageId: null, error: null };
@@ -122,12 +122,9 @@ export async function announceDiscordProtect({ slot, playerName, mapName, mapCod
 		};
 	}
 
-	const who = String(playerName || '').trim() || (slot === 'p2' ? 'P2' : 'P1');
-	const map = String(mapName || 'Unknown Map').trim();
-	const rawCode = String(mapCode || '').trim();
-	const codePart = rawCode && rawCode !== '—' ? ` (${rawCode})` : '';
-	const rawContent = `${who} Protected ${map}${codePart}`;
-	const content = rawContent.length > 2000 ? `${rawContent.slice(0, 1997)}...` : rawContent;
+	const text = String(rawContent || '').trim();
+	if (!text) return { sent: false, skipped: true, content: null, messageId: null, error: null };
+	const content = text.length > 2000 ? `${text.slice(0, 1997)}...` : text;
 
 	try {
 		const res = await fetchWithTimeout(
@@ -168,4 +165,43 @@ export async function announceDiscordProtect({ slot, playerName, mapName, mapCod
 			error: err instanceof Error ? err.message : 'Failed to send Discord message'
 		};
 	}
+}
+
+export async function announceDiscordProtect({ slot, playerName, mapName, mapCode }) {
+	const who = String(playerName || '').trim() || (slot === 'p2' ? 'P2' : 'P1');
+	const map = String(mapName || 'Unknown Map').trim();
+	const rawCode = String(mapCode || '').trim();
+	const codePart = rawCode && rawCode !== '—' ? ` (${rawCode})` : '';
+	return postDiscordChannelMessage(`${who} Protected ${map}${codePart}`);
+}
+
+export async function announceDiscordProtectReminder({ team1Name, team2Name }) {
+	const t1 = String(team1Name || '').trim() || 'Team 1';
+	const t2 = String(team2Name || '').trim() || 'Team 2';
+	return postDiscordChannelMessage(
+		`**Team 1 Selected: ${t1}** (Team 2: ${t2}) — **Don't forget your Protects!** (${t1} protects first, then ${t2}.)`
+	);
+}
+
+export function handleOverlayStateForDiscordAnnouncer(nextState, prevState) {
+	if (!prevState || !nextState) return;
+	const nextEv = nextState.lastSideSelectEvent;
+	if (!nextEv || typeof nextEv !== 'object' || typeof nextEv.seq !== 'number' || nextEv.seq <= 0) return;
+	const prevSeq =
+		prevState.lastSideSelectEvent && typeof prevState.lastSideSelectEvent.seq === 'number'
+			? prevState.lastSideSelectEvent.seq
+			: 0;
+	if (nextEv.seq <= prevSeq) return;
+
+	const isP2Team1 = nextEv.winnerSlot === 'p2';
+	const team1Name = isP2Team1
+		? (nextEv.p2Name || nextState.p2?.name || 'Team 1')
+		: (nextEv.p1Name || nextState.p1?.name || 'Team 1');
+	const team2Name = isP2Team1
+		? (nextEv.p1Name || nextState.p1?.name || 'Team 2')
+		: (nextEv.p2Name || nextState.p2?.name || 'Team 2');
+
+	announceDiscordProtectReminder({ team1Name, team2Name }).catch((err) => {
+		console.error('[BSSC Discord] Failed to post protect reminder:', err);
+	});
 }
