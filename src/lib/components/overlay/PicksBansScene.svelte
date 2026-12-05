@@ -528,23 +528,23 @@
 	/* === MAP POOL STAGE (Dynamic Pool-Size Tiers) === */
 	.pool-stage {
 		--card-w: 590px;
-		--card-h: 178px;
-		--cover-w: 178px;
+		--card-h: 208px;
+		--cover-w: 208px;
 		--stage-gap: 24px;
 		--body-pad-y: 14px;
 		--body-pad-x: 18px;
-		--title-fs: 23px;
-		--artist-fs: 16px;
+		--title-fs: 22px;
+		--artist-fs: 15.5px;
 		--mapper-fs: 14px;
 		--key-fs: 12.5px;
-		--tel-pad-y: 9px;
-		--tel-pad-x: 8px;
+		--tel-pad-y: 8px;
+		--tel-pad-x: 9px;
 		--tel-lbl-fs: 10px;
 		--tel-val-fs: 16.5px;
 		--tel-val-status-fs: 14px;
 
 		flex: 1;
-		padding: 24px 48px;
+		padding: 20px 44px;
 		display: flex;
 		flex-wrap: wrap;
 		justify-content: center;
@@ -555,57 +555,57 @@
 	/* 1–4 maps: large 2-col editorial cards */
 	.pool-stage.tier-lg {
 		--card-w: 860px;
-		--card-h: 222px;
-		--cover-w: 222px;
+		--card-h: 238px;
+		--cover-w: 238px;
 		--stage-gap: 28px;
 		--body-pad-y: 18px;
 		--body-pad-x: 24px;
-		--title-fs: 28px;
-		--artist-fs: 19px;
+		--title-fs: 27px;
+		--artist-fs: 18.5px;
 		--mapper-fs: 15.5px;
 		--key-fs: 14px;
-		--tel-pad-y: 12px;
+		--tel-pad-y: 10px;
 		--tel-pad-x: 12px;
 		--tel-lbl-fs: 11px;
-		--tel-val-fs: 20px;
+		--tel-val-fs: 19.5px;
 		--tel-val-status-fs: 16px;
 	}
 
-	/* 7–9 maps: 3-col compact cards */
+	/* 7–9 maps: 3-col cards (fits 3 rows comfortably in 772px) */
 	.pool-stage.tier-sm {
-		--card-w: 586px;
-		--card-h: 160px;
-		--cover-w: 160px;
+		--card-w: 588px;
+		--card-h: 196px;
+		--cover-w: 196px;
 		--stage-gap: 18px;
-		--body-pad-y: 11px;
-		--body-pad-x: 14px;
-		--title-fs: 19.5px;
+		--body-pad-y: 12px;
+		--body-pad-x: 16px;
+		--title-fs: 20px;
 		--artist-fs: 14.5px;
 		--mapper-fs: 13px;
 		--key-fs: 12px;
 		--tel-pad-y: 7px;
-		--tel-pad-x: 6px;
+		--tel-pad-x: 8px;
 		--tel-lbl-fs: 9.5px;
-		--tel-val-fs: 14.5px;
-		--tel-val-status-fs: 13px;
+		--tel-val-fs: 15px;
+		--tel-val-status-fs: 13.5px;
 	}
 
-	/* 10+ maps: 4-col dense cards */
+	/* 10+ maps: 4-col cards (fits 3 rows of 4 = 12 maps in 772px with zero clipping) */
 	.pool-stage.tier-xs {
-		--card-w: 440px;
-		--card-h: 148px;
-		--cover-w: 132px;
+		--card-w: 444px;
+		--card-h: 192px;
+		--cover-w: 136px;
 		--stage-gap: 14px;
-		--body-pad-y: 10px;
-		--body-pad-x: 12px;
-		--title-fs: 17px;
+		--body-pad-y: 11px;
+		--body-pad-x: 13px;
+		--title-fs: 16.5px;
 		--artist-fs: 13px;
 		--mapper-fs: 12px;
 		--key-fs: 11px;
-		--tel-pad-y: 5px;
-		--tel-pad-x: 5px;
+		--tel-pad-y: 6px;
+		--tel-pad-x: 6px;
 		--tel-lbl-fs: 9px;
-		--tel-val-fs: 13px;
+		--tel-val-fs: 13.5px;
 		--tel-val-status-fs: 12px;
 	}
 
