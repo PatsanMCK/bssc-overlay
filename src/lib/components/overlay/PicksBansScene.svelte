@@ -266,12 +266,6 @@
 								<span class="tel-val">{formatAcc(map.nps)}</span>
 							</div>
 							<div class="tel-cell">
-								<span class="tel-lbl">NJS</span>
-								<span class="tel-val">
-									{Number(map.njs) > 0 ? Number(map.njs).toFixed(1).replace(/\.0$/, '') : '—'}
-								</span>
-							</div>
-							<div class="tel-cell">
 								<span class="tel-lbl">LEN</span>
 								<span class="tel-val">{formatDuration(map.duration)}</span>
 							</div>
@@ -544,11 +538,14 @@
 		--tel-val-status-fs: 14px;
 
 		flex: 1;
-		padding: 20px 44px;
+		min-height: 0;
+		width: 100%;
+		padding: 20px 48px;
 		display: flex;
 		flex-wrap: wrap;
 		justify-content: center;
 		align-content: center;
+		align-items: center;
 		gap: var(--stage-gap);
 	}
 
@@ -590,12 +587,12 @@
 		--tel-val-status-fs: 13.5px;
 	}
 
-	/* 10+ maps: 4-col cards (fits 3 rows of 4 = 12 maps in 772px with zero clipping) */
+	/* 10+ maps: 4-col cards (fits 3 rows of 4 = 12 maps centered in 1920x1080) */
 	.pool-stage.tier-xs {
-		--card-w: 444px;
+		--card-w: 440px;
 		--card-h: 192px;
-		--cover-w: 136px;
-		--stage-gap: 14px;
+		--cover-w: 140px;
+		--stage-gap: 16px;
 		--body-pad-y: 11px;
 		--body-pad-x: 13px;
 		--title-fs: 16.5px;
@@ -603,10 +600,10 @@
 		--mapper-fs: 12px;
 		--key-fs: 11px;
 		--tel-pad-y: 6px;
-		--tel-pad-x: 6px;
+		--tel-pad-x: 8px;
 		--tel-lbl-fs: 9px;
-		--tel-val-fs: 13.5px;
-		--tel-val-status-fs: 12px;
+		--tel-val-fs: 14px;
+		--tel-val-status-fs: 12.5px;
 	}
 
 	/* === BOTTOM FLOW TIMELINE === */
@@ -720,6 +717,7 @@
 	}
 
 	.map-card {
+		flex: 0 0 auto;
 		width: var(--card-w);
 		height: var(--card-h);
 		background: #0b0b0b;
@@ -979,7 +977,7 @@
 
 	.telemetry-grid {
 		display: grid;
-		grid-template-columns: repeat(4, 1fr);
+		grid-template-columns: repeat(3, 1fr);
 		border: 1px solid rgba(255, 255, 255, 0.18);
 		background: #060606;
 	}
