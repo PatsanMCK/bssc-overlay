@@ -339,7 +339,7 @@
 							</div>
 							<div class="pvp-stats tabular"><span>Seed #{player.seed}</span></div>
 							<div class="pvp-pips">
-								{#each pips as idx}<span class="pip {slot}-pip" class:filled={idx < player.score}></span>{/each}
+								{#each pips as idx}<span class="pip {slot}-pip" class:filled={idx < player.score}><img src="/saba-mark-white.png" alt="" class="pip-mark" /></span>{/each}
 							</div>
 						</div>
 					</div>
@@ -917,26 +917,39 @@
 
 	.pvp-pips {
 		display: flex;
+		align-items: flex-end;
 		gap: 8px;
 		margin-top: 4px;
 	}
 
 	.pip {
-		width: 28px;
-		height: 10px;
-		border: 1.5px solid rgba(255, 255, 255, 0.45);
+		width: 24px;
+		height: 26px;
+		padding-bottom: 3px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border-bottom: 3px solid rgba(255, 255, 255, 0.18);
+	}
+
+	.pip-mark {
+		width: 20px;
+		height: 20px;
+		object-fit: contain;
+		display: block;
+		opacity: 0.18;
+	}
+
+	.pip.filled .pip-mark {
+		opacity: 1;
 	}
 
 	.pip.p1-pip.filled {
-		background: #ffffff;
-		border-color: #ffffff;
-		box-shadow: inset 0 -3px 0 var(--accent-p1);
+		border-bottom-color: var(--accent-p1);
 	}
 
 	.pip.p2-pip.filled {
-		background: #ffffff;
-		border-color: #ffffff;
-		box-shadow: inset 0 -3px 0 var(--accent-p2);
+		border-bottom-color: var(--accent-p2);
 	}
 
 	.pvp-vs-bar {

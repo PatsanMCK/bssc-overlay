@@ -32,7 +32,9 @@
 				<div class="score-stack p2-stack">
 					<div class="pip-row" aria-label="{player.name} wins">
 						{#each pips as idx}
-							<span class="pip p2-pip" class:filled={winsNeeded - 1 - idx < player.score}></span>
+							<span class="pip p2-pip" class:filled={winsNeeded - 1 - idx < player.score}>
+								<img src="/saba-mark-white.png" alt="" class="pip-mark" />
+							</span>
 						{/each}
 					</div>
 					<div class="replay-mark" class:spent={!hasReplay} aria-label="{player.name} replay {hasReplay ? 'available' : 'used'}">
@@ -62,7 +64,9 @@
 				<div class="score-stack p1-stack">
 					<div class="pip-row" aria-label="{player.name} wins">
 						{#each pips as idx}
-							<span class="pip p1-pip" class:filled={idx < player.score}></span>
+							<span class="pip p1-pip" class:filled={idx < player.score}>
+								<img src="/saba-mark-white.png" alt="" class="pip-mark" />
+							</span>
 						{/each}
 					</div>
 					<div class="replay-mark" class:spent={!hasReplay} aria-label="{player.name} replay {hasReplay ? 'available' : 'used'}">
@@ -244,18 +248,37 @@
 
 	.pip-row {
 		display: flex;
+		align-items: flex-end;
 		gap: 8px;
 	}
 
 	.pip {
-		width: 14px;
-		height: 28px;
-		border: 2px solid rgba(255, 255, 255, 0.45);
-		background: transparent;
+		width: 26px;
+		height: 30px;
+		padding-bottom: 4px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border-bottom: 3px solid rgba(255, 255, 255, 0.18);
 		transition:
-			background 280ms var(--ease-snap),
-			border-color 280ms var(--ease-snap),
-			transform 280ms var(--ease-snap);
+			border-color 260ms var(--ease-snap),
+			transform 260ms var(--ease-snap);
+	}
+
+	.pip-mark {
+		width: 22px;
+		height: 22px;
+		object-fit: contain;
+		display: block;
+		opacity: 0.18;
+		transition:
+			opacity 260ms var(--ease-snap),
+			transform 260ms var(--ease-snap);
+	}
+
+	.pip.filled .pip-mark {
+		opacity: 1;
+		transform: scale(1.06);
 	}
 
 	.replay-mark {
@@ -281,15 +304,11 @@
 	}
 
 	.pip.p1-pip.filled {
-		background: #ffffff;
-		border-color: #ffffff;
-		box-shadow: inset 0 -5px 0 var(--accent-p1);
+		border-bottom-color: var(--accent-p1);
 	}
 
 	.pip.p2-pip.filled {
-		background: #ffffff;
-		border-color: #ffffff;
-		box-shadow: inset 0 -5px 0 var(--accent-p2);
+		border-bottom-color: var(--accent-p2);
 	}
 
 	.center-plate {

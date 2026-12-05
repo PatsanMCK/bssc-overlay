@@ -66,7 +66,7 @@
 			<div class="hero-avatar"><img src={player.avatarUrl} alt={player.name} /></div>
 		{:else}
 			<div class="hero-pips">
-				{#each pips as idx}<span class="pip p2-pip" class:filled={winsNeeded - 1 - idx < player.score}></span>{/each}
+				{#each pips as idx}<span class="pip p2-pip" class:filled={winsNeeded - 1 - idx < player.score}><img src="/saba-mark-white.png" alt="" class="pip-mark" /></span>{/each}
 			</div>
 		{/if}
 		<div class="hero-info" class:right={isRight}>
@@ -80,7 +80,7 @@
 		</div>
 		{#if !isRight}
 			<div class="hero-pips">
-				{#each pips as idx}<span class="pip p1-pip" class:filled={idx < player.score}></span>{/each}
+				{#each pips as idx}<span class="pip p1-pip" class:filled={idx < player.score}><img src="/saba-mark-white.png" alt="" class="pip-mark" /></span>{/each}
 			</div>
 		{:else}
 			<div class="hero-avatar"><img src={player.avatarUrl} alt={player.name} /></div>
@@ -333,26 +333,38 @@
 	.hero-pips {
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
+		gap: 10px;
 		flex-shrink: 0;
 	}
 
 	.pip {
-		width: 16px;
-		height: 30px;
-		border: 2px solid rgba(255, 255, 255, 0.42);
+		width: 30px;
+		height: 32px;
+		padding-bottom: 4px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border-bottom: 3px solid rgba(255, 255, 255, 0.18);
+	}
+
+	.pip-mark {
+		width: 24px;
+		height: 24px;
+		object-fit: contain;
+		display: block;
+		opacity: 0.18;
+	}
+
+	.pip.filled .pip-mark {
+		opacity: 1;
 	}
 
 	.pip.p1-pip.filled {
-		background: #ffffff;
-		border-color: #ffffff;
-		box-shadow: inset 0 -5px 0 var(--accent-p1);
+		border-bottom-color: var(--accent-p1);
 	}
 
 	.pip.p2-pip.filled {
-		background: #ffffff;
-		border-color: #ffffff;
-		box-shadow: inset 0 -5px 0 var(--accent-p2);
+		border-bottom-color: var(--accent-p2);
 	}
 
 	/* Center Score Plate */
