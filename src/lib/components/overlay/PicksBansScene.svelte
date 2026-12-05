@@ -250,14 +250,13 @@
 						<div class="mapper-line">
 							<span>Mapped by <strong>{map.levelAuthorName}</strong></span>
 						</div>
+						<div class="card-tags">
+							<span class="diff-tag">{formatDifficulty(map.difficulty)}</span>
+						</div>
 					</div>
 
 					<div class="card-footer">
 						<div class="telemetry-grid tabular">
-							<div class="tel-cell tel-diff">
-								<span class="tel-lbl">DIFF</span>
-								<span class="tel-val">{formatDifficulty(map.difficulty)}</span>
-							</div>
 							<div class="tel-cell">
 								<span class="tel-lbl">BPM</span>
 								<span class="tel-val">{Math.round(Number(map.bpm) || 0)}</span>
@@ -933,6 +932,34 @@
 		font-weight: 600;
 	}
 
+	.card-tags {
+		margin-top: 5px;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.diff-tag {
+		display: inline-flex;
+		align-items: center;
+		background: rgba(255, 255, 255, 0.08);
+		color: #ffffff;
+		border: 1px solid rgba(255, 255, 255, 0.35);
+		padding: 3px 9px;
+		font-size: var(--key-fs);
+		font-weight: 700;
+		line-height: 1.1;
+		letter-spacing: 0.02em;
+	}
+
+	.map-card.has-status .card-tags {
+		margin-top: 3px;
+	}
+
+	.map-card.has-status .diff-tag {
+		padding: 2px 7px;
+	}
+
 	.key-pill {
 		font-size: var(--key-fs);
 		font-weight: 700;
@@ -952,7 +979,7 @@
 
 	.telemetry-grid {
 		display: grid;
-		grid-template-columns: 1.25fr 1fr 1fr 0.85fr 1fr;
+		grid-template-columns: repeat(4, 1fr);
 		border: 1px solid rgba(255, 255, 255, 0.18);
 		background: #060606;
 	}
@@ -968,10 +995,6 @@
 
 	.tel-cell:last-child {
 		border-right: none;
-	}
-
-	.tel-cell.tel-diff {
-		background: rgba(255, 255, 255, 0.06);
 	}
 
 	.map-card.has-status .tel-cell {
