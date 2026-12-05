@@ -479,17 +479,14 @@
 	{#snippet hudScore(side: 'left' | 'right', tel: LivePlayerTelemetry, leading: boolean)}
 		<div class="hud-score {side} tabular">
 			<div class="hud-acc-row" class:right={side === 'right'}>
-				{#if side === 'right' && isLiveMode && leading && accDiff > 0}
-					<span class="lead-delta">+{formatAcc(accDiff)}%</span>
-				{/if}
 				<span class="hud-acc display" class:live={isLiveMode} class:lead={isLiveMode && leading}>
 					{isLiveMode ? `${formatAcc(tel.accuracy)}%` : '--.--%'}
 				</span>
-				{#if side === 'left' && isLiveMode && leading && accDiff > 0}
+			</div>
+			<div class="hud-meta" class:right={side === 'right'}>
+				{#if side === 'right' && isLiveMode && leading && accDiff > 0}
 					<span class="lead-delta">+{formatAcc(accDiff)}%</span>
 				{/if}
-			</div>
-			<div class="hud-meta">
 				{#if overlay.gameplay.isReplay && overlay.gameplay.replaySide === side && overlay.gameplay.toBeatAccuracy > 0}
 					<span class="to-beat">
 						To Beat: {formatAcc(overlay.gameplay.toBeatAccuracy)}% ({formatScore(overlay.gameplay.toBeatScore)})
@@ -498,6 +495,9 @@
 					<span>{formatScore(tel.score)} pts</span>
 				{:else}
 					<span>0 misses / 0x combo</span>
+				{/if}
+				{#if side === 'left' && isLiveMode && leading && accDiff > 0}
+					<span class="lead-delta">+{formatAcc(accDiff)}%</span>
 				{/if}
 			</div>
 		</div>
@@ -867,20 +867,22 @@
 	}
 
 	.gameplay-hud.has-casters {
-		grid-template-columns: 1fr 540px 1fr;
+		padding: 0 28px;
+		grid-template-columns: 1fr 520px 1fr;
 	}
 
 	.hud-side.left {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 18px;
+		gap: 16px;
 		min-width: 0;
 	}
 
 	.casters-bay {
-		width: 356px;
-		flex-shrink: 0;
+		flex: 0 1 356px;
+		max-width: 356px;
+		min-width: 0;
 		display: flex;
 		align-items: center;
 	}
@@ -889,6 +891,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
+		flex-shrink: 0;
 	}
 
 	.hud-score.right {
@@ -923,15 +926,25 @@
 	.lead-delta {
 		background: var(--accent-pick);
 		color: #ffffff;
-		font-size: 15px;
+		font-size: 13.5px;
 		font-weight: 700;
-		padding: 3px 9px;
+		padding: 2px 8px;
+		line-height: 1.2;
+		white-space: nowrap;
 	}
 
 	.hud-meta {
+		display: flex;
+		align-items: center;
+		gap: 10px;
 		font-size: 16px;
 		font-weight: 600;
 		color: var(--ink-secondary);
+		white-space: nowrap;
+	}
+
+	.hud-meta.right {
+		justify-content: flex-end;
 	}
 
 	.to-beat {
