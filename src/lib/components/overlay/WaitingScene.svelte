@@ -84,7 +84,9 @@
 			<div class="seal-card">
 				<span class="seal-heading">{overlay.waiting.headline}</span>
 				<div class="seal-vs display">VS</div>
-				<img src="/saba-mark-black.png" alt="" class="seal-frog" />
+				<div class="seal-frog-wrap">
+					<img src="/saba-mark-black.png" alt="" class="seal-frog" />
+				</div>
 			</div>
 		</div>
 		{@render playerPanel('p2', overlay.p2)}
@@ -340,15 +342,27 @@
 		letter-spacing: -0.04em;
 	}
 
-	.seal-frog {
+	.seal-frog-wrap {
 		width: 68px;
+		aspect-ratio: 443 / 397;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		flex-shrink: 0;
+		contain: layout style;
+	}
+
+	.seal-frog {
+		width: 272px;
 		height: auto;
+		max-width: none;
 		display: block;
-		transform-origin: 50% 68%;
+		flex-shrink: 0;
+		transform-origin: 50% 64%;
 		will-change: transform;
 		backface-visibility: hidden;
-		transform: translateZ(0);
-		animation: frogBreathe 4.6s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+		transform: translate3d(0, 0, 0) scale3d(0.25, 0.25, 1) rotateZ(0.02deg);
+		animation: frogBreathe 3.8s cubic-bezier(0.37, 0, 0.63, 1) infinite;
 	}
 
 	/* === BOTTOM DOCK === */
@@ -487,8 +501,8 @@
 		to { opacity: 0.09; transform: translate(-50%, -52%) scale(1); }
 	}
 	@keyframes frogBreathe {
-		0%, 100% { transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
-		50% { transform: translate3d(0, -0.5px, 0) scale3d(1.028, 1.038, 1); }
+		0%, 100% { transform: translate3d(0, 0, 0) scale3d(0.25, 0.25, 1) rotateZ(0.02deg); }
+		50% { transform: translate3d(0, -0.75px, 0) scale3d(0.259, 0.262, 1) rotateZ(0.02deg); }
 	}
 	@keyframes tallyPulse { 0% { opacity: 1; } 100% { opacity: 0.2; } }
 
