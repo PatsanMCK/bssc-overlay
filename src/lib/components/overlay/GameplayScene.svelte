@@ -505,7 +505,14 @@
 
 	<!-- Bottom Live Score, Active Map & Dedicated Commentary Bay -->
 	<footer class="gameplay-hud" class:has-casters={showCasters}>
-		{@render hudScore('left', p1Tel, p1Leading)}
+		<div class="hud-side left">
+			{@render hudScore('left', p1Tel, p1Leading)}
+			{#if showCasters}
+				<div class="casters-bay">
+					<CastersDock settings={overlay.casters} live={castersLive} scene="gameplay" variant="bay" />
+				</div>
+			{/if}
+		</div>
 
 		{#if activeMap}
 			<div class="now-playing">
@@ -525,12 +532,6 @@
 			</div>
 		{:else}
 			<div class="now-playing empty">No active map selected</div>
-		{/if}
-
-		{#if showCasters}
-			<div class="casters-bay">
-				<CastersDock settings={overlay.casters} live={castersLive} scene="gameplay" variant="bay" />
-			</div>
 		{/if}
 
 		{@render hudScore('right', p2Tel, p2Leading)}
@@ -866,11 +867,20 @@
 	}
 
 	.gameplay-hud.has-casters {
-		grid-template-columns: 1fr 540px 380px 1fr;
+		grid-template-columns: 1fr 540px 1fr;
+	}
+
+	.hud-side.left {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 18px;
+		min-width: 0;
 	}
 
 	.casters-bay {
-		width: 380px;
+		width: 356px;
+		flex-shrink: 0;
 		display: flex;
 		align-items: center;
 	}
