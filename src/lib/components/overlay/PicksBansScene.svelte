@@ -124,18 +124,6 @@
 		return `${prefix} ${tag}`;
 	}
 
-	const stats = $derived.by(() => {
-		let protectedCount = 0;
-		let banned = 0;
-		let picked = 0;
-		for (const m of overlay.maps) {
-			if (m.protectedBy !== null) protectedCount += 1;
-			if (m.status === 'banned') banned += 1;
-			else if (m.status === 'picked') picked += 1;
-		}
-		return { protected: protectedCount, banned, picked };
-	});
-
 	// Layout sizing adapts cleanly for 5 maps (3+2) vs 6–9+ maps
 	const isCompact = $derived(overlay.maps.length > 6);
 </script>
@@ -177,21 +165,6 @@
 					<div class="turn-idle display">Draft Overview</div>
 				{/if}
 			{/if}
-		</div>
-
-		<div class="draft-counters tabular">
-			<span class="counter-item">
-				<span class="swatch protect"></span>
-				{stats.protected} Protected
-			</span>
-			<span class="counter-item">
-				<span class="swatch pick"></span>
-				{stats.picked} Picked
-			</span>
-			<span class="counter-item">
-				<span class="swatch ban"></span>
-				{stats.banned} Banned
-			</span>
 		</div>
 	</div>
 
@@ -519,39 +492,6 @@
 		font-weight: 700;
 		color: var(--ink-secondary);
 		letter-spacing: 0.04em;
-	}
-
-	.draft-counters {
-		display: flex;
-		justify-content: flex-end;
-		gap: 24px;
-		font-size: 15px;
-		font-weight: 600;
-		color: var(--ink-secondary);
-	}
-
-	.counter-item {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-	}
-
-	.swatch {
-		width: 12px;
-		height: 12px;
-		display: inline-block;
-	}
-
-	.swatch.protect {
-		background: var(--accent-protect);
-	}
-
-	.swatch.pick {
-		background: var(--accent-pick);
-	}
-
-	.swatch.ban {
-		background: var(--accent-ban);
 	}
 
 	/* === MAP POOL STAGE === */
