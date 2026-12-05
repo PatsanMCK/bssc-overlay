@@ -273,29 +273,34 @@
 
 						<!-- Status Footer (Protect / Pick / Ban / Winner) -->
 						{#if hasStatus}
-							<div class="status-row">
+							{@const badgeCount =
+								(protector ? 1 : 0) +
+								((map.status === 'picked' && actor) || (map.status === 'banned' && actor) || map.status === 'tiebreaker' ? 1 : 0) +
+								(winnerPlayer ? 1 : 0)}
+							{@const compactBadges = badgeCount > 1}
+							<div class="status-row" class:multi-badge={compactBadges}>
 								{#if protector}
 									<div class="badge protect-badge">
 										<svg class="shield-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
 											<path d="M8 1L2 3.5V8c0 3.7 2.6 6.5 6 7.5 3.4-1 6-3.8 6-7.5V3.5L8 1z" />
 										</svg>
-										<span>Protected: {protector.name}</span>
+										<span>{compactBadges ? protector.name : `Protected: ${protector.name}`}</span>
 									</div>
 								{/if}
 
 								{#if map.status === 'picked' && actor}
 									<div class="badge pick-badge {map.actionedBy}">
 										<img src={actor.avatarUrl} alt="" class="badge-pfp" />
-										<span>Picked: {actor.name}</span>
+										<span>{compactBadges ? `Pick: ${actor.name}` : `Picked: ${actor.name}`}</span>
 									</div>
 								{:else if map.status === 'banned' && actor}
 									<div class="badge ban-badge {map.actionedBy}">
 										<img src={actor.avatarUrl} alt="" class="badge-pfp" />
-										<span>Banned: {actor.name}</span>
+										<span>{compactBadges ? `Ban: ${actor.name}` : `Banned: ${actor.name}`}</span>
 									</div>
 								{:else if map.status === 'tiebreaker'}
 									<div class="badge tb-badge">
-										<span>Tiebreaker Decider</span>
+										<span>{compactBadges ? 'Tiebreaker' : 'Tiebreaker Decider'}</span>
 									</div>
 								{/if}
 
@@ -1025,31 +1030,59 @@
 	/* Status Badges */
 	.status-row {
 		display: flex;
-		flex-wrap: wrap;
+		flex-wrap: nowrap;
 		align-items: center;
-		gap: 8px;
+		gap: 6px;
+		min-width: 0;
 	}
 
 	.badge {
 		display: inline-flex;
 		align-items: center;
-		gap: 7px;
-		padding: 5px 10px;
-		font-size: 13px;
+		gap: 6px;
+		padding: 4px 9px;
+		font-size: 12.5px;
 		font-weight: 700;
 		line-height: 1;
+		min-width: 0;
+		max-width: 100%;
+		overflow: hidden;
+	}
+
+	.badge span {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.status-row.multi-badge .badge {
+		padding: 4px 7px;
+		font-size: 11.5px;
+		gap: 5px;
+	}
+
+	.pool-stage.tier-xs .badge {
+		padding: 3px 7px;
+		font-size: 11.5px;
+		gap: 5px;
 	}
 
 	.badge-pfp {
-		width: 18px;
-		height: 18px;
+		width: 16px;
+		height: 16px;
 		object-fit: cover;
 		border: 1px solid rgba(255, 255, 255, 0.6);
+		flex-shrink: 0;
 	}
 
 	.shield-icon {
-		width: 14px;
-		height: 14px;
+		width: 13px;
+		height: 13px;
+		flex-shrink: 0;
+	}
+
+	.map-card.picked .card-body {
+		padding-bottom: calc(var(--body-pad-y) + 4px);
 	}
 
 	.protect-badge {
