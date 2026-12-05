@@ -343,8 +343,9 @@
 	}
 
 	.seal-frog-wrap {
+		position: relative;
 		width: 68px;
-		aspect-ratio: 443 / 397;
+		height: 61px;
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -353,11 +354,11 @@
 	}
 
 	.seal-frog {
+		position: absolute;
 		width: 272px;
 		height: auto;
 		max-width: none;
 		display: block;
-		flex-shrink: 0;
 		transform-origin: 50% 64%;
 		will-change: transform;
 		backface-visibility: hidden;
