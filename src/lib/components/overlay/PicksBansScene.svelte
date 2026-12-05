@@ -124,8 +124,16 @@
 		return `${prefix} ${tag}`;
 	}
 
-	// Layout sizing adapts cleanly for 5 maps (3+2) vs 6–9+ maps
-	const isCompact = $derived(overlay.maps.length > 6);
+	// Dynamic card density tier based on map pool count
+	const poolTier = $derived(
+		overlay.maps.length <= 4
+			? 'lg'
+			: overlay.maps.length <= 6
+				? 'md'
+				: overlay.maps.length <= 9
+					? 'sm'
+					: 'xs'
+	);
 </script>
 
 <section class="picksbans-scene">
@@ -169,7 +177,7 @@
 	</div>
 
 	<!-- Map Pool Grid -->
-	<div class="pool-stage" class:compact={isCompact}>
+	<div class="pool-stage tier-{poolTier}">
 		{#each overlay.maps as map, idx (map.id)}
 			{@const actor = playerFor(map.actionedBy)}
 			{@const protector = playerFor(map.protectedBy)}
@@ -219,12 +227,11 @@
 						<div class="order-stamp display">TB</div>
 					{/if}
 
-					<div class="cover-bottom-tags">
-						<div class="diff-tag">{formatDifficulty(map.difficulty)}</div>
-						{#if map.modifiers && map.modifiers.length > 0}
+					{#if map.modifiers && map.modifiers.length > 0}
+						<div class="cover-bottom-tags">
 							<div class="mod-tag tabular">{map.modifiers.join(' + ')}</div>
-						{/if}
-					</div>
+						</div>
+					{/if}
 				</div>
 
 				<!-- Card Body -->
@@ -247,6 +254,10 @@
 
 					<div class="card-footer">
 						<div class="telemetry-grid tabular">
+							<div class="tel-cell tel-diff">
+								<span class="tel-lbl">DIFF</span>
+								<span class="tel-val">{formatDifficulty(map.difficulty)}</span>
+							</div>
 							<div class="tel-cell">
 								<span class="tel-lbl">BPM</span>
 								<span class="tel-val">{Math.round(Number(map.bpm) || 0)}</span>
@@ -515,15 +526,88 @@
 		letter-spacing: 0.04em;
 	}
 
-	/* === MAP POOL STAGE === */
+	/* === MAP POOL STAGE (Dynamic Pool-Size Tiers) === */
 	.pool-stage {
+		--card-w: 590px;
+		--card-h: 178px;
+		--cover-w: 178px;
+		--stage-gap: 24px;
+		--body-pad-y: 14px;
+		--body-pad-x: 18px;
+		--title-fs: 23px;
+		--artist-fs: 16px;
+		--mapper-fs: 14px;
+		--key-fs: 12.5px;
+		--tel-pad-y: 9px;
+		--tel-pad-x: 8px;
+		--tel-lbl-fs: 10px;
+		--tel-val-fs: 16.5px;
+		--tel-val-status-fs: 14px;
+
 		flex: 1;
-		padding: 28px 48px 28px;
+		padding: 24px 48px;
 		display: flex;
 		flex-wrap: wrap;
 		justify-content: center;
 		align-content: center;
-		gap: 24px;
+		gap: var(--stage-gap);
+	}
+
+	/* 1–4 maps: large 2-col editorial cards */
+	.pool-stage.tier-lg {
+		--card-w: 860px;
+		--card-h: 222px;
+		--cover-w: 222px;
+		--stage-gap: 28px;
+		--body-pad-y: 18px;
+		--body-pad-x: 24px;
+		--title-fs: 28px;
+		--artist-fs: 19px;
+		--mapper-fs: 15.5px;
+		--key-fs: 14px;
+		--tel-pad-y: 12px;
+		--tel-pad-x: 12px;
+		--tel-lbl-fs: 11px;
+		--tel-val-fs: 20px;
+		--tel-val-status-fs: 16px;
+	}
+
+	/* 7–9 maps: 3-col compact cards */
+	.pool-stage.tier-sm {
+		--card-w: 586px;
+		--card-h: 160px;
+		--cover-w: 160px;
+		--stage-gap: 18px;
+		--body-pad-y: 11px;
+		--body-pad-x: 14px;
+		--title-fs: 19.5px;
+		--artist-fs: 14.5px;
+		--mapper-fs: 13px;
+		--key-fs: 12px;
+		--tel-pad-y: 7px;
+		--tel-pad-x: 6px;
+		--tel-lbl-fs: 9.5px;
+		--tel-val-fs: 14.5px;
+		--tel-val-status-fs: 13px;
+	}
+
+	/* 10+ maps: 4-col dense cards */
+	.pool-stage.tier-xs {
+		--card-w: 440px;
+		--card-h: 148px;
+		--cover-w: 132px;
+		--stage-gap: 14px;
+		--body-pad-y: 10px;
+		--body-pad-x: 12px;
+		--title-fs: 17px;
+		--artist-fs: 13px;
+		--mapper-fs: 12px;
+		--key-fs: 11px;
+		--tel-pad-y: 5px;
+		--tel-pad-x: 5px;
+		--tel-lbl-fs: 9px;
+		--tel-val-fs: 13px;
+		--tel-val-status-fs: 12px;
 	}
 
 	/* === BOTTOM FLOW TIMELINE === */
@@ -637,12 +721,12 @@
 	}
 
 	.map-card {
-		width: 586px;
-		height: 172px;
+		width: var(--card-w);
+		height: var(--card-h);
 		background: #0b0b0b;
 		border: 2px solid rgba(255, 255, 255, 0.34);
 		display: grid;
-		grid-template-columns: 172px 1fr;
+		grid-template-columns: var(--cover-w) 1fr;
 		position: relative;
 		overflow: hidden;
 		animation: cardEnter 480ms var(--ease-snap) both;
@@ -652,12 +736,6 @@
 			transform 260ms var(--ease-snap),
 			opacity 260ms var(--ease-snap),
 			background 260ms var(--ease-snap);
-	}
-
-	.pool-stage.compact .map-card {
-		width: 580px;
-		height: 162px;
-		grid-template-columns: 162px 1fr;
 	}
 
 	/* States */
@@ -773,15 +851,6 @@
 		align-items: center;
 	}
 
-	.diff-tag {
-		background: rgba(0, 0, 0, 0.88);
-		color: #ffffff;
-		border: 1.5px solid rgba(255, 255, 255, 0.6);
-		padding: 3px 9px;
-		font-size: 13px;
-		font-weight: 700;
-	}
-
 	.mod-tag {
 		background: #ffffff;
 		color: #000000;
@@ -794,17 +863,12 @@
 
 	/* Card Body */
 	.card-body {
-		padding: 13px 16px;
+		padding: var(--body-pad-y) var(--body-pad-x);
 		display: flex;
 		flex-direction: column;
 		justify-content: space-between;
 		gap: 8px;
 		min-width: 0;
-	}
-
-	.pool-stage.compact .card-body {
-		padding: 11px 14px;
-		gap: 6px;
 	}
 
 	.card-head {
@@ -823,7 +887,7 @@
 	}
 
 	.song-name {
-		font-size: 22px;
+		font-size: var(--title-fs);
 		font-weight: 700;
 		color: #ffffff;
 		line-height: 1.15;
@@ -841,21 +905,13 @@
 		line-clamp: 1;
 	}
 
-	.pool-stage.compact .song-name {
-		font-size: 19px;
-	}
-
 	.song-artist {
-		font-size: 15.5px;
+		font-size: var(--artist-fs);
 		font-weight: 500;
 		color: var(--ink-secondary);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-
-	.pool-stage.compact .song-artist {
-		font-size: 14px;
 	}
 
 	.subname {
@@ -865,15 +921,11 @@
 
 	.mapper-line {
 		margin-top: 1px;
-		font-size: 14px;
+		font-size: var(--mapper-fs);
 		color: var(--ink-muted);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-
-	.pool-stage.compact .mapper-line {
-		font-size: 13px;
 	}
 
 	.mapper-line strong {
@@ -882,7 +934,7 @@
 	}
 
 	.key-pill {
-		font-size: 12.5px;
+		font-size: var(--key-fs);
 		font-weight: 700;
 		padding: 3px 8px;
 		border: 1.5px solid rgba(255, 255, 255, 0.35);
@@ -898,19 +950,15 @@
 		min-width: 0;
 	}
 
-	.pool-stage.compact .card-footer {
-		gap: 5px;
-	}
-
 	.telemetry-grid {
 		display: grid;
-		grid-template-columns: repeat(4, 1fr);
+		grid-template-columns: 1.25fr 1fr 1fr 0.85fr 1fr;
 		border: 1px solid rgba(255, 255, 255, 0.18);
 		background: #060606;
 	}
 
 	.tel-cell {
-		padding: 8px 10px;
+		padding: var(--tel-pad-y) var(--tel-pad-x);
 		display: flex;
 		flex-direction: column;
 		gap: 3px;
@@ -922,14 +970,17 @@
 		border-right: none;
 	}
 
-	.map-card.has-status .tel-cell,
-	.pool-stage.compact .tel-cell {
-		padding: 4px 8px;
+	.tel-cell.tel-diff {
+		background: rgba(255, 255, 255, 0.06);
+	}
+
+	.map-card.has-status .tel-cell {
+		padding: 4px var(--tel-pad-x);
 		gap: 1px;
 	}
 
 	.tel-lbl {
-		font-size: 10px;
+		font-size: var(--tel-lbl-fs);
 		font-weight: 700;
 		letter-spacing: 0.08em;
 		color: var(--ink-muted);
@@ -937,16 +988,17 @@
 	}
 
 	.tel-val {
-		font-size: 17px;
+		font-size: var(--tel-val-fs);
 		font-weight: 700;
 		color: #ffffff;
 		line-height: 1.15;
 		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
-	.map-card.has-status .tel-val,
-	.pool-stage.compact .tel-val {
-		font-size: 14px;
+	.map-card.has-status .tel-val {
+		font-size: var(--tel-val-status-fs);
 	}
 
 	/* Status Badges */
