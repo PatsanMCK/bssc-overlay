@@ -344,7 +344,11 @@
 		width: 68px;
 		height: auto;
 		display: block;
-		animation: frogBreathe 4.2s ease-in-out infinite;
+		transform-origin: 50% 68%;
+		will-change: transform;
+		backface-visibility: hidden;
+		transform: translateZ(0);
+		animation: frogBreathe 4.6s cubic-bezier(0.37, 0, 0.63, 1) infinite;
 	}
 
 	/* === BOTTOM DOCK === */
@@ -482,7 +486,10 @@
 		from { opacity: 0; transform: translate(-50%, -52%) scale(0.88); }
 		to { opacity: 0.09; transform: translate(-50%, -52%) scale(1); }
 	}
-	@keyframes frogBreathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+	@keyframes frogBreathe {
+		0%, 100% { transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
+		50% { transform: translate3d(0, -0.5px, 0) scale3d(1.028, 1.038, 1); }
+	}
 	@keyframes tallyPulse { 0% { opacity: 1; } 100% { opacity: 0.2; } }
 
 	@media (prefers-reduced-motion: reduce) {
