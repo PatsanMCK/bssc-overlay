@@ -204,6 +204,8 @@
 				class:has-status={hasStatus}
 				class:p1-actor={map.actionedBy === 'p1'}
 				class:p2-actor={map.actionedBy === 'p2'}
+				class:p1-winner={map.winner === 'p1'}
+				class:p2-winner={map.winner === 'p2'}
 				class:just-hit={justUpdated}
 				style="--stagger: {idx * 65}ms"
 			>
@@ -749,6 +751,7 @@
 		animation-delay: var(--stagger, 0ms);
 		transition:
 			border-color 260ms var(--ease-snap),
+			box-shadow 260ms var(--ease-snap),
 			transform 260ms var(--ease-snap),
 			opacity 260ms var(--ease-snap),
 			background 260ms var(--ease-snap);
@@ -776,6 +779,18 @@
 	.map-card.tiebreaker {
 		border: 3px solid #ffffff;
 		background: var(--bg-elevated);
+	}
+
+	.map-card.p1-winner,
+	.map-card.picked.p1-winner {
+		border: 3px solid var(--accent-p1);
+		box-shadow: inset 0 -6px 0 var(--accent-p1);
+	}
+
+	.map-card.p2-winner,
+	.map-card.picked.p2-winner {
+		border: 3px solid var(--accent-p2);
+		box-shadow: inset 0 -6px 0 var(--accent-p2);
 	}
 
 	.map-card.banned {
@@ -1116,7 +1131,9 @@
 		flex-shrink: 0;
 	}
 
-	.map-card.picked .card-body {
+	.map-card.picked .card-body,
+	.map-card.p1-winner .card-body,
+	.map-card.p2-winner .card-body {
 		padding-bottom: calc(var(--body-pad-y) + 6px);
 	}
 
