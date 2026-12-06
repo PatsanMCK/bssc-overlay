@@ -48,11 +48,11 @@
 
 	const compactRows = $derived(overviewMaps.length >= 5);
 
-	function pickedTag(item: PlayedMapResult): string {
+	function pickedTag(item: PlayedMapResult): string | null {
 		if (item.pickedBy === 'tb') return 'Tiebreaker';
 		if (item.pickedBy === 'p1') return `${overlay.p1.name} Pick`;
 		if (item.pickedBy === 'p2') return `${overlay.p2.name} Pick`;
-		return 'Match Map';
+		return null;
 	}
 </script>
 
@@ -154,12 +154,10 @@
 			{#each overviewMaps.slice(0, 7) as item, idx (`${item.mapId}-${idx}`)}
 				{@const p1Won = item.winner === 'p1'}
 				{@const p2Won = item.winner === 'p2'}
+				{@const pickLabel = pickedTag(item)}
 				<article class="overview-row">
 					{@render rowPlayer('p1', item.p1, p1Won, p2Won)}
 					<div class="row-map">
-						<div class="map-index display tabular" class:is-tb={item.pickedBy === 'tb'}>
-							{item.pickedBy === 'tb' ? 'TB' : `M${idx + 1}`}
-						</div>
 						<img src={item.coverUrl} alt={item.mapName} class="map-thumb" />
 						<div class="map-meta">
 							<div class="map-title display">{item.mapName}</div>
@@ -174,7 +172,9 @@
 									<span class="mod-pill">{item.modifiers.join(' + ')}</span>
 								{/if}
 							</div>
-							<span class="pick-pill">{pickedTag(item)}</span>
+							{#if pickLabel}
+								<span class="pick-pill" class:is-tb={item.pickedBy === 'tb'}>{pickLabel}</span>
+							{/if}
 						</div>
 					</div>
 					{@render rowPlayer('p2', item.p2, p2Won, p1Won)}
@@ -615,32 +615,6 @@
 		min-width: 0;
 	}
 
-	.map-index {
-		width: 44px;
-		height: 44px;
-		background: var(--bg-plate);
-		color: var(--ink-secondary);
-		border: 1.5px solid var(--line-mid);
-		font-size: 14px;
-		font-weight: 900;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		flex-shrink: 0;
-	}
-
-	.map-index.is-tb {
-		background: var(--bg-invert);
-		color: var(--ink-on-invert);
-		border-color: var(--bg-invert);
-	}
-
-	.overview-body.compact .map-index {
-		width: 38px;
-		height: 38px;
-		font-size: 12.5px;
-	}
-
 	.map-thumb {
 		width: 72px;
 		height: 72px;
@@ -716,6 +690,13 @@
 		font-size: 12px;
 		font-weight: 600;
 		padding: 2px 8px;
+	}
+
+	.pick-pill.is-tb {
+		background: var(--bg-invert);
+		border-color: var(--bg-invert);
+		color: var(--ink-on-invert);
+		font-weight: 700;
 	}
 
 	.sep {
