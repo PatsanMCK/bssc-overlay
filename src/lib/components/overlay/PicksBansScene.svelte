@@ -210,7 +210,7 @@
 				style="--stagger: {idx * 65}ms"
 			>
 				<!-- Protected Gold Corner Brackets -->
-				{#if map.protectedBy}
+				{#if map.protectedBy && !map.winner}
 					<div class="protect-corner tl"></div>
 					<div class="protect-corner br"></div>
 				{/if}
