@@ -289,7 +289,7 @@
 										<svg class="shield-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
 											<path d="M8 1L2 3.5V8c0 3.7 2.6 6.5 6 7.5 3.4-1 6-3.8 6-7.5V3.5L8 1z" />
 										</svg>
-										<span>{compactBadges ? 'Prot' : 'Protect'}</span>
+										{#if !compactBadges}<span>Protect</span>{/if}
 										<img src={protector.avatarUrl} alt={protector.name} class="badge-pfp" />
 									</div>
 								{/if}
