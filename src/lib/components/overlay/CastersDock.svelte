@@ -28,9 +28,11 @@
 		class:on-air={anySpeaking}
 		aria-label="Casters"
 	>
-		<div class="dock-plate display" class:speaking={anySpeaking}>
-			{slotCount === 1 ? 'Caster' : 'Casters'}
-		</div>
+		{#if variant !== 'compact'}
+			<div class="dock-plate display" class:speaking={anySpeaking}>
+				{slotCount === 1 ? 'Caster' : 'Casters'}
+			</div>
+		{/if}
 
 		<div class="dock-slots" style:--caster-slots={slotCount}>
 			{#each casters as member (member.id)}
@@ -106,26 +108,6 @@
 		background: #ffffff;
 		color: #000000;
 		border-bottom-color: #ffffff;
-	}
-
-	.variant-compact .dock-plate {
-		align-self: stretch;
-		display: flex;
-		align-items: center;
-		padding: 0 12px;
-		background: #0b0b0b;
-		color: var(--ink-secondary);
-		border-right: 1.5px solid rgba(255, 255, 255, 0.24);
-		flex-shrink: 0;
-		transition:
-			background 160ms var(--ease-snap),
-			color 160ms var(--ease-snap);
-	}
-
-	.variant-compact .dock-plate.speaking {
-		background: #ffffff;
-		color: #000000;
-		border-right-color: #ffffff;
 	}
 
 	.dock-slots {
