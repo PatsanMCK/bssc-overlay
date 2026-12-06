@@ -26,6 +26,6 @@ description: Beat Saber Saba Cup (BSSC) 1920x1080 broadcast overlay and live ope
 - **Badge Grammar:** Difficulty = inverted white (`--bg-invert` bg / `--ink-on-invert` ink); Modifier = outlined white (`--bg-ground` bg / `1.5px solid --line-strong`); BeatSaver key = muted outline (`rgba(255, 255, 255, 0.45)`).
 - **Shadow Grammar:** Hard `0px`-blur offset shadows (`6px 6px 0` / `14px 14px 0`) for floating/active plates; avoid soft diffused drop shadows on overlay modals.
 - **Casing Rule:** Title Case / Sentence case for titles, labels, and badges; ALL-CAPS reserved for short stamps (`VS`, `FC`, `TB`, `WIN`, `BSSC`, `BPM`, `NPS`, `LEN`).
-- **Z-Index Stack:** Scene chrome (`1–20`) < `SpotifyCorner` (`45`) < `BreakTimeoutOverlay` (`55`) < Event Modals (`SideSelect` / `PicksBans` announce: `60`, `ReplayCall`: `62`) < `SceneTransition` (`999`).
+- **Z-Index Stack:** Scene chrome (`1–20`) < `BreakTimeoutOverlay` (`40`) < `SpotifyCorner` (`45`, intentionally stays undimmed above break curtains) < Event Modals (`SideSelect` / `PicksBans` announce: `60`, `ReplayCall`: `62`) < `SceneTransition` (`999`).
 - **Spotify Corner Exception:** Dynamic album-art extracted accent color (`extractCoverAccentColor`) and Spotify `#1db954` mark are intentional and preserved.
 - **Control Desk (`dashboard`):** `:focus-visible` on every interactive element, distinct `.active-toggle` vs `.primary` buttons, max 2 levels of bordered containment.
