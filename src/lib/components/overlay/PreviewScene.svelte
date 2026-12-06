@@ -381,7 +381,7 @@
 	.preview-scene {
 		width: 1920px;
 		height: 1080px;
-		background: #000000;
+		background: var(--bg-ground);
 		position: relative;
 		overflow: hidden;
 	}
@@ -398,7 +398,7 @@
 	.black-fallback {
 		width: 100%;
 		height: 100%;
-		background: #000000;
+		background: var(--bg-ground);
 	}
 
 	.preview-video {
@@ -406,7 +406,7 @@
 		height: 1080px;
 		object-fit: cover;
 		display: block;
-		background: #000000;
+		background: var(--bg-ground);
 		transition:
 			filter 1250ms cubic-bezier(0.22, 1, 0.36, 1),
 			transform 1250ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -425,7 +425,7 @@
 		right: 44px;
 		display: flex;
 		align-items: stretch;
-		background: #000000;
+		background: var(--bg-ground);
 		border: 2px solid #ffffff;
 		animation: bugIn 520ms var(--ease-snap) both;
 	}
@@ -494,7 +494,7 @@
 		bottom: 44px;
 		display: flex;
 		align-items: stretch;
-		background: #000000;
+		background: var(--bg-ground);
 		border: 2.5px solid #ffffff;
 		max-width: 960px;
 		animation: ltSlide 560ms var(--ease-snap) both;
@@ -510,7 +510,7 @@
 		height: 152px;
 		flex-shrink: 0;
 		border-right: 2px solid #ffffff;
-		background: #141414;
+		background: var(--bg-elevated);
 	}
 
 	.lt-cover img {
@@ -544,11 +544,11 @@
 
 	.lt-mod,
 	.mod-pill {
-		background: #000000;
+		background: var(--bg-ground);
 		color: #ffffff;
 		border: 1.5px solid #ffffff;
 		font-size: 13px;
-		font-weight: 900;
+		font-weight: 800;
 		padding: 2px 9px;
 		letter-spacing: 0.03em;
 	}
@@ -676,7 +676,7 @@
 
 	.prot-pill {
 		border: 1.5px solid var(--accent-protect);
-		color: #f2cf7e;
+		color: var(--ink-protect);
 		font-size: 13px;
 		font-weight: 700;
 		padding: 3px 9px;
@@ -694,7 +694,7 @@
 		height: 290px;
 		border: 3px solid #ffffff;
 		overflow: hidden;
-		background: #141414;
+		background: var(--bg-elevated);
 		animation: showcaseCoverIn 680ms cubic-bezier(0.16, 1, 0.3, 1) 500ms both;
 	}
 
@@ -824,7 +824,7 @@
 
 	.pvp-bo {
 		font-size: 13px;
-		background: #000000;
+		background: var(--bg-ground);
 		color: #ffffff;
 		padding: 4px 9px;
 		margin-left: 6px;
@@ -865,7 +865,7 @@
 		border: 3px solid #ffffff;
 		overflow: hidden;
 		flex-shrink: 0;
-		background: #141414;
+		background: var(--bg-elevated);
 	}
 
 	.pvp-avatar img {

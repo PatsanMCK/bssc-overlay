@@ -97,7 +97,7 @@
 		style={positionStyle}
 		aria-label="Spotify Now Playing"
 	>
-		<div class="corner-tag display">NOW PLAYING</div>
+		<div class="corner-tag display">Now Playing</div>
 		<div
 			class="spotify-card"
 			class:playing={activeTrack.isPlaying}
@@ -158,10 +158,10 @@
 		align-self: flex-start;
 		background: var(--bg-invert);
 		color: var(--ink-on-invert);
-		font-size: 9px;
+		font-size: 11px;
 		font-weight: 900;
-		letter-spacing: 0.08em;
-		padding: 2px 7px;
+		letter-spacing: 0.03em;
+		padding: 2px 8px;
 		line-height: 1.3;
 	}
 
@@ -179,7 +179,7 @@
 		align-items: center;
 		gap: 12px;
 		padding: 8px 0 8px 12px;
-		background: #050505;
+		background: var(--bg-ground);
 		border: 1.5px solid var(--line-mid);
 		color: var(--ink-primary);
 		transition:
@@ -247,7 +247,7 @@
 
 	.track-title {
 		font-size: 13px;
-		font-weight: 800;
+		font-weight: 700;
 		line-height: 1.2;
 		color: var(--ink-primary);
 		white-space: nowrap;
@@ -303,7 +303,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		font-size: 10px;
+		font-size: 11.5px;
 		font-weight: 600;
 		line-height: 1;
 		color: var(--ink-muted);

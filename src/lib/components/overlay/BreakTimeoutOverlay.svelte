@@ -123,15 +123,15 @@
 					<div class="bt-copy">
 						{#if shown.source === 'beatkhana'}
 							<div class="bt-tags">
-								<span class="bt-bk-pill">BEATKHANA SYNC</span>
+								<span class="bt-bk-pill">BeatKhana Sync</span>
 							</div>
 						{/if}
 
 						<div class="bt-headline display">
 							{#if shown.kind === 'technical'}
-								TECHNICAL BREAK
+								Technical Break
 							{:else}
-								{shown.callerName} CALLED A BREAK
+								{shown.callerName} Called a Break
 							{/if}
 						</div>
 
@@ -147,12 +147,12 @@
 
 				{#if hasTimer}
 					<div class="bt-clock">
-						<span class="bt-clock-label display">RESUMES IN</span>
+						<span class="bt-clock-label display">Resumes In</span>
 						<div class="bt-clock-digits display tabular">{formatDuration(remainingSec)}</div>
 					</div>
 				{:else}
 					<div class="bt-standby">
-						<span class="bt-standby-label display">STAND BY</span>
+						<span class="bt-standby-label display">Stand By</span>
 					</div>
 				{/if}
 			</div>
@@ -168,7 +168,7 @@
 	.bt-root {
 		position: absolute;
 		inset: 0;
-		z-index: 40;
+		z-index: 55;
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -205,12 +205,11 @@
 	.bt-curtain {
 		position: relative;
 		width: 1920px;
-		background: #000000;
+		background: var(--bg-ground);
 		border-top: 3px solid #ffffff;
 		border-bottom: 3px solid #ffffff;
 		overflow: hidden;
 		transform-origin: center center;
-		box-shadow: 0 22px 60px rgba(0, 0, 0, 0.72);
 		will-change: transform, opacity;
 	}
 
@@ -261,7 +260,7 @@
 		width: 118px;
 		height: 118px;
 		border: 3px solid var(--bt-accent);
-		background: #141414;
+		background: var(--bg-elevated);
 		overflow: hidden;
 		flex-shrink: 0;
 	}
@@ -336,8 +335,8 @@
 
 	.bt-clock-label {
 		font-size: 13px;
-		font-weight: 800;
-		letter-spacing: 0.14em;
+		font-weight: 700;
+		letter-spacing: 0.08em;
 		color: var(--ink-secondary);
 	}
 
@@ -366,7 +365,7 @@
 	}
 
 	.bt-root.urgent .bt-clock-digits {
-		color: var(--accent-p1);
+		color: var(--ink-danger);
 		animation: btUrgentPulse 1s ease-in-out infinite;
 	}
 
@@ -462,7 +461,7 @@
 
 	@keyframes btUrgentPulse {
 		0%, 100% { opacity: 1; }
-		50% { opacity: 0.55; }
+		50% { opacity: 0.78; }
 	}
 
 	@media (prefers-reduced-motion: reduce) {

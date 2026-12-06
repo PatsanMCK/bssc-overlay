@@ -78,7 +78,6 @@
 	{/snippet}
 
 	<main class="matchup-stage">
-		<div class="vs-backdrop display stroke-text-white anim-vs" aria-hidden="true">VS</div>
 		{@render playerPanel('p1', overlay.p1)}
 		<div class="center-seal">
 			<div class="seal-card">
@@ -99,7 +98,7 @@
 				<span class="live-square" class:running={overlay.waiting.countdown.running}></span>
 				<span class="countdown-label">{overlay.waiting.countdown.label}</span>
 			</div>
-			<div class="countdown-digits display tabular">{formattedCountdown}</div>
+			<div class="countdown-digits display tabular" class:has-hours={effectiveSeconds >= 3600}>{formattedCountdown}</div>
 		</div>
 
 		<div class="pool-preview-strip">
@@ -114,6 +113,9 @@
 						<span class="mini-key">{map.key}</span>
 					</div>
 				{/each}
+				{#if overlay.maps.length > 6}
+					<div class="mini-map mini-more display tabular">+{overlay.maps.length - 6}</div>
+				{/if}
 			</div>
 		</div>
 
@@ -129,8 +131,8 @@
 	.waiting-scene {
 		width: 1920px;
 		height: 1080px;
-		background: #000000;
-		color: #ffffff;
+		background: var(--bg-ground);
+		color: var(--ink-primary);
 		display: grid;
 		grid-template-rows: 112px 1fr 212px;
 		position: relative;
@@ -155,20 +157,6 @@
 		align-items: center;
 		padding: 0 56px;
 		z-index: 4;
-	}
-
-	.vs-backdrop {
-		position: absolute;
-		left: 50%;
-		top: 50%;
-		transform: translate(-50%, -52%);
-		font-size: 360px;
-		font-weight: 900;
-		line-height: 1;
-		opacity: 0.09;
-		pointer-events: none;
-		user-select: none;
-		letter-spacing: -0.04em;
 	}
 
 	.player-panel {
@@ -227,7 +215,7 @@
 		height: 268px;
 		border: 3px solid #ffffff;
 		position: relative;
-		background: #141414;
+		background: var(--bg-elevated);
 	}
 
 	.portrait-wrap img {
@@ -431,6 +419,14 @@
 		color: #ffffff;
 	}
 
+	.countdown-digits.has-hours {
+		font-size: 56px;
+	}
+
+	.bottom-dock.has-casters .countdown-digits.has-hours {
+		font-size: 52px;
+	}
+
 	.pool-preview-strip {
 		padding: 22px 56px;
 		display: flex;
@@ -468,7 +464,18 @@
 		border: 2px solid rgba(255, 255, 255, 0.4);
 		position: relative;
 		overflow: hidden;
-		background: #141414;
+		background: var(--bg-elevated);
+	}
+
+	.mini-more {
+		background: var(--bg-plate);
+		border-color: var(--line-mid);
+		color: var(--ink-secondary);
+		font-size: 20px;
+		font-weight: 700;
+		display: flex;
+		align-items: center;
+		justify-content: center;
 	}
 
 	.mini-map img {
@@ -493,14 +500,6 @@
 	}
 
 	/* === AMBIENT ANIMATIONS === */
-	.anim-vs {
-		animation: vsZoom 800ms var(--ease-snap) both;
-	}
-
-	@keyframes vsZoom {
-		from { opacity: 0; transform: translate(-50%, -52%) scale(0.88); }
-		to { opacity: 0.09; transform: translate(-50%, -52%) scale(1); }
-	}
 	@keyframes frogBreathe {
 		0%, 100% { transform: translate3d(0, 0, 0) scale3d(0.25, 0.25, 1) rotateZ(0.02deg); }
 		50% { transform: translate3d(0, -0.75px, 0) scale3d(0.259, 0.262, 1) rotateZ(0.02deg); }
@@ -509,8 +508,7 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.seal-frog,
-		.live-square.running,
-		.anim-vs {
+		.live-square.running {
 			animation: none;
 		}
 	}

@@ -150,17 +150,7 @@
 				</div>
 
 				<div class="acc-hero" class:right={isRight}>
-					{#if isRight && stats.accuracy !== otherStats.accuracy}
-						<span class="delta-pill tabular" class:positive={stats.accuracy > otherStats.accuracy}>
-							{stats.accuracy > otherStats.accuracy ? '+' : '-'}{formatAcc(accDiff)}%
-						</span>
-					{/if}
 					<span class="acc-big display tabular">{formatAcc(stats.accuracy)}%</span>
-					{#if !isRight && stats.accuracy !== otherStats.accuracy}
-						<span class="delta-pill tabular" class:positive={stats.accuracy > otherStats.accuracy}>
-							{stats.accuracy > otherStats.accuracy ? '+' : '-'}{formatAcc(accDiff)}%
-						</span>
-					{/if}
 				</div>
 
 				<div class="breakdown-grid tabular">
@@ -281,7 +271,7 @@
 		grid-template-columns: 124px 1fr;
 		align-items: center;
 		gap: 28px;
-		background: #080808;
+		background: var(--bg-plate);
 	}
 
 	.map-banner.has-casters {
@@ -299,7 +289,7 @@
 		height: 124px;
 		border: 2px solid #ffffff;
 		overflow: hidden;
-		background: #141414;
+		background: var(--bg-elevated);
 	}
 
 	.banner-cover img {
@@ -334,7 +324,7 @@
 		border: 1.5px solid #ffffff;
 		color: #ffffff;
 		font-size: 13px;
-		font-weight: 900;
+		font-weight: 800;
 		padding: 2px 9px;
 	}
 
@@ -385,20 +375,35 @@
 
 	.result-card {
 		display: flex;
-		background: #0b0b0b;
+		background: var(--bg-plate);
 		border: 2px solid rgba(255, 255, 255, 0.28);
 		transition:
-			opacity 300ms var(--ease-snap),
+			background 300ms var(--ease-snap),
 			border-color 300ms var(--ease-snap);
 	}
 
 	.result-card.winner {
-		background: #111111;
+		background: var(--bg-elevated);
 		border: 3px solid #ffffff;
 	}
 
 	.result-card.loser {
-		opacity: 0.62;
+		background: var(--bg-ground);
+		border-color: var(--line-subtle);
+	}
+
+	.result-card.loser .card-edge {
+		opacity: 0.45;
+	}
+
+	.result-card.loser .res-avatar {
+		border-color: var(--line-mid);
+	}
+
+	.result-card.loser .res-name,
+	.result-card.loser .acc-big,
+	.result-card.loser .stat-val {
+		color: var(--ink-secondary);
 	}
 
 	.card-edge {
@@ -498,20 +503,6 @@
 		letter-spacing: -0.03em;
 	}
 
-	.delta-pill {
-		font-size: 20px;
-		font-weight: 700;
-		padding: 5px 12px;
-		border: 1.5px solid rgba(255, 255, 255, 0.35);
-		color: var(--ink-secondary);
-	}
-
-	.delta-pill.positive {
-		background: var(--accent-pick);
-		border-color: var(--accent-pick);
-		color: #ffffff;
-	}
-
 	.breakdown-grid {
 		display: grid;
 		grid-template-columns: 1.4fr 0.8fr 0.8fr 0.7fr;
@@ -571,7 +562,7 @@
 	.margin-box {
 		width: 100%;
 		border: 2px solid rgba(255, 255, 255, 0.35);
-		background: #000000;
+		background: var(--bg-ground);
 		padding: 28px 16px;
 		display: flex;
 		flex-direction: column;
@@ -606,7 +597,7 @@
 		display: flex;
 		align-items: center;
 		gap: 28px;
-		background: #000000;
+		background: var(--bg-ground);
 	}
 
 	.strip-label {
@@ -632,14 +623,14 @@
 		align-items: center;
 		gap: 12px;
 		padding: 10px 14px;
-		background: #0d0d0d;
+		background: var(--bg-plate);
 		border: 1.5px solid rgba(255, 255, 255, 0.24);
 		min-width: 0;
 	}
 
 	.strip-card.current {
 		border-color: #ffffff;
-		background: #161616;
+		background: var(--bg-elevated);
 	}
 
 	.strip-card.p1-win {

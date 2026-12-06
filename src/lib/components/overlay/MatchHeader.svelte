@@ -107,7 +107,7 @@
 	.match-header {
 		width: 1920px;
 		height: 128px;
-		background: #000000;
+		background: var(--bg-ground);
 		border-bottom: 2px solid #ffffff;
 		display: grid;
 		grid-template-columns: 1fr 340px 1fr;
@@ -122,7 +122,7 @@
 		gap: 20px;
 		padding: 0 28px 0 0;
 		position: relative;
-		background: #000000;
+		background: var(--bg-ground);
 	}
 
 	.player-side.p2 {
@@ -150,7 +150,7 @@
 		border: 2px solid #ffffff;
 		overflow: hidden;
 		flex-shrink: 0;
-		background: #141414;
+		background: var(--bg-elevated);
 	}
 
 	.avatar-frame img {
@@ -312,8 +312,8 @@
 	}
 
 	.center-plate {
-		background: #ffffff;
-		color: #000000;
+		background: var(--bg-invert);
+		color: var(--ink-on-invert);
 		display: flex;
 		flex-direction: column;
 		align-items: center;
@@ -354,16 +354,15 @@
 	.round-title {
 		font-size: 14px;
 		font-weight: 700;
-		color: #000000;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
+		color: var(--ink-on-invert);
+		letter-spacing: 0.02em;
 	}
 
 	.bo-tag {
 		font-size: 13px;
 		font-weight: 700;
-		background: #000000;
-		color: #ffffff;
+		background: var(--bg-ground);
+		color: var(--ink-primary);
 		padding: 2px 8px;
 	}
 

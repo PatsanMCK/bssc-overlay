@@ -65,7 +65,7 @@
 						<img src={member.avatarUrl || '/saba-mark-white.png'} alt={member.displayName} />
 
 						{#if isMuted}
-							<div class="state-badge muted-badge display">MUTED</div>
+							<div class="state-badge muted-badge display">Muted</div>
 						{/if}
 					</div>
 
@@ -84,6 +84,20 @@
 	<footer class="bottom-bar">
 		<div class="vc-pill" aria-label={voiceActive ? 'Voice connected' : 'Voice disconnected'}>
 			<span class="vc-dot" class:online={voiceActive}></span>
+			<span>
+				{overlay.casters.mockEnabled
+					? 'Mock Casters Active'
+					: voiceActive
+						? live.channelName
+							? `Voice Live — #${live.channelName}`
+							: 'Voice Connected'
+						: 'Voice Offline'}
+			</span>
+		</div>
+		<div class="desk-count tabular">
+			{casters.length > 0
+				? `${casters.length} ${casters.length === 1 ? 'Caster' : 'Casters'} On Desk`
+				: overlay.poolName}
 		</div>
 	</footer>
 </section>
@@ -92,8 +106,8 @@
 	.casters-scene {
 		width: 1920px;
 		height: 1080px;
-		background: #000000;
-		color: #ffffff;
+		background: var(--bg-ground);
+		color: var(--ink-primary);
 		display: flex;
 		flex-direction: column;
 		position: relative;
@@ -152,7 +166,7 @@
 
 	.caster-card {
 		width: 340px;
-		background: #0a0a0a;
+		background: var(--bg-plate);
 		border: 2px solid rgba(255, 255, 255, 0.22);
 		display: flex;
 		flex-direction: column;
@@ -171,7 +185,7 @@
 	}
 
 	.caster-card.speaking {
-		background: #111111;
+		background: var(--bg-elevated);
 		border-color: #ffffff;
 		border-width: 3px;
 		transform: translate(-3px, -3px);
@@ -194,7 +208,7 @@
 		aspect-ratio: 1 / 1;
 		position: relative;
 		overflow: hidden;
-		background: #050505;
+		background: var(--bg-ground);
 		border-bottom: 1.5px solid rgba(255, 255, 255, 0.16);
 	}
 
@@ -242,9 +256,9 @@
 	}
 
 	.state-badge.muted-badge {
-		background: rgba(0, 0, 0, 0.88);
-		color: rgba(255, 255, 255, 0.72);
-		border: 1.5px solid rgba(255, 255, 255, 0.35);
+		background: var(--accent-ban);
+		color: var(--ink-primary);
+		border: none;
 	}
 
 	.card-footer {
@@ -290,7 +304,7 @@
 	/* Empty State */
 	.empty-card {
 		border: 2px solid rgba(255, 255, 255, 0.3);
-		background: #080808;
+		background: var(--bg-plate);
 		padding: 48px 64px;
 		display: flex;
 		flex-direction: column;
@@ -322,10 +336,16 @@
 		height: 68px;
 		padding: 0 56px;
 		border-top: 2px solid #ffffff;
-		background: #000000;
+		background: var(--bg-ground);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+	}
+
+	.desk-count {
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--ink-muted);
 	}
 
 	.vc-pill {

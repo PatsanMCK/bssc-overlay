@@ -31,7 +31,7 @@
 		<div class="hub-notes">
 			<div class="note-row">
 				<span class="note-k">Scenes</span>
-				<span class="note-v">Waiting / Map Pool (Picks, Bans, Protects) / Map Preview / Gameplay / Map End / Match End</span>
+				<span class="note-v">Waiting / Map Pool (Picks, Bans, Protects) / Map Preview / Gameplay / Map End / Match End / Casters</span>
 			</div>
 			<div class="note-row">
 				<span class="note-k">Local Previews</span>
@@ -44,8 +44,8 @@
 <style>
 	.hub {
 		min-height: 100vh;
-		background: #000000;
-		color: #ffffff;
+		background: var(--bg-ground);
+		color: var(--ink-primary);
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -55,7 +55,7 @@
 	.hub-card {
 		width: 100%;
 		max-width: 780px;
-		border: 2px solid #ffffff;
+		border: 2px solid var(--line-strong);
 		background: var(--bg-ground);
 		padding: 40px;
 		display: flex;
@@ -74,7 +74,7 @@
 	.mark-box {
 		width: 76px;
 		height: 76px;
-		background: #ffffff;
+		background: var(--bg-invert);
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -106,13 +106,13 @@
 
 	.hub-btn {
 		text-decoration: none;
-		color: #ffffff;
+		color: var(--ink-primary);
 		border: 2px solid var(--line-bold);
 		padding: 24px;
 		display: flex;
 		flex-direction: column;
 		gap: 10px;
-		background: #000000;
+		background: var(--bg-ground);
 		transition:
 			background 180ms ease,
 			color 180ms ease,
@@ -120,19 +120,19 @@
 	}
 
 	.hub-btn:hover {
-		border-color: #ffffff;
+		border-color: var(--line-strong);
 		background: var(--bg-elevated);
 	}
 
 	.hub-btn:focus-visible {
-		outline: 2px solid #ffffff;
+		outline: 2px solid var(--line-strong);
 		outline-offset: 3px;
 	}
 
 	.hub-btn.primary {
-		background: #ffffff;
-		color: #000000;
-		border-color: #ffffff;
+		background: var(--bg-invert);
+		color: var(--ink-on-invert);
+		border-color: var(--line-strong);
 	}
 
 	.hub-btn.primary:hover {

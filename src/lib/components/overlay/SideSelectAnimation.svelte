@@ -130,14 +130,14 @@
 						<img src="/saba-mark-black.png" alt="" />
 					</div>
 					<div class="ss-heading">
-						<span class="ss-title display">TEAM 1 SIDE SELECTION</span>
+						<span class="ss-title display">Team 1 Side Selection</span>
 						{#if activeEvent.roundName}
 							<span class="ss-sub">{activeEvent.roundName}</span>
 						{/if}
 					</div>
 				</div>
 				<div class="ss-status display">
-					{phase === 'locked' ? 'TEAM 1 LOCKED' : 'DECIDING'}
+					{phase === 'locked' ? 'Team 1 Locked' : 'Deciding'}
 				</div>
 			</header>
 
@@ -159,19 +159,19 @@
 								class="ss-roll-chip tabular"
 								class:roll-win={phase === 'locked' && rollWin === slot}
 							>
-								<span class="ss-roll-lbl">d100 ROLL</span>
+								<span class="ss-roll-lbl">d100 Roll</span>
 								<strong class="ss-roll-val display">{displayRoll ?? '—'}</strong>
 							</div>
 						{/if}
 						<div class="ss-role display" class:roll-choice={phase === 'locked' && rollWin === slot && winner !== slot}>
 							{#if phase === 'locked'}
 								{#if winner === slot}
-									{rollWin === slot ? 'WON ROLL / CHOSE TEAM 1' : 'TEAM 1'}
+									{rollWin === slot ? 'Won Roll / Chose Team 1' : 'Team 1'}
 								{:else}
-									{rollWin === slot ? 'WON ROLL / CHOSE TEAM 2' : 'TEAM 2'}
+									{rollWin === slot ? 'Won Roll / Chose Team 2' : 'Team 2'}
 								{/if}
 							{:else}
-								{highlightSlot === slot ? 'TEAM 1' : 'TEAM 2'}
+								{highlightSlot === slot ? 'Team 1' : 'Team 2'}
 							{/if}
 						</div>
 					</div>
@@ -224,7 +224,7 @@
 
 	.ss-card {
 		width: 980px;
-		background: #050505;
+		background: var(--bg-ground);
 		border: 2px solid var(--line-strong);
 		box-shadow: 14px 14px 0 #ffffff;
 		overflow: hidden;
@@ -311,13 +311,13 @@
 		display: grid;
 		grid-template-columns: 1fr 92px 1fr;
 		align-items: stretch;
-		background: #080808;
+		background: var(--bg-plate);
 	}
 
 	.ss-slot {
 		display: flex;
 		flex-direction: column;
-		background: #0a0a0a;
+		background: var(--bg-plate);
 		opacity: 0.45;
 		transition:
 			opacity 90ms linear,
@@ -327,17 +327,17 @@
 
 	.ss-slot.active {
 		opacity: 1;
-		background: #141414;
+		background: var(--bg-elevated);
 	}
 
 	.ss-slot.winner {
 		opacity: 1;
-		background: #181818;
+		background: var(--bg-elevated);
 		animation: ssWinnerPulse 320ms var(--ease-snap) both;
 	}
 
 	.ss-slot.loser {
-		opacity: 0.48;
+		opacity: 0.72;
 	}
 
 	.ss-slot-edge {

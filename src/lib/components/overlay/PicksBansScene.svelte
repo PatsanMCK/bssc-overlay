@@ -360,7 +360,7 @@
 								<img src={announcement.actorAvatar} alt="" class="ta-avatar" />
 							{/if}
 							<span class="ta-actor-name display">
-								{announcement.kind === 'tb' ? 'TIEBREAKER DECIDER' : announcement.actorName}
+								{announcement.kind === 'tb' ? 'Tiebreaker Decider' : announcement.actorName}
 							</span>
 						</div>
 						<div class="ta-action-pill display">
@@ -368,13 +368,13 @@
 								<svg class="ta-shield" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
 									<path d="M8 1L2 3.5V8c0 3.7 2.6 6.5 6 7.5 3.4-1 6-3.8 6-7.5V3.5L8 1z" />
 								</svg>
-								<span>PROTECTED</span>
+								<span>Protected</span>
 							{:else if announcement.kind === 'ban'}
-								<span>BANNED</span>
+								<span>Banned</span>
 							{:else if announcement.kind === 'pick'}
-								<span>{announcement.pickOrder ? `PICK #${announcement.pickOrder}` : 'PICKED'}</span>
+								<span>{announcement.pickOrder ? `Pick #${announcement.pickOrder}` : 'Picked'}</span>
 							{:else}
-								<span>DECIDER MAP</span>
+								<span>Decider Map</span>
 							{/if}
 						</div>
 					</div>
@@ -592,11 +592,11 @@
 		--tel-val-status-fs: 13.5px;
 	}
 
-	/* 10+ maps: 4-col cards (fits 3 rows of 4 = 12 maps centered in 1920x1080) */
+	/* 10+ maps: 4-col cards (fits up to 4 rows of 4 = 16 maps centered in 1920x1080) */
 	.pool-stage.tier-xs {
 		--card-w: 440px;
-		--card-h: 192px;
-		--cover-w: 140px;
+		--card-h: 164px;
+		--cover-w: 164px;
 		--stage-gap: 16px;
 		--body-pad-y: 11px;
 		--body-pad-x: 13px;
@@ -650,7 +650,7 @@
 		justify-content: center;
 		position: relative;
 		border: 1.5px solid rgba(255, 255, 255, 0.22);
-		background: #0a0a0a;
+		background: var(--bg-plate);
 		color: var(--ink-muted);
 		overflow: hidden;
 		transition:
@@ -691,7 +691,7 @@
 	}
 
 	.flow-node.done {
-		background: #141414;
+		background: var(--bg-elevated);
 		border-color: rgba(255, 255, 255, 0.32);
 		color: rgba(255, 255, 255, 0.48);
 		text-decoration: line-through;
@@ -725,7 +725,7 @@
 		flex: 0 0 auto;
 		width: var(--card-w);
 		height: var(--card-h);
-		background: #0b0b0b;
+		background: var(--bg-plate);
 		border: 2px solid rgba(255, 255, 255, 0.34);
 		display: grid;
 		grid-template-columns: var(--cover-w) 1fr;
@@ -746,7 +746,7 @@
 	}
 
 	.map-card.picked {
-		background: #111111;
+		background: var(--bg-elevated);
 		border: 3px solid #ffffff;
 		box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
 	}
@@ -761,17 +761,25 @@
 
 	.map-card.tiebreaker {
 		border: 3px solid #ffffff;
-		background: #141414;
+		background: var(--bg-elevated);
 	}
 
 	.map-card.banned {
-		background: #060606;
+		background: var(--bg-ground);
 		border-color: rgba(184, 50, 50, 0.55);
-		opacity: 0.54;
 	}
 
 	.map-card.banned .cover-box img {
-		filter: grayscale(100%) contrast(1.1) brightness(0.6);
+		filter: grayscale(100%) contrast(1.08) brightness(0.5);
+	}
+
+	.map-card.banned .song-name {
+		color: var(--ink-secondary);
+	}
+
+	.map-card.banned .song-artist,
+	.map-card.banned .tel-val {
+		color: var(--ink-muted);
 	}
 
 	.map-card.just-hit {
@@ -805,7 +813,7 @@
 		position: relative;
 		width: 100%;
 		height: 100%;
-		background: #161616;
+		background: var(--bg-elevated);
 		border-right: 2px solid rgba(255, 255, 255, 0.2);
 		overflow: hidden;
 	}
@@ -854,12 +862,12 @@
 	}
 
 	.mod-tag {
-		background: #ffffff;
-		color: #000000;
-		border: 1.5px solid #000000;
+		background: rgba(0, 0, 0, 0.88);
+		color: var(--ink-primary);
+		border: 1.5px solid var(--line-strong);
 		padding: 3px 8px;
 		font-size: 12px;
-		font-weight: 900;
+		font-weight: 800;
 		letter-spacing: 0.03em;
 	}
 
@@ -945,9 +953,9 @@
 	.diff-tag {
 		display: inline-flex;
 		align-items: center;
-		background: rgba(255, 255, 255, 0.08);
-		color: #ffffff;
-		border: 1px solid rgba(255, 255, 255, 0.35);
+		background: var(--bg-invert);
+		color: var(--ink-on-invert);
+		border: 1px solid var(--bg-invert);
 		padding: 3px 9px;
 		font-size: var(--key-fs);
 		font-weight: 700;
@@ -984,7 +992,7 @@
 		display: grid;
 		grid-template-columns: repeat(3, 1fr);
 		border: 1px solid rgba(255, 255, 255, 0.18);
-		background: #060606;
+		background: var(--bg-ground);
 	}
 
 	.tel-cell {
@@ -1179,11 +1187,11 @@
 
 	.turn-announce-card {
 		width: 980px;
-		background: #000000;
-		border: 3px solid #ffffff;
+		background: var(--bg-ground);
+		border: 2px solid var(--line-strong);
 		position: relative;
 		overflow: hidden;
-		box-shadow: 0 28px 90px rgba(0, 0, 0, 0.92);
+		box-shadow: 14px 14px 0 #ffffff;
 		animation: taCard 2800ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 	}
 
@@ -1265,7 +1273,7 @@
 		align-items: center;
 		gap: 28px;
 		padding: 26px 32px 26px 0;
-		background: #080808;
+		background: var(--bg-plate);
 		position: relative;
 	}
 
@@ -1294,7 +1302,7 @@
 		flex-shrink: 0;
 		border: 2px solid #ffffff;
 		overflow: hidden;
-		background: #141414;
+		background: var(--bg-elevated);
 	}
 
 	.ta-cover img {
@@ -1465,10 +1473,18 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.turn-banner,
-		.ta-overlay,
-		.ta-overlay * {
+		.map-card,
+		.turn-announce-backdrop,
+		.turn-announce-card,
+		.turn-announce-card * {
 			animation: none !important;
 			transition: none !important;
+		}
+
+		.turn-announce-backdrop,
+		.turn-announce-card {
+			opacity: 1 !important;
+			transform: none !important;
 		}
 	}
 </style>

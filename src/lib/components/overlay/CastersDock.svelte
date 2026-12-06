@@ -60,7 +60,7 @@
 	.casters-dock {
 		width: 100%;
 		min-width: 0;
-		background: #000000;
+		background: var(--bg-ground);
 		border: 2px solid rgba(255, 255, 255, 0.34);
 		display: flex;
 		flex-direction: column;
@@ -95,7 +95,7 @@
 		align-self: stretch;
 		display: flex;
 		align-items: center;
-		background: #0b0b0b;
+		background: var(--bg-plate);
 		color: var(--ink-secondary);
 		border-bottom: 1.5px solid rgba(255, 255, 255, 0.2);
 		transition:
@@ -126,7 +126,7 @@
 		align-items: center;
 		gap: 10px;
 		padding: 6px 12px 6px 0;
-		background: #000000;
+		background: var(--bg-ground);
 		color: var(--ink-muted);
 		overflow: hidden;
 		transition:
@@ -141,7 +141,7 @@
 	}
 
 	.dock-caster.speaking {
-		background: #141414;
+		background: var(--bg-elevated);
 		color: #ffffff;
 	}
 
@@ -202,7 +202,7 @@
 		flex: 1;
 		min-width: 0;
 		font-size: 14px;
-		font-weight: 800;
+		font-weight: 700;
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;

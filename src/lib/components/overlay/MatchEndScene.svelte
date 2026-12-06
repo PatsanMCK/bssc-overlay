@@ -157,7 +157,9 @@
 				<article class="overview-row">
 					{@render rowPlayer('p1', item.p1, p1Won, p2Won)}
 					<div class="row-map">
-						{#if item.pickedBy === 'tb'}<div class="map-index display tabular">TB</div>{/if}
+						<div class="map-index display tabular" class:is-tb={item.pickedBy === 'tb'}>
+							{item.pickedBy === 'tb' ? 'TB' : `M${idx + 1}`}
+						</div>
 						<img src={item.coverUrl} alt={item.mapName} class="map-thumb" />
 						<div class="map-meta">
 							<div class="map-title display">{item.mapName}</div>
@@ -216,8 +218,8 @@
 		align-items: center;
 		gap: 24px;
 		padding: 0 34px 0 0;
-		background: #080808;
-		transition: opacity 280ms var(--ease-snap);
+		background: var(--bg-plate);
+		transition: background 280ms var(--ease-snap);
 	}
 
 	.hero-player.p2 {
@@ -226,11 +228,27 @@
 	}
 
 	.hero-player.winner {
-		background: #101010;
+		background: var(--bg-elevated);
 	}
 
 	.hero-player.runner-up {
-		opacity: 0.6;
+		background: var(--bg-ground);
+	}
+
+	.hero-player.runner-up .hero-edge {
+		opacity: 0.4;
+	}
+
+	.hero-player.runner-up .hero-avatar {
+		border-color: var(--line-mid);
+	}
+
+	.hero-player.runner-up .hero-name {
+		color: var(--ink-secondary);
+	}
+
+	.hero-player.runner-up .hero-meta {
+		color: var(--ink-muted);
 	}
 
 	.hero-edge {
@@ -253,7 +271,7 @@
 		border: 3px solid #ffffff;
 		overflow: hidden;
 		flex-shrink: 0;
-		background: #141414;
+		background: var(--bg-elevated);
 	}
 
 	.hero-player.winner .hero-avatar {
@@ -427,8 +445,7 @@
 	.center-sub {
 		font-size: 13px;
 		font-weight: 700;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
+		letter-spacing: 0.02em;
 		color: rgba(0, 0, 0, 0.7);
 	}
 
@@ -439,6 +456,11 @@
 		flex-direction: column;
 		gap: 14px;
 		overflow: hidden;
+	}
+
+	.overview-body.compact {
+		padding: 16px 56px 18px;
+		gap: 10px;
 	}
 
 	.overview-columns-head {
@@ -458,25 +480,29 @@
 		gap: 12px;
 	}
 
+	.overview-body.compact .maps-table {
+		gap: 8px;
+	}
+
 	.overview-row {
 		display: grid;
 		grid-template-columns: 1fr 760px 1fr;
 		align-items: stretch;
 		height: 112px;
-		background: #0b0b0b;
+		background: var(--bg-plate);
 		border: 1.5px solid rgba(255, 255, 255, 0.24);
 		overflow: hidden;
 	}
 
 	.overview-body.compact .overview-row {
-		height: 88px;
+		height: 78px;
 	}
 
 	.row-player {
 		display: flex;
 		align-items: center;
 		gap: 18px;
-		background: #0a0a0a;
+		background: var(--bg-plate);
 	}
 
 	.row-player.right {
@@ -484,11 +510,19 @@
 	}
 
 	.row-player.win {
-		background: #141414;
+		background: var(--bg-elevated);
 	}
 
 	.row-player.loss {
-		opacity: 0.56;
+		background: var(--bg-ground);
+	}
+
+	.row-player.loss .row-acc {
+		color: var(--ink-secondary);
+	}
+
+	.row-player.loss .row-sub-stats {
+		color: var(--ink-muted);
 	}
 
 	.row-side-bar {
@@ -577,21 +611,34 @@
 		padding: 0 20px;
 		border-left: 1.5px solid rgba(255, 255, 255, 0.2);
 		border-right: 1.5px solid rgba(255, 255, 255, 0.2);
-		background: #060606;
+		background: var(--bg-ground);
 		min-width: 0;
 	}
 
 	.map-index {
 		width: 44px;
 		height: 44px;
-		background: #ffffff;
-		color: #000000;
-		font-size: 15px;
+		background: var(--bg-plate);
+		color: var(--ink-secondary);
+		border: 1.5px solid var(--line-mid);
+		font-size: 14px;
 		font-weight: 900;
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		flex-shrink: 0;
+	}
+
+	.map-index.is-tb {
+		background: var(--bg-invert);
+		color: var(--ink-on-invert);
+		border-color: var(--bg-invert);
+	}
+
+	.overview-body.compact .map-index {
+		width: 38px;
+		height: 38px;
+		font-size: 12.5px;
 	}
 
 	.map-thumb {
@@ -603,8 +650,8 @@
 	}
 
 	.overview-body.compact .map-thumb {
-		width: 60px;
-		height: 60px;
+		width: 54px;
+		height: 54px;
 	}
 
 	.map-meta {
@@ -651,7 +698,7 @@
 		border: 1.5px solid #ffffff;
 		color: #ffffff;
 		font-size: 12px;
-		font-weight: 900;
+		font-weight: 800;
 		padding: 2px 7px;
 	}
 

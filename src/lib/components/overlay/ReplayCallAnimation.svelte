@@ -67,7 +67,7 @@
 						<img src="/saba-mark-black.png" alt="" />
 					</div>
 					<div class="rc-heading">
-						<span class="rc-kicker display">REPLAY CALLED</span>
+						<span class="rc-kicker display">Replay Called</span>
 						{#if activeEvent.roundName}
 							<span class="rc-sub">{activeEvent.roundName}</span>
 						{/if}
@@ -75,8 +75,8 @@
 				</div>
 				<div class="rc-remaining-pill display">
 					{activeEvent.replaysMax > 1 && activeEvent.replaysRemaining > 0
-						? `${activeEvent.replaysRemaining} ${activeEvent.replaysRemaining === 1 ? 'REPLAY' : 'REPLAYS'} LEFT`
-						: 'NO REPLAYS LEFT'}
+						? `${activeEvent.replaysRemaining} ${activeEvent.replaysRemaining === 1 ? 'Replay' : 'Replays'} Left`
+						: 'No Replays Left'}
 				</div>
 			</header>
 
@@ -112,13 +112,13 @@
 							<img src={activeEvent.mapCoverUrl} alt="" class="rc-map-cover" />
 						{/if}
 						<div class="rc-map-text">
-							<span class="rc-map-kicker">REPLAYING MAP</span>
+							<span class="rc-map-kicker">Replaying Map</span>
 							<span class="rc-map-name display">{activeEvent.mapName || 'Active Map'}</span>
 						</div>
 					</div>
 					{#if hasToBeat}
 						<div class="rc-tobeat tabular">
-							<span class="rc-tobeat-lbl">SCORE TO BEAT</span>
+							<span class="rc-tobeat-lbl">Score to Beat</span>
 							<div class="rc-tobeat-vals">
 								{#if activeEvent.toBeatAccuracy && activeEvent.toBeatAccuracy > 0}
 									<strong class="display">{formatAcc(activeEvent.toBeatAccuracy)}%</strong>
@@ -158,16 +158,18 @@
 
 	.rc-backdrop.slot-p1 {
 		--rc-accent: var(--accent-p1);
+		--rc-ink: var(--ink-p1);
 	}
 
 	.rc-backdrop.slot-p2 {
 		--rc-accent: var(--accent-p2);
+		--rc-ink: var(--ink-p2);
 	}
 
 	.rc-card {
 		width: 960px;
-		background: #050505;
-		border: 2.5px solid #ffffff;
+		background: var(--bg-ground);
+		border: 2px solid var(--line-strong);
 		box-shadow: 14px 14px 0 #ffffff;
 		position: relative;
 		overflow: hidden;
@@ -253,7 +255,7 @@
 		display: flex;
 		align-items: center;
 		gap: 32px;
-		background: linear-gradient(90deg, rgba(255, 255, 255, 0.04) 0%, transparent 55%);
+		background: var(--bg-ground);
 	}
 
 	.rc-avatar-shell {
@@ -262,7 +264,7 @@
 		height: 132px;
 		flex-shrink: 0;
 		border: 3px solid var(--rc-accent);
-		background: #141414;
+		background: var(--bg-elevated);
 		animation: rcAvatarIn 500ms cubic-bezier(0.16, 1, 0.3, 1) 100ms both;
 	}
 
@@ -315,7 +317,7 @@
 	.rc-footer {
 		border-top: 2px solid rgba(255, 255, 255, 0.24);
 		padding: 18px 36px;
-		background: #0b0b0b;
+		background: var(--bg-plate);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -354,7 +356,7 @@
 
 	.rc-map-name {
 		font-size: 20px;
-		font-weight: 800;
+		font-weight: 700;
 		color: #ffffff;
 		white-space: nowrap;
 		overflow: hidden;
@@ -372,9 +374,9 @@
 
 	.rc-tobeat-lbl {
 		font-size: 11px;
-		font-weight: 800;
-		letter-spacing: 0.1em;
-		color: var(--rc-accent);
+		font-weight: 700;
+		letter-spacing: 0.06em;
+		color: var(--rc-ink);
 	}
 
 	.rc-tobeat-vals {

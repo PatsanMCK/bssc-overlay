@@ -425,7 +425,7 @@
 					</div>
 
 					{#if overlay.gameplay.isReplay && overlay.gameplay.replaySide === side}
-						<div class="replay-pill {pillPos} display">REPLAY</div>
+						<div class="replay-pill {pillPos} display">Replay</div>
 					{:else if statusBadge}
 						<div class="status-pill {pillPos}" class:is-error={status === 'error'}>
 							{statusBadge}
@@ -560,7 +560,7 @@
 	.gameplay-scene {
 		width: 1920px;
 		height: 1080px;
-		background: #000000;
+		background: var(--bg-ground);
 		color: #ffffff;
 		display: grid;
 		grid-template-rows: 128px 1fr 16px 146px 26px;
@@ -575,7 +575,7 @@
 		justify-content: center;
 		position: relative;
 		overflow: hidden;
-		background: #000000;
+		background: var(--bg-ground);
 	}
 
 	.stage-canvas {
@@ -609,7 +609,7 @@
 	.pov-frame {
 		width: 940px;
 		height: 720px;
-		background: #080808;
+		background: var(--bg-plate);
 		border: 2px solid rgba(255, 255, 255, 0.28);
 		position: relative;
 		display: flex;
@@ -693,11 +693,11 @@
 	.replay-pill {
 		position: absolute;
 		top: 22px;
-		background: var(--accent-ban);
-		color: #ffffff;
+		background: var(--accent-protect);
+		color: var(--ink-on-invert);
 		font-size: 13px;
 		font-weight: 900;
-		letter-spacing: 0.08em;
+		letter-spacing: 0.04em;
 		padding: 7px 14px;
 		z-index: 6;
 	}
@@ -727,7 +727,7 @@
 
 	.status-pill.is-error {
 		border-color: var(--accent-ban);
-		color: #f39a9a;
+		color: var(--ink-danger);
 	}
 
 	.pov-bottom-hud {
@@ -775,7 +775,7 @@
 
 	.miss-chip.has-miss {
 		border-color: var(--accent-ban);
-		color: #f39a9a;
+		color: var(--ink-danger);
 	}
 
 	.fc-tag {
@@ -816,7 +816,7 @@
 		align-items: center;
 		position: relative;
 		z-index: 10;
-		background: #000000;
+		background: var(--bg-ground);
 	}
 
 	.tow-bar {
@@ -866,14 +866,14 @@
 		grid-template-columns: 1fr 680px 1fr;
 		align-items: center;
 		gap: 20px;
-		background: #000000;
+		background: var(--bg-ground);
 		position: relative;
 		z-index: 10;
 	}
 
 	.gameplay-hud.has-casters {
 		padding: 0 28px;
-		grid-template-columns: 1fr 520px 1fr;
+		grid-template-columns: 1fr 480px 1fr;
 	}
 
 	.hud-side.left {
@@ -885,8 +885,8 @@
 	}
 
 	.casters-bay {
-		flex: 0 1 356px;
-		max-width: 356px;
+		flex: 0 1 312px;
+		max-width: 312px;
 		min-width: 0;
 		display: flex;
 		align-items: center;
@@ -920,6 +920,10 @@
 		color: rgba(255, 255, 255, 0.55);
 	}
 
+	.gameplay-hud.has-casters .hud-acc {
+		font-size: 44px;
+	}
+
 	.hud-acc.live {
 		color: rgba(255, 255, 255, 0.78);
 	}
@@ -948,12 +952,16 @@
 		white-space: nowrap;
 	}
 
+	.gameplay-hud.has-casters .hud-meta {
+		font-size: 14.5px;
+	}
+
 	.hud-meta.right {
 		justify-content: flex-end;
 	}
 
 	.to-beat {
-		color: #f2cf7e;
+		color: var(--ink-protect);
 		font-weight: 700;
 	}
 
@@ -963,7 +971,7 @@
 		gap: 18px;
 		border: 2px solid rgba(255, 255, 255, 0.35);
 		padding: 12px 18px;
-		background: #0b0b0b;
+		background: var(--bg-plate);
 	}
 
 	.now-playing.empty {
@@ -1015,7 +1023,7 @@
 		border: 1.5px solid #ffffff;
 		color: #ffffff;
 		font-size: 13px;
-		font-weight: 900;
+		font-weight: 800;
 		padding: 5px 10px;
 	}
 
@@ -1035,7 +1043,7 @@
 		grid-template-columns: auto 1fr auto;
 		align-items: center;
 		gap: 14px;
-		background: #000000;
+		background: var(--bg-ground);
 		position: relative;
 		z-index: 10;
 	}
