@@ -280,33 +280,47 @@
 							{@const compactBadges = badgeCount > 1}
 							<div class="status-row" class:multi-badge={compactBadges}>
 								{#if protector}
-									<div class="badge protect-badge">
+									<div
+										class="badge protect-badge {map.protectedBy}"
+										aria-label="Protected by {protector.name}"
+									>
 										<svg class="shield-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
 											<path d="M8 1L2 3.5V8c0 3.7 2.6 6.5 6 7.5 3.4-1 6-3.8 6-7.5V3.5L8 1z" />
 										</svg>
-										<span>{compactBadges ? protector.name : `Protected: ${protector.name}`}</span>
+										<span>{compactBadges ? 'Prot' : 'Protect'}</span>
+										<img src={protector.avatarUrl} alt={protector.name} class="badge-pfp" />
 									</div>
 								{/if}
 
 								{#if map.status === 'picked' && actor}
-									<div class="badge pick-badge {map.actionedBy}">
-										<img src={actor.avatarUrl} alt="" class="badge-pfp" />
-										<span>{compactBadges ? `Pick: ${actor.name}` : `Picked: ${actor.name}`}</span>
+									<div
+										class="badge pick-badge {map.actionedBy}"
+										aria-label="Picked by {actor.name}"
+									>
+										<span>Pick</span>
+										<img src={actor.avatarUrl} alt={actor.name} class="badge-pfp" />
 									</div>
 								{:else if map.status === 'banned' && actor}
-									<div class="badge ban-badge {map.actionedBy}">
-										<img src={actor.avatarUrl} alt="" class="badge-pfp" />
-										<span>{compactBadges ? `Ban: ${actor.name}` : `Banned: ${actor.name}`}</span>
+									<div
+										class="badge ban-badge {map.actionedBy}"
+										aria-label="Banned by {actor.name}"
+									>
+										<span>Ban</span>
+										<img src={actor.avatarUrl} alt={actor.name} class="badge-pfp" />
 									</div>
 								{:else if map.status === 'tiebreaker'}
 									<div class="badge tb-badge">
-										<span>{compactBadges ? 'Tiebreaker' : 'Tiebreaker Decider'}</span>
+										<span>{compactBadges ? 'TB' : 'Tiebreaker'}</span>
 									</div>
 								{/if}
 
 								{#if winnerPlayer}
-									<div class="badge winner-badge {map.winner}">
-										<span>Won: {winnerPlayer.name}</span>
+									<div
+										class="badge winner-badge {map.winner}"
+										aria-label="Won by {winnerPlayer.name}"
+									>
+										<span>Won</span>
+										<img src={winnerPlayer.avatarUrl} alt={winnerPlayer.name} class="badge-pfp" />
 									</div>
 								{/if}
 							</div>
@@ -595,11 +609,11 @@
 	/* 10+ maps: 4-col cards (fits up to 4 rows of 4 = 16 maps centered in 1920x1080) */
 	.pool-stage.tier-xs {
 		--card-w: 440px;
-		--card-h: 164px;
-		--cover-w: 164px;
-		--stage-gap: 16px;
-		--body-pad-y: 11px;
-		--body-pad-x: 13px;
+		--card-h: 178px;
+		--cover-w: 178px;
+		--stage-gap: 14px;
+		--body-pad-y: 10px;
+		--body-pad-x: 12px;
 		--title-fs: 16.5px;
 		--artist-fs: 13px;
 		--mapper-fs: 12px;
@@ -881,6 +895,10 @@
 		min-width: 0;
 	}
 
+	.map-card.has-status .card-body {
+		gap: 4px;
+	}
+
 	.card-head {
 		display: flex;
 		flex-direction: column;
@@ -988,6 +1006,10 @@
 		min-width: 0;
 	}
 
+	.map-card.has-status .card-footer {
+		gap: 5px;
+	}
+
 	.telemetry-grid {
 		display: grid;
 		grid-template-columns: repeat(3, 1fr);
@@ -1052,15 +1074,11 @@
 		font-size: 12.5px;
 		font-weight: 700;
 		line-height: 1;
-		min-width: 0;
-		max-width: 100%;
-		overflow: hidden;
+		flex-shrink: 0;
 	}
 
 	.badge span {
 		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 
 	.status-row.multi-badge .badge {
@@ -1070,17 +1088,26 @@
 	}
 
 	.pool-stage.tier-xs .badge {
-		padding: 3px 7px;
+		padding: 3px 6px;
 		font-size: 11.5px;
 		gap: 5px;
 	}
 
 	.badge-pfp {
-		width: 16px;
-		height: 16px;
+		width: 18px;
+		height: 18px;
 		object-fit: cover;
 		border: 1px solid rgba(255, 255, 255, 0.6);
 		flex-shrink: 0;
+	}
+
+	.pool-stage.tier-xs .badge-pfp {
+		width: 17px;
+		height: 17px;
+	}
+
+	.winner-badge .badge-pfp {
+		border-color: rgba(0, 0, 0, 0.35);
 	}
 
 	.shield-icon {
@@ -1090,13 +1117,23 @@
 	}
 
 	.map-card.picked .card-body {
-		padding-bottom: calc(var(--body-pad-y) + 4px);
+		padding-bottom: calc(var(--body-pad-y) + 6px);
 	}
 
 	.protect-badge {
 		background: rgba(201, 151, 46, 0.18);
 		border: 1.5px solid var(--accent-protect);
 		color: var(--ink-protect);
+	}
+
+	.protect-badge.p1 {
+		box-shadow: inset 4px 0 0 var(--accent-p1);
+		padding-left: 10px;
+	}
+
+	.protect-badge.p2 {
+		box-shadow: inset 4px 0 0 var(--accent-p2);
+		padding-left: 10px;
 	}
 
 	.pick-badge {
@@ -1106,17 +1143,27 @@
 
 	.pick-badge.p1 {
 		box-shadow: inset 4px 0 0 var(--accent-p1);
-		padding-left: 12px;
+		padding-left: 10px;
 	}
 
 	.pick-badge.p2 {
 		box-shadow: inset 4px 0 0 var(--accent-p2);
-		padding-left: 12px;
+		padding-left: 10px;
 	}
 
 	.ban-badge {
 		background: var(--accent-ban);
 		color: #ffffff;
+	}
+
+	.ban-badge.p1 {
+		box-shadow: inset 4px 0 0 var(--accent-p1);
+		padding-left: 10px;
+	}
+
+	.ban-badge.p2 {
+		box-shadow: inset 4px 0 0 var(--accent-p2);
+		padding-left: 10px;
 	}
 
 	.tb-badge {
