@@ -13,7 +13,7 @@
 	const showFrostFrame = $derived(scene !== 'gameplay' && scene !== 'preview');
 	const particleCount = $derived.by(() => {
 		if (scene === 'gameplay' || scene === 'preview') return 0;
-		const base = scene === 'picksbans' ? 24 : 56;
+		const base = scene === 'picksbans' ? 42 : 96;
 		return monitorMode ? Math.round(base * 0.75) : base;
 	});
 
@@ -44,10 +44,11 @@
 	function buildParticles(count: number, subtle: boolean): SnowFlake[] {
 		const rand = createRng(0x20261207 ^ count);
 		const list: SnowFlake[] = [];
-		const minAlpha = subtle ? 0.18 : 0.22;
-		const maxAlpha = subtle ? 0.4 : 0.62;
+		const minAlpha = subtle ? 0.22 : 0.28;
+		const maxAlpha = subtle ? 0.48 : 0.72;
 		for (let i = 0; i < count; i++) {
-			const size = rand() < 0.45 ? 2 : rand() < 0.85 ? 3 : 4;
+			const sizeRoll = rand();
+			const size = sizeRoll < 0.35 ? 2 : sizeRoll < 0.75 ? 3 : sizeRoll < 0.95 ? 4 : 5;
 			list.push({
 				x: rand() * 1920,
 				y: rand() * 1080,
