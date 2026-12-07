@@ -512,4 +512,8 @@
 
 	@keyframes ssPop { from { opacity: 0; transform: scale(0.95) translateY(14px); } to { opacity: 1; transform: scale(1) translateY(0); } }
 	@keyframes ssWinnerPulse { 0% { transform: scale(0.985); } 55% { transform: scale(1.02); } 100% { transform: scale(1); } }
+
+	:global(.stage-root[data-theme='winter']) .ss-card {
+		box-shadow: 14px 14px 0 var(--winter-ice);
+	}
 </style>

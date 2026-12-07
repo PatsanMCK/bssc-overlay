@@ -29,6 +29,16 @@
 		aria-label="Casters"
 	>
 		{#if variant !== 'compact'}
+			<svg class="winter-dock-snow" viewBox="0 0 360 18" preserveAspectRatio="none" aria-hidden="true">
+				<path
+					d="M0 8.5 L360 8.5 L360 11.5 C342 11.8 326 13.8 302 13.4 C276 13 252 11.2 224 12.6 C196 14 166 13.8 138 12 C110 10.4 82 13.6 54 13 C32 12.6 16 11.2 0 11.4 Z"
+					fill="#9cd6ff"
+				/>
+				<path
+					d="M0 8.5 C16 5.2 38 2.2 66 2.2 C96 2.2 122 6 154 6 C188 6 218 1.8 252 1.8 C286 1.8 318 5.2 360 8.2 L360 10.2 C340 10.6 322 12 298 11.6 C272 11.2 250 9.6 222 11 C194 12.2 166 12.2 138 10.6 C110 9 82 12 54 11.4 C30 11 14 9.8 0 10 Z"
+					fill="#f0f7ff"
+				/>
+			</svg>
 			<div class="dock-plate display" class:speaking={anySpeaking}>
 				{slotCount === 1 ? 'Caster' : 'Casters'}
 			</div>
@@ -58,6 +68,7 @@
 
 <style>
 	.casters-dock {
+		position: relative;
 		width: 100%;
 		min-width: 0;
 		background: var(--bg-ground);
@@ -66,6 +77,22 @@
 		flex-direction: column;
 		overflow: hidden;
 		transition: border-color 160ms var(--ease-snap);
+	}
+
+	.casters-dock.variant-bay,
+	.casters-dock.variant-plate {
+		overflow: visible;
+	}
+
+	.winter-dock-snow {
+		display: none;
+		position: absolute;
+		top: -8px;
+		left: -2px;
+		width: calc(100% + 4px);
+		height: 18px;
+		pointer-events: none;
+		z-index: 4;
 	}
 
 	.casters-dock.on-air,
@@ -225,5 +252,9 @@
 		background: var(--accent-ban);
 		color: #ffffff;
 		line-height: 1.1;
+	}
+
+	:global(.stage-root[data-theme='winter']) .winter-dock-snow {
+		display: block;
 	}
 </style>

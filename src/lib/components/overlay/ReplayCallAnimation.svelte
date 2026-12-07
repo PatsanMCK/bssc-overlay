@@ -192,8 +192,8 @@
 	.rc-top {
 		height: 76px;
 		padding: 0 28px;
-		border-bottom: 2px solid #ffffff;
-		background: #000000;
+		border-bottom: 2px solid var(--line-strong);
+		background: var(--bg-ground);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -431,5 +431,9 @@
 			animation: none !important;
 			transition: none !important;
 		}
+	}
+
+	:global(.stage-root[data-theme='winter']) .rc-card {
+		box-shadow: 14px 14px 0 var(--winter-ice);
 	}
 </style>

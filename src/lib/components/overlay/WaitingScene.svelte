@@ -82,6 +82,16 @@
 		{@render playerPanel('p1', overlay.p1)}
 		<div class="center-seal">
 			<div class="seal-card">
+				<svg class="winter-seal-snow" viewBox="0 0 198 20" aria-hidden="true">
+					<path
+						d="M0 11 L198 11 L198 14 C180 14.5 160 16.8 136 16 C112 15.2 90 17.2 64 16.4 C40 15.6 18 14.5 0 14 Z"
+						fill="#9cd6ff"
+					/>
+					<path
+						d="M0 11 C12 6.8 32 2.5 56 2.5 C80 2.5 96 5.5 118 5.5 C140 5.5 156 2.8 176 3.5 C186 3.9 193 7 198 10.8 L198 12.6 C178 13.2 158 15 134 14.2 C110 13.5 88 15.4 62 14.6 C38 14 18 13 0 12.6 Z"
+						fill="#f0f7ff"
+					/>
+				</svg>
 				<span class="seal-heading">{overlay.waiting.headline}</span>
 				<div class="seal-vs display">VS</div>
 				<div class="seal-frog-wrap">
@@ -94,6 +104,18 @@
 
 	<!-- Bottom Countdown, Map Pool & Dedicated Commentary Bay -->
 	<footer class="bottom-dock" class:has-casters={showCasters}>
+		<svg class="winter-dock-drift drift-left" viewBox="0 0 220 15" preserveAspectRatio="none" aria-hidden="true">
+			<path d="M0 10 L220 10 L220 12.5 C185 13 152 14.2 115 13.6 C76 13 38 14 0 12.2 Z" fill="#9cd6ff" />
+			<path d="M0 10 C22 5.2 52 2.4 88 2.8 C126 3.2 156 6.2 184 5.4 C200 5 212 7.2 220 10 L220 11 C186 11.4 152 12.4 114 11.8 C76 11.2 38 12 0 11 Z" fill="#f0f7ff" />
+		</svg>
+		<svg class="winter-dock-drift drift-mid" viewBox="0 0 270 15" preserveAspectRatio="none" aria-hidden="true">
+			<path d="M0 10 L270 10 L270 12.2 C228 12.8 184 14.2 138 13.4 C92 12.6 46 13.8 0 12.4 Z" fill="#9cd6ff" />
+			<path d="M0 10 C28 6.4 58 4 94 4.4 C132 4.8 164 2 204 2.4 C236 2.8 256 6 270 10 L270 11 C228 11.4 184 12.4 138 11.8 C92 11.2 46 12 0 11 Z" fill="#f0f7ff" />
+		</svg>
+		<svg class="winter-dock-drift drift-right" viewBox="0 0 185 15" preserveAspectRatio="none" aria-hidden="true">
+			<path d="M0 10 L185 10 L185 12.2 C152 12.8 118 14 82 13.2 C48 12.5 22 13.4 0 12 Z" fill="#9cd6ff" />
+			<path d="M0 10 C24 5.6 52 3 86 3.4 C118 3.8 146 5.8 185 10 L185 11 C152 11.4 118 12.2 82 11.6 C48 11 22 11.6 0 11 Z" fill="#f0f7ff" />
+		</svg>
 		<div class="countdown-zone">
 			<div class="countdown-meta">
 				<span class="live-square" class:running={overlay.waiting.countdown.running}></span>
@@ -358,6 +380,7 @@
 
 	/* === BOTTOM DOCK === */
 	.bottom-dock {
+		position: relative;
 		border-top: 2px solid var(--line-strong);
 		display: grid;
 		grid-template-columns: 560px 1fr;
@@ -513,6 +536,46 @@
 		.live-square.running {
 			animation: none;
 		}
+	}
+
+	.winter-seal-snow {
+		display: none;
+		position: absolute;
+		top: -11px;
+		left: -3px;
+		width: calc(100% + 6px);
+		height: 20px;
+		pointer-events: none;
+		z-index: 4;
+	}
+
+	.winter-dock-drift {
+		display: none;
+		position: absolute;
+		top: -10px;
+		height: 15px;
+		pointer-events: none;
+		z-index: 6;
+	}
+
+	.winter-dock-drift.drift-left {
+		left: 44px;
+		width: 220px;
+	}
+
+	.winter-dock-drift.drift-mid {
+		left: 615px;
+		width: 270px;
+	}
+
+	.winter-dock-drift.drift-right {
+		right: 90px;
+		width: 185px;
+	}
+
+	:global(.stage-root[data-theme='winter']) .winter-seal-snow,
+	:global(.stage-root[data-theme='winter']) .winter-dock-drift {
+		display: block;
 	}
 
 	:global(.stage-root[data-theme='winter']) .v-seam {
