@@ -9,6 +9,7 @@
 		PlayerInfo
 	} from '$lib/types';
 	import CastersDock from './CastersDock.svelte';
+	import SabaMark from './SabaMark.svelte';
 
 	let { state: overlay, castersLive }: { state: OverlayState; castersLive?: DiscordCastersLive } =
 		$props();
@@ -132,7 +133,7 @@
 		{@render heroPlayer('p1', overlay.p1)}
 		<div class="score-center">
 			<div class="center-brand">
-				<img src="/saba-mark-black.png" alt="BSSC" />
+				<SabaMark alt="BSSC" />
 				<span class="display">{overlay.tournamentShort}</span>
 				<span class="round-chip">{overlay.roundName}</span>
 				<span class="bo-chip tabular">Bo{overlay.bestOf}</span>
@@ -407,7 +408,7 @@
 		font-weight: 900;
 	}
 
-	.center-brand img {
+	.center-brand :global(img) {
 		height: 26px;
 		width: auto;
 	}

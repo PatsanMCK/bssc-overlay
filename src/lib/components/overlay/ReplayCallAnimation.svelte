@@ -2,6 +2,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { formatAcc, formatScore } from '$lib/format';
 	import type { ReplayCallEvent } from '$lib/types';
+	import SabaMark from './SabaMark.svelte';
 
 	let { event, synced = true }: { event: ReplayCallEvent | null; synced?: boolean } = $props();
 
@@ -64,7 +65,7 @@
 			<header class="rc-top">
 				<div class="rc-brand">
 					<div class="rc-logo">
-						<img src="/saba-mark-black.png" alt="" />
+						<SabaMark />
 					</div>
 					<div class="rc-heading">
 						<span class="rc-kicker display">Replay Called</span>
@@ -216,7 +217,7 @@
 		flex-shrink: 0;
 	}
 
-	.rc-logo img {
+	.rc-logo :global(img) {
 		width: 32px;
 		height: auto;
 		display: block;

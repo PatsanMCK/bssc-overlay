@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { PlayerInfo } from '$lib/types';
+	import SabaMark from './SabaMark.svelte';
 	import WinterCrystalIcon from './WinterCrystalIcon.svelte';
 
 	let {
@@ -89,7 +90,7 @@
 	<!-- Center Tournament Plate -->
 	<div class="center-plate">
 		<div class="plate-top">
-			<img class="plate-mark" src="/saba-mark-black.png" alt="BSSC" />
+			<SabaMark class="plate-mark" alt="BSSC" />
 			<span class="plate-short display">{tournamentShort}</span>
 			<span class="plate-winter-mark" aria-hidden="true">
 				<WinterCrystalIcon size={15} />
@@ -334,7 +335,7 @@
 		gap: 10px;
 	}
 
-	.plate-mark {
+	.plate-top :global(.plate-mark) {
 		height: 30px;
 		width: auto;
 		display: block;

@@ -2,6 +2,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { prefersReducedMotion } from '$lib/format';
 	import type { PlayerSlot, SideSelectEvent } from '$lib/types';
+	import SabaMark from './SabaMark.svelte';
 
 	let { event, synced = true }: { event: SideSelectEvent | null; synced?: boolean } = $props();
 
@@ -127,7 +128,7 @@
 			<header class="ss-top">
 				<div class="ss-brand">
 					<div class="ss-logo">
-						<img src="/saba-mark-black.png" alt="" />
+						<SabaMark />
 					</div>
 					<div class="ss-heading">
 						<span class="ss-title display">Team 1 Side Selection</span>
@@ -259,7 +260,7 @@
 		flex-shrink: 0;
 	}
 
-	.ss-logo img {
+	.ss-logo :global(img) {
 		width: 32px;
 		height: auto;
 		display: block;

@@ -3,6 +3,7 @@
 	import { formatScore } from '$lib/format';
 	import BroadcastTopBar from './BroadcastTopBar.svelte';
 	import CastersDock from './CastersDock.svelte';
+	import SabaMark from './SabaMark.svelte';
 	import type { DiscordCastersLive, OverlayState, PlayerInfo } from '$lib/types';
 
 	let { state: overlay, castersLive }: { state: OverlayState; castersLive?: DiscordCastersLive } =
@@ -84,7 +85,7 @@
 				<span class="seal-heading">{overlay.waiting.headline}</span>
 				<div class="seal-vs display">VS</div>
 				<div class="seal-frog-wrap">
-					<img src="/saba-mark-black.png" alt="" class="seal-frog" />
+					<SabaMark class="seal-frog" />
 				</div>
 			</div>
 		</div>
@@ -342,7 +343,7 @@
 		contain: layout style;
 	}
 
-	.seal-frog {
+	.seal-frog-wrap :global(.seal-frog) {
 		position: absolute;
 		width: 272px;
 		height: auto;
@@ -508,7 +509,7 @@
 	@keyframes tallyPulse { 0% { opacity: 1; } 100% { opacity: 0.2; } }
 
 	@media (prefers-reduced-motion: reduce) {
-		.seal-frog,
+		.seal-frog-wrap :global(.seal-frog),
 		.live-square.running {
 			animation: none;
 		}
@@ -516,6 +517,14 @@
 
 	:global(.stage-root[data-theme='winter']) .v-seam {
 		background: rgba(156, 214, 255, 0.24);
+	}
+
+	:global(.stage-root[data-theme='winter']) .seal-frog-wrap {
+		height: 72px;
+	}
+
+	:global(.stage-root[data-theme='winter']) .seal-frog-wrap :global(.saba-mark-winter) {
+		width: 240px;
 	}
 
 	:global(.stage-root[data-theme='winter']) .seal-card {

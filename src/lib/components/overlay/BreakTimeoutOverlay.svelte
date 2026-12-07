@@ -2,6 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { formatDuration, prefersReducedMotion } from '$lib/format';
 	import type { BreakTimeoutState } from '$lib/types';
+	import SabaMark from './SabaMark.svelte';
 
 	let { timeout }: { timeout: BreakTimeoutState | null | undefined } = $props();
 
@@ -112,12 +113,11 @@
 
 				<div class="bt-left">
 					<div class="bt-visual" class:is-logo={shown.kind === 'technical'}>
-						<img
-							src={shown.kind === 'technical'
-								? '/saba-mark-black.png'
-								: shown.callerAvatar || '/saba-mark-white.png'}
-							alt=""
-						/>
+						{#if shown.kind === 'technical'}
+							<SabaMark />
+						{:else}
+							<img src={shown.callerAvatar || '/saba-mark-white.png'} alt="" />
+						{/if}
 					</div>
 
 					<div class="bt-copy">
@@ -274,14 +274,14 @@
 		padding: 18px;
 	}
 
-	.bt-visual img {
+	.bt-visual :global(img) {
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
 		display: block;
 	}
 
-	.bt-visual.is-logo img {
+	.bt-visual.is-logo :global(img) {
 		object-fit: contain;
 	}
 

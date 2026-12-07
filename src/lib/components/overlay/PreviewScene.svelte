@@ -5,6 +5,7 @@
 	import { resolvePreviewFile } from '$lib/previewMedia';
 	import type { DiscordCastersLive, OverlayState, PlayerInfo, PreviewFileInfo } from '$lib/types';
 	import CastersDock from './CastersDock.svelte';
+	import SabaMark from './SabaMark.svelte';
 
 	let {
 		state: overlay,
@@ -231,7 +232,7 @@
 		{#if overlay.preview.showHud && selectedMap}
 			<div class="preview-bug" class:hud-exiting={isBlurredShowcase}>
 				<div class="bug-mark">
-					<img src="/saba-mark-black.png" alt="BSSC" />
+					<SabaMark alt="BSSC" />
 				</div>
 				<div class="bug-text">
 					<span class="bug-short display">{overlay.tournamentShort}</span>
@@ -349,7 +350,7 @@
 				<aside class="showcase-pvp">
 					<div class="pvp-header">
 						<div class="pvp-brand">
-							<img src="/saba-mark-black.png" alt="BSSC" />
+							<SabaMark alt="BSSC" />
 							<span class="display">{overlay.tournamentShort}</span>
 							<span class="pvp-round">{overlay.roundName}</span>
 						</div>
@@ -462,7 +463,7 @@
 		justify-content: center;
 	}
 
-	.bug-mark img {
+	.bug-mark :global(img) {
 		width: 36px;
 		height: auto;
 	}
@@ -796,7 +797,7 @@
 		font-weight: 900;
 	}
 
-	.pvp-brand img {
+	.pvp-brand :global(img) {
 		height: 30px;
 		width: auto;
 	}

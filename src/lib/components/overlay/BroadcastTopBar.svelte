@@ -1,4 +1,6 @@
 <script lang="ts">
+	import SabaMark from './SabaMark.svelte';
+
 	interface Props {
 		tournamentName: string;
 		roundName: string;
@@ -11,7 +13,7 @@
 <header class="top-bar">
 	<div class="brand-lockup">
 		<div class="logo-box">
-			<img src="/saba-mark-black.png" alt="BSSC Logo" />
+			<SabaMark alt="BSSC Logo" />
 		</div>
 		<div class="brand-text">
 			<span class="brand-full display">{tournamentName}</span>
@@ -52,7 +54,7 @@
 		justify-content: center;
 	}
 
-	.logo-box img {
+	.logo-box :global(img) {
 		width: 50px;
 		height: auto;
 		display: block;

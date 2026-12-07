@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { getVisibleCasters } from '$lib/casters';
 	import BroadcastTopBar from './BroadcastTopBar.svelte';
+	import SabaMark from './SabaMark.svelte';
 	import type { DiscordCastersLive, OverlayState } from '$lib/types';
 
 	let {
@@ -38,7 +39,7 @@
 	<main class="casters-stage" class:compact={isCompact}>
 		{#if casters.length === 0}
 			<div class="empty-card">
-				<img src="/saba-mark-white.png" alt="" class="empty-mark" />
+				<SabaMark variant="light" class="empty-mark" />
 				<div class="empty-title display">Waiting for Casters</div>
 				<div class="empty-sub">
 					{#if live.channelName}
@@ -313,7 +314,7 @@
 		text-align: center;
 	}
 
-	.empty-mark {
+	.empty-card :global(.empty-mark) {
 		width: 64px;
 		height: auto;
 		opacity: 0.45;

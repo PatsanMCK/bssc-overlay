@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { TransitionStyle } from '$lib/types';
+	import SabaMark from './SabaMark.svelte';
 
 	let {
 		active,
@@ -26,7 +27,7 @@
 				<!-- Centerpiece BSSC Saba Frog Mark -->
 				<div class="stinger-emblem">
 					<div class="emblem-plate">
-						<img src="/saba-mark-black.png" alt="" class="emblem-mark" />
+						<SabaMark class="emblem-mark" />
 					</div>
 					<div class="emblem-wordmark display">BSSC</div>
 				</div>
@@ -35,7 +36,7 @@
 			<div class="transition-layer" aria-hidden="true">
 				<div class="shutter-panel">
 					<div class="shutter-leading"></div>
-					<img src="/saba-mark-white.png" alt="" class="shutter-mark" />
+					<SabaMark variant="light" class="shutter-mark" />
 				</div>
 			</div>
 		{/if}
@@ -108,7 +109,7 @@
 		box-shadow: 0 0 0 4px var(--bg-invert);
 	}
 
-	.emblem-mark {
+	.emblem-plate :global(.emblem-mark) {
 		width: 170px;
 		height: auto;
 		display: block;
@@ -221,7 +222,7 @@
 		background: var(--bg-invert);
 	}
 
-	.shutter-mark {
+	.shutter-panel :global(.shutter-mark) {
 		width: 190px;
 		height: auto;
 	}
