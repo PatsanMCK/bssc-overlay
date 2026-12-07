@@ -170,10 +170,6 @@
 	<div class="rime-hairline"></div>
 
 	{#if showFrostFrame}
-		<div class="frost-tick tl"></div>
-		<div class="frost-tick tr"></div>
-		<div class="frost-tick bl"></div>
-		<div class="frost-tick br"></div>
 		<canvas
 			bind:this={canvasEl}
 			width="1920"
@@ -206,44 +202,6 @@
 			var(--winter-ice, #9cd6ff) 84%,
 			transparent 100%
 		);
-	}
-
-	.frost-tick {
-		position: absolute;
-		width: 14px;
-		height: 14px;
-		opacity: 0.65;
-		border-color: var(--winter-ice, #9cd6ff);
-		border-style: solid;
-		border-width: 0;
-	}
-
-	.frost-tick.tl {
-		top: 10px;
-		left: 10px;
-		border-top-width: 2px;
-		border-left-width: 2px;
-	}
-
-	.frost-tick.tr {
-		top: 10px;
-		right: 10px;
-		border-top-width: 2px;
-		border-right-width: 2px;
-	}
-
-	.frost-tick.bl {
-		bottom: 10px;
-		left: 10px;
-		border-bottom-width: 2px;
-		border-left-width: 2px;
-	}
-
-	.frost-tick.br {
-		bottom: 10px;
-		right: 10px;
-		border-bottom-width: 2px;
-		border-right-width: 2px;
 	}
 
 	.snow-canvas {
