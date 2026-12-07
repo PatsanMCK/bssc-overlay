@@ -97,12 +97,34 @@
 		style={positionStyle}
 		aria-label="Spotify Now Playing"
 	>
-		<div class="corner-tag display">Now Playing</div>
+		<div class="corner-tag display">
+			<svg class="winter-tag-snow" viewBox="0 0 110 12" preserveAspectRatio="none" aria-hidden="true">
+				<path
+					d="M0 7 C14 7 22 9.5 34 9 C48 8.5 62 10 78 9 C92 8.2 102 9.2 110 7.5 L110 5.5 L0 5.5 Z"
+					fill="#9cd6ff"
+				/>
+				<path
+					d="M0 6.5 C12 2.2 28 1.5 44 4.2 C58 6.4 72 1.8 90 2.4 C100 2.7 106 4.2 110 6.2 L110 7.2 C98 8.2 86 7 74 7.6 C58 8.4 44 6.8 28 7.5 C16 8 6 7 0 6.8 Z"
+					fill="#f0f7ff"
+				/>
+			</svg>
+			<span>Now Playing</span>
+		</div>
 		<div
 			class="spotify-card"
 			class:playing={activeTrack.isPlaying}
 			style:--spotify-accent={accentColor}
 		>
+			<svg class="winter-snow-cap" viewBox="0 0 348 24" aria-hidden="true">
+				<path
+					d="M0 11.5 L348 11.5 L348 14.5 C345 14.8 344 20.5 341.5 20.5 C339 20.5 339 15.8 334 15.8 C318 15.8 304 18 286 17.5 C266 17 248 15 228 16.2 C206 17.5 186 18.2 162 16.4 C140 14.8 118 17.8 96 17.2 C76 16.6 58 14.8 38 16.4 C24 17.5 13 15.5 10 16.5 C8.5 17 8.5 20 6.2 20 C4 20 3.5 15.2 0 14.8 Z"
+					fill="#9cd6ff"
+				/>
+				<path
+					d="M0 11.5 C8 7.2 22 3 42 3 C66 3 84 7.5 108 7.5 C136 7.5 158 2.5 188 2.5 C218 2.5 238 6.5 262 6.5 C282 6.5 294 4 310 4 C326 4 339 7 348 11.2 L348 13.5 C340 13.8 332 14.4 320 14.2 C304 14 292 16 274 15.6 C256 15.2 242 13.4 222 14.4 C202 15.4 184 16 160 14.4 C138 13 118 15.6 96 15.2 C76 14.8 58 13.2 38 14.6 C22 15.8 10 13.8 0 13.5 Z"
+					fill="#f0f7ff"
+				/>
+			</svg>
 			<div class="spotify-art-box">
 				{#if showCover}
 					<img
@@ -155,6 +177,7 @@
 	}
 
 	.corner-tag {
+		position: relative;
 		align-self: flex-start;
 		background: var(--bg-invert);
 		color: var(--ink-on-invert);
@@ -163,6 +186,16 @@
 		letter-spacing: 0.03em;
 		padding: 2px 8px;
 		line-height: 1.3;
+	}
+
+	.winter-tag-snow {
+		display: none;
+		position: absolute;
+		top: -6px;
+		left: -1px;
+		width: calc(100% + 2px);
+		height: 11px;
+		pointer-events: none;
 	}
 
 	.spotify-corner.align-center .corner-tag {
@@ -174,6 +207,7 @@
 	}
 
 	.spotify-card {
+		position: relative;
 		width: 344px;
 		display: flex;
 		align-items: center;
@@ -185,6 +219,17 @@
 		transition:
 			background 160ms var(--ease-snap),
 			border-color 160ms var(--ease-snap);
+	}
+
+	.winter-snow-cap {
+		display: none;
+		position: absolute;
+		top: -11px;
+		left: -2px;
+		width: calc(100% + 4px);
+		height: 24px;
+		pointer-events: none;
+		z-index: 4;
 	}
 
 	.spotify-card.playing {
@@ -307,5 +352,14 @@
 		font-weight: 600;
 		line-height: 1;
 		color: var(--ink-muted);
+	}
+
+	:global(.stage-root[data-theme='winter']) .spotify-corner {
+		gap: 11px;
+	}
+
+	:global(.stage-root[data-theme='winter']) .winter-snow-cap,
+	:global(.stage-root[data-theme='winter']) .winter-tag-snow {
+		display: block;
 	}
 </style>
