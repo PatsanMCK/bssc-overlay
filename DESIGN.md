@@ -21,6 +21,7 @@ description: Beat Saber Saba Cup (BSSC) 1920x1080 broadcast overlay and live ope
 - **Lines:** `--line-strong` (`#ffffff`), `--line-bold` (`rgba(255, 255, 255, 0.45)`), `--line-mid` (`rgba(255, 255, 255, 0.28)`), `--line-subtle` (`rgba(255, 255, 255, 0.14)`)
 - **Typography:** `--font-display` (`Unbounded`, loaded weights `500`, `700`, `900`), `--font-body` (`Onest`, loaded weights `400`, `500`, `600`, `700`, `800`). Use only loaded font weights to avoid synthetic bolding.
 - **Motion:** `--ease-snap` (`cubic-bezier(0.16, 1, 0.3, 1)`), `--ease-slam` (`cubic-bezier(0.22, 1, 0.36, 1)`), plus full `prefers-reduced-motion: reduce` support (ensuring timed announcements remain visible at `opacity: 1`).
+- **Winter Edition (`data-theme="winter"`):** Toggleable glacial monochrome token set (`#05090f` / `#0b121c` / `#121c2a` / `#f0f7ff`, `--winter-ice: #9cd6ff` pale enough not to collide with P2 `#2864c8`), keeping all semantic accents intact and disabling geometric snowfall on `gameplay` and `preview` scenes.
 
 ## Grammar, Layering & Operator Rules
 - **Badge Grammar:** Difficulty = inverted white (`--bg-invert` bg / `--ink-on-invert` ink); Modifier = outlined white (`--bg-ground` bg / `1.5px solid --line-strong`); BeatSaver key = muted outline (`rgba(255, 255, 255, 0.45)`).

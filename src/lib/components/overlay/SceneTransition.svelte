@@ -59,19 +59,19 @@
 		left: 0;
 		right: 0;
 		height: 550px;
-		background: #000000;
+		background: var(--bg-ground);
 		will-change: transform;
 	}
 
 	.blade-top {
 		top: 0;
-		border-bottom: 4px solid #ffffff;
+		border-bottom: 4px solid var(--line-strong);
 		animation: bladeTop 1480ms cubic-bezier(0.76, 0, 0.24, 1) forwards;
 	}
 
 	.blade-bottom {
 		bottom: 0;
-		border-top: 4px solid #ffffff;
+		border-top: 4px solid var(--line-strong);
 		animation: bladeBottom 1480ms cubic-bezier(0.76, 0, 0.24, 1) forwards;
 	}
 
@@ -81,7 +81,7 @@
 		bottom: 0;
 		width: 2400px;
 		left: -2400px;
-		background: #ffffff;
+		background: var(--bg-invert);
 		transform: skewX(-18deg);
 		animation: sweepFlash 1480ms cubic-bezier(0.7, 0, 0.3, 1) forwards;
 	}
@@ -100,12 +100,12 @@
 	.emblem-plate {
 		width: 250px;
 		height: 250px;
-		background: #ffffff;
-		border: 4px solid #000000;
+		background: var(--bg-invert);
+		border: 4px solid var(--bg-ground);
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		box-shadow: 0 0 0 4px #ffffff;
+		box-shadow: 0 0 0 4px var(--bg-invert);
 	}
 
 	.emblem-mark {
@@ -118,10 +118,10 @@
 		font-size: 46px;
 		font-weight: 900;
 		letter-spacing: 0.16em;
-		color: #ffffff;
-		background: #000000;
+		color: var(--ink-primary);
+		background: var(--bg-ground);
 		padding: 6px 26px 6px 32px;
-		border: 3px solid #ffffff;
+		border: 3px solid var(--line-strong);
 	}
 
 	@keyframes bladeTop {
@@ -205,7 +205,7 @@
 		position: absolute;
 		inset: 0;
 		width: 2100px;
-		background: #000000;
+		background: var(--bg-ground);
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -218,7 +218,7 @@
 		bottom: 0;
 		right: 0;
 		width: 36px;
-		background: #ffffff;
+		background: var(--bg-invert);
 	}
 
 	.shutter-mark {
@@ -240,5 +240,41 @@
 		.shutter-panel {
 			animation-duration: 1ms !important;
 		}
+	}
+
+	:global(.stage-root[data-theme='winter']) .blade-top {
+		box-shadow: 0 4px 0 var(--winter-ice);
+	}
+
+	:global(.stage-root[data-theme='winter']) .blade-bottom {
+		box-shadow: 0 -4px 0 var(--winter-ice);
+	}
+
+	:global(.stage-root[data-theme='winter']) .sweep-band {
+		background: linear-gradient(
+			90deg,
+			var(--bg-invert) 0 74%,
+			var(--winter-ice) 74% 86%,
+			var(--bg-invert) 86% 100%
+		);
+	}
+
+	:global(.stage-root[data-theme='winter']) .emblem-plate {
+		background: var(--bg-invert);
+		border-color: var(--bg-ground);
+		box-shadow:
+			0 0 0 4px var(--bg-invert),
+			12px 12px 0 4px var(--winter-ice);
+	}
+
+	:global(.stage-root[data-theme='winter']) .emblem-wordmark {
+		background: var(--bg-ground);
+		border-color: var(--winter-ice);
+		color: var(--ink-primary);
+	}
+
+	:global(.stage-root[data-theme='winter']) .shutter-leading {
+		background: var(--bg-invert);
+		box-shadow: -14px 0 0 var(--winter-ice);
 	}
 </style>

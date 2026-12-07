@@ -206,8 +206,8 @@
 		position: relative;
 		width: 1920px;
 		background: var(--bg-ground);
-		border-top: 3px solid #ffffff;
-		border-bottom: 3px solid #ffffff;
+		border-top: 3px solid var(--line-strong);
+		border-bottom: 3px solid var(--line-strong);
 		overflow: hidden;
 		transform-origin: center center;
 		will-change: transform, opacity;
@@ -475,5 +475,15 @@
 			opacity: 1;
 			transform: none;
 		}
+	}
+
+	:global(.stage-root[data-theme='winter']) .bt-root.accent-tech {
+		--bt-accent: var(--winter-ice);
+	}
+
+	:global(.stage-root[data-theme='winter']) .bt-curtain {
+		box-shadow:
+			inset 0 3px 0 var(--winter-ice),
+			inset 0 -3px 0 var(--winter-ice);
 	}
 </style>

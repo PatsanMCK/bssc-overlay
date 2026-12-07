@@ -9,6 +9,7 @@
 		resolveSpotifyCornerLayout
 	} from '$lib/spotify';
 	import { createOverlaySync } from '$lib/client/sync.svelte';
+	import WinterCrystalIcon from '$lib/components/overlay/WinterCrystalIcon.svelte';
 	import { cloneQualifiersMaps } from '$lib/defaultState';
 	import {
 		DRAFT_FLOW_PRESETS,
@@ -2122,6 +2123,20 @@
 					<option value="cut">Instant Cut</option>
 				</select>
 			</label>
+			<button
+				class="btn winter-toggle"
+				class:active-toggle={sync.state.theme === 'winter'}
+				aria-pressed={sync.state.theme === 'winter'}
+				onclick={() => {
+					const nextTheme = sync.state.theme === 'winter' ? 'default' : 'winter';
+					updateState((d) => { d.theme = nextTheme; });
+					notify(nextTheme === 'winter' ? 'Winter Edition enabled' : 'Default theme restored');
+				}}
+				title="Toggle Winter Edition broadcast theme on the live overlay"
+			>
+				<WinterCrystalIcon size={14} />
+				<span>Winter Edition</span>
+			</button>
 			{#if breakIsActive}
 				<div class="live-break-pill tabular">
 					<span class="lbp-dot"></span>
@@ -3648,6 +3663,7 @@
 	.btn.primary:hover:not(:disabled) { background: #e4e4e4; }
 	.btn.active-toggle { background: var(--bg-elevated); color: var(--ink-primary); border-color: var(--line-strong); box-shadow: inset 3px 0 0 var(--accent-pick); }
 	.btn.active-toggle:hover:not(:disabled) { background: #1f1f1f; }
+	.btn.winter-toggle.active-toggle { border-color: #d8ecff; color: #f0f7ff; box-shadow: inset 3px 0 0 #9cd6ff; }
 	.btn.danger { border-color: rgba(184, 50, 50, 0.7); color: var(--ink-danger); }
 	.btn.danger:hover { background: var(--accent-ban); color: #fff; border-color: var(--accent-ban); }
 	.btn.p1-tint { border-color: var(--accent-p1); }

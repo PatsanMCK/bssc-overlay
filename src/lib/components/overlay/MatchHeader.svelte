@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { PlayerInfo } from '$lib/types';
+	import WinterCrystalIcon from './WinterCrystalIcon.svelte';
 
 	let {
 		p1,
@@ -90,6 +91,9 @@
 		<div class="plate-top">
 			<img class="plate-mark" src="/saba-mark-black.png" alt="BSSC" />
 			<span class="plate-short display">{tournamentShort}</span>
+			<span class="plate-winter-mark" aria-hidden="true">
+				<WinterCrystalIcon size={15} />
+			</span>
 		</div>
 		<div class="plate-round">
 			<span class="round-title display">{roundName}</span>
@@ -108,7 +112,7 @@
 		width: 1920px;
 		height: 128px;
 		background: var(--bg-ground);
-		border-bottom: 2px solid #ffffff;
+		border-bottom: 2px solid var(--line-strong);
 		display: grid;
 		grid-template-columns: 1fr 340px 1fr;
 		align-items: stretch;
@@ -320,8 +324,8 @@
 		justify-content: center;
 		gap: 4px;
 		padding: 10px 20px;
-		border-left: 2px solid #ffffff;
-		border-right: 2px solid #ffffff;
+		border-left: 2px solid var(--line-strong);
+		border-right: 2px solid var(--line-strong);
 	}
 
 	.plate-top {
@@ -370,5 +374,20 @@
 		font-size: 12px;
 		font-weight: 600;
 		color: rgba(0, 0, 0, 0.68);
+	}
+
+	.plate-winter-mark {
+		display: none;
+		align-items: center;
+		justify-content: center;
+		color: var(--ink-on-invert);
+	}
+
+	:global(.stage-root[data-theme='winter']) .plate-winter-mark {
+		display: inline-flex;
+	}
+
+	:global(.stage-root[data-theme='winter']) .center-plate {
+		box-shadow: inset 0 -4px 0 var(--winter-ice);
 	}
 </style>

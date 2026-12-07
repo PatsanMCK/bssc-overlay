@@ -86,6 +86,7 @@ describe('Property tests: Default state, normalization & secret stripping', () =
 			0x1002,
 			(r) => ({
 				scene: r.pick(['waiting', 'gameplay', 'bogus', '', null, 123]),
+				theme: r.pick(['default', 'winter', 'bogus', '', null, 123]),
 				bestOf: r.weirdNumber(),
 				p1ReplaysMax: r.weirdNumber(),
 				p1ReplaysRem: r.weirdNumber(),
@@ -98,6 +99,7 @@ describe('Property tests: Default state, normalization & secret stripping', () =
 			(s) => {
 				const raw = {
 					scene: s.scene,
+					theme: s.theme,
 					bestOf: s.bestOf,
 					p1: { replaysMax: s.p1ReplaysMax, replaysRemaining: s.p1ReplaysRem },
 					p2: { replaysMax: s.p2ReplaysMax, replaysRemaining: s.p2ReplaysRem },
@@ -107,6 +109,7 @@ describe('Property tests: Default state, normalization & secret stripping', () =
 				};
 				const out = normalizeState(raw);
 				assert.ok(validScenes.has(out.scene));
+				assert.ok(out.theme === 'default' || out.theme === 'winter');
 				assert.ok(Number.isInteger(out.bestOf) && out.bestOf >= 1);
 				assert.ok(out.p1.replaysMax >= 1 && out.p1.replaysRemaining >= 0 && out.p1.replaysRemaining <= out.p1.replaysMax);
 				assert.ok(out.p2.replaysMax >= 1 && out.p2.replaysRemaining >= 0 && out.p2.replaysRemaining <= out.p2.replaysMax);
@@ -116,6 +119,7 @@ describe('Property tests: Default state, normalization & secret stripping', () =
 				assert.ok(VALID_CORNER_POSITIONS.includes(out.spotify.cornerPosition));
 			}
 		);
+		assert.equal(normalizeState({ theme: 'winter' }).theme, 'winter');
 	});
 
 	it('I1: normalizeState() is total and guarantees downstream closure (never crashes processor or control helpers)', () => {

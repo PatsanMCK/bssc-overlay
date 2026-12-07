@@ -146,6 +146,7 @@ export function createDefaultState(): OverlayState {
 		bestOf: 5,
 		scene: 'waiting',
 		transition: 'stinger',
+		theme: 'default',
 		sceneSeq: 1,
 		lastDraftEvent: null,
 		lastSideSelectEvent: null,

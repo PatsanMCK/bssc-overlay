@@ -8,6 +8,7 @@ import type {
 	LivePlayerTelemetry,
 	MapPlayerResult,
 	OverlayState,
+	OverlayTheme,
 	PlayedMapResult,
 	PlayerInfo,
 	PlayerSlot,
@@ -19,6 +20,7 @@ import type {
 export const VALID_SCENES_LIST: readonly SceneId[] = SPOTIFY_OVERLAY_SCENES;
 const VALID_SCENES = new Set<string>(VALID_SCENES_LIST);
 const VALID_TRANSITIONS = new Set<string>(['stinger', 'shutter', 'cut']);
+const VALID_THEMES = new Set<string>(['default', 'winter']);
 const VALID_DIFFS = new Set<string>(['Easy', 'Normal', 'Hard', 'Expert', 'ExpertPlus']);
 const VALID_STATUS = new Set<string>(['available', 'picked', 'banned', 'tiebreaker']);
 const VALID_ACTIONS = new Set<string>(['protect', 'ban', 'pick', 'tiebreaker']);
@@ -182,6 +184,10 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 		typeof p.transition === 'string' && VALID_TRANSITIONS.has(p.transition)
 			? (p.transition as TransitionStyle)
 			: base.transition;
+	const validTheme: OverlayTheme =
+		typeof p.theme === 'string' && VALID_THEMES.has(p.theme)
+			? (p.theme as OverlayTheme)
+			: base.theme;
 
 	const rawSp = asObj(p.spotify);
 	const spotifyFallbackPos: OverlayState['spotify']['cornerPosition'] =
@@ -227,6 +233,7 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 		bestOf: asInt(p.bestOf, base.bestOf, 1),
 		scene: validScene,
 		transition: validTransition,
+		theme: validTheme,
 		sceneSeq: asInt(p.sceneSeq, base.sceneSeq, 0),
 		lastDraftEvent: isObj(p.lastDraftEvent) && typeof p.lastDraftEvent.seq === 'number' ? p.lastDraftEvent as OverlayState['lastDraftEvent'] : null,
 		lastSideSelectEvent: isObj(p.lastSideSelectEvent) && typeof p.lastSideSelectEvent.seq === 'number' ? p.lastSideSelectEvent as OverlayState['lastSideSelectEvent'] : null,

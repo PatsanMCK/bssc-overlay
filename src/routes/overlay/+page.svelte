@@ -5,8 +5,9 @@
 	import { prefersReducedMotion } from '$lib/format';
 	import { resolvePreviewFile } from '$lib/previewMedia';
 	import { VALID_SCENES_LIST } from '$lib/stateNormalize';
-	import type { PreviewFileInfo, SceneId, TransitionStyle } from '$lib/types';
+	import type { OverlayTheme, PreviewFileInfo, SceneId, TransitionStyle } from '$lib/types';
 	import SceneTransition from '$lib/components/overlay/SceneTransition.svelte';
+	import WinterAtmosphere from '$lib/components/overlay/WinterAtmosphere.svelte';
 	import WaitingScene from '$lib/components/overlay/WaitingScene.svelte';
 	import PicksBansScene from '$lib/components/overlay/PicksBansScene.svelte';
 	import PreviewScene from '$lib/components/overlay/PreviewScene.svelte';
@@ -22,7 +23,12 @@
 	const sync = createOverlaySync('overlay');
 
 	const queryScene = page.url.searchParams.get('scene') as SceneId | null;
+	const queryTheme = page.url.searchParams.get('theme');
 	const isMonitor = page.url.searchParams.get('monitor') === '1';
+	const activeTheme = $derived<OverlayTheme>(
+		queryTheme === 'winter' || queryTheme === 'default' ? queryTheme : sync.state.theme
+	);
+	const isWinter = $derived(activeTheme === 'winter');
 	const initialScene: SceneId =
 		queryScene && VALID_SCENES_LIST.includes(queryScene) ? queryScene : sync.state.scene;
 
@@ -190,7 +196,7 @@
 </script>
 
 <div class="overlay-viewport">
-	<div class="stage-root" style={stageScaleStyle}>
+	<div class="stage-root" data-theme={activeTheme} style={stageScaleStyle}>
 		{#if displayedScene === 'waiting'}
 			<WaitingScene state={sync.state} castersLive={sync.castersLive} />
 		{:else if displayedScene === 'picksbans'}
@@ -228,6 +234,10 @@
 			></video>
 		{/if}
 
+		{#if isWinter}
+			<WinterAtmosphere scene={displayedScene} monitorMode={isMonitor} />
+		{/if}
+
 		<BreakTimeoutOverlay timeout={sync.state.breakTimeout} />
 
 		<SpotifyCorner settings={sync.state.spotify} live={sync.spotifyLive} scene={displayedScene} />
@@ -254,7 +264,7 @@
 		height: 1080px;
 		position: relative;
 		overflow: hidden;
-		background: #000000;
+		background: var(--bg-ground);
 		transform-origin: center center;
 		flex-shrink: 0;
 	}

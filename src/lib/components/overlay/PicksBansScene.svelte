@@ -438,8 +438,8 @@
 	.picksbans-scene {
 		width: 1920px;
 		height: 1080px;
-		background: #000000;
-		color: #ffffff;
+		background: var(--bg-ground);
+		color: var(--ink-primary);
 		display: flex;
 		flex-direction: column;
 		overflow: hidden;
@@ -450,11 +450,11 @@
 	.draft-strip {
 		height: 82px;
 		padding: 0 48px;
-		border-bottom: 1.5px solid rgba(255, 255, 255, 0.25);
+		border-bottom: 1.5px solid var(--line-mid);
 		display: grid;
 		grid-template-columns: 1fr auto 1fr;
 		align-items: center;
-		background: #000000;
+		background: var(--bg-ground);
 	}
 
 	.strip-casters-slot {
@@ -631,8 +631,8 @@
 	.flow-bar {
 		height: 66px;
 		padding: 0 48px;
-		border-top: 2px solid #ffffff;
-		background: #000000;
+		border-top: 2px solid var(--line-strong);
+		background: var(--bg-ground);
 		display: flex;
 		align-items: center;
 		gap: 20px;

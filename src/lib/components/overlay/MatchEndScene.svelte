@@ -198,8 +198,8 @@
 	.matchend-scene {
 		width: 1920px;
 		height: 1080px;
-		background: #000000;
-		color: #ffffff;
+		background: var(--bg-ground);
+		color: var(--ink-primary);
 		display: grid;
 		grid-template-rows: 236px 1fr 104px;
 		overflow: hidden;
@@ -209,8 +209,8 @@
 	.match-hero {
 		display: grid;
 		grid-template-columns: 1fr 410px 1fr;
-		border-bottom: 2px solid #ffffff;
-		background: #000000;
+		border-bottom: 2px solid var(--line-strong);
+		background: var(--bg-ground);
 	}
 
 	.hero-player {
@@ -705,13 +705,13 @@
 
 	/* === BOTTOM SUMMARY BAR === */
 	.summary-bar {
-		border-top: 2px solid #ffffff;
+		border-top: 2px solid var(--line-strong);
 		padding: 0 56px;
 		display: grid;
 		grid-template-columns: 1fr 1fr;
 		align-items: center;
 		gap: 24px;
-		background: #000000;
+		background: var(--bg-ground);
 	}
 
 	.summary-bar.has-casters {

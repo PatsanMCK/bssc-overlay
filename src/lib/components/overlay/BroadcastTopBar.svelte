@@ -1,4 +1,6 @@
 <script lang="ts">
+	import WinterCrystalIcon from './WinterCrystalIcon.svelte';
+
 	interface Props {
 		tournamentName: string;
 		roundName: string;
@@ -18,9 +20,15 @@
 		</div>
 	</div>
 
-	<div class="round-pill">
-		<span class="round-label display">{roundName}</span>
-		<span class="round-bo display tabular">Bo{bestOf}</span>
+	<div class="top-right">
+		<div class="winter-tag display">
+			<WinterCrystalIcon size={16} />
+			<span>WINTER</span>
+		</div>
+		<div class="round-pill">
+			<span class="round-label display">{roundName}</span>
+			<span class="round-bo display tabular">Bo{bestOf}</span>
+		</div>
 	</div>
 </header>
 
@@ -92,5 +100,41 @@
 		font-weight: 900;
 		background: var(--bg-invert);
 		color: var(--ink-on-invert);
+	}
+
+	.top-right {
+		display: flex;
+		align-items: stretch;
+		gap: 14px;
+	}
+
+	.winter-tag {
+		display: none;
+		align-items: center;
+		gap: 9px;
+		padding: 0 16px;
+		border: 2px solid var(--winter-ice, #9cd6ff);
+		background: var(--bg-plate);
+		color: var(--winter-ice, #9cd6ff);
+		font-size: 16px;
+		font-weight: 700;
+		letter-spacing: 0.08em;
+	}
+
+	:global(.stage-root[data-theme='winter']) .top-bar {
+		box-shadow: 0 2px 0 var(--winter-ice-soft);
+	}
+
+	:global(.stage-root[data-theme='winter']) .winter-tag {
+		display: inline-flex;
+	}
+
+	:global(.stage-root[data-theme='winter']) .logo-box {
+		background: linear-gradient(
+			135deg,
+			var(--bg-invert) 0 36%,
+			#d6ecff 36% 45%,
+			var(--bg-invert) 45% 100%
+		);
 	}
 </style>

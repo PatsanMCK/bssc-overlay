@@ -256,8 +256,8 @@
 	.mapend-scene {
 		width: 1920px;
 		height: 1080px;
-		background: #000000;
-		color: #ffffff;
+		background: var(--bg-ground);
+		color: var(--ink-primary);
 		display: grid;
 		grid-template-rows: 128px 170px 1fr 136px;
 		overflow: hidden;

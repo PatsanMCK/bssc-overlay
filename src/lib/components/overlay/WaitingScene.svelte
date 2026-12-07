@@ -304,15 +304,16 @@
 
 	.seal-card {
 		width: 192px;
-		background: #ffffff;
-		color: #000000;
+		position: relative;
+		background: var(--bg-invert);
+		color: var(--ink-on-invert);
 		padding: 26px 18px;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
 		gap: 14px;
-		border: 3px solid #ffffff;
-		box-shadow: 0 0 0 10px #000000, 0 0 0 12px rgba(255, 255, 255, 0.3);
+		border: 3px solid var(--line-strong);
+		box-shadow: 0 0 0 10px var(--bg-ground), 0 0 0 12px rgba(255, 255, 255, 0.3);
 	}
 
 	.seal-heading {
@@ -356,10 +357,10 @@
 
 	/* === BOTTOM DOCK === */
 	.bottom-dock {
-		border-top: 2px solid #ffffff;
+		border-top: 2px solid var(--line-strong);
 		display: grid;
 		grid-template-columns: 560px 1fr;
-		background: #000000;
+		background: var(--bg-ground);
 		z-index: 5;
 	}
 
@@ -374,14 +375,14 @@
 
 	.casters-zone {
 		padding: 22px 36px;
-		border-left: 2px solid #ffffff;
+		border-left: 2px solid var(--line-strong);
 		display: flex;
 		align-items: center;
 	}
 
 	.countdown-zone {
 		padding: 22px 56px;
-		border-right: 2px solid #ffffff;
+		border-right: 2px solid var(--line-strong);
 		display: flex;
 		flex-direction: column;
 		justify-content: center;
@@ -511,5 +512,23 @@
 		.live-square.running {
 			animation: none;
 		}
+	}
+
+	:global(.stage-root[data-theme='winter']) .v-seam {
+		background: rgba(156, 214, 255, 0.24);
+	}
+
+	:global(.stage-root[data-theme='winter']) .seal-card {
+		background: linear-gradient(
+			135deg,
+			var(--bg-invert) 0 38%,
+			#dceeff 38% 44%,
+			var(--bg-invert) 44% 100%
+		);
+		border-color: var(--line-strong);
+		box-shadow:
+			0 0 0 10px var(--bg-ground),
+			0 0 0 12px rgba(156, 214, 255, 0.45),
+			16px 16px 0 var(--winter-ice);
 	}
 </style>

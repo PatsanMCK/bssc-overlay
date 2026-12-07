@@ -18,6 +18,8 @@ export interface CornerSceneLayout {
 
 export type TransitionStyle = 'stinger' | 'shutter' | 'cut';
 
+export type OverlayTheme = 'default' | 'winter';
+
 export type PlayerSlot = 'p1' | 'p2';
 
 export type DraftStatus = 'available' | 'picked' | 'banned' | 'tiebreaker';
@@ -304,6 +306,7 @@ export interface OverlayState {
 	bestOf: number;
 	scene: SceneId;
 	transition: TransitionStyle;
+	theme: OverlayTheme;
 	/** Incremented whenever a scene change is triggered */
 	sceneSeq: number;
 	/** Last map action timestamp & metadata for highlight animations */
