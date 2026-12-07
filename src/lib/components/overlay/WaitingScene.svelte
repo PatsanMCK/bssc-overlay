@@ -105,16 +105,16 @@
 	<!-- Bottom Countdown, Map Pool & Dedicated Commentary Bay -->
 	<footer class="bottom-dock" class:has-casters={showCasters}>
 		<svg class="winter-dock-drift drift-left" viewBox="0 0 220 15" preserveAspectRatio="none" aria-hidden="true">
-			<path d="M0 10 L220 10 L220 12.5 C185 13 152 14.2 115 13.6 C76 13 38 14 0 12.2 Z" fill="#9cd6ff" />
-			<path d="M0 10 C22 5.2 52 2.4 88 2.8 C126 3.2 156 6.2 184 5.4 C200 5 212 7.2 220 10 L220 11 C186 11.4 152 12.4 114 11.8 C76 11.2 38 12 0 11 Z" fill="#f0f7ff" />
+			<path d="M0 10 C18 11.8 46 13.4 82 13 C118 12.6 156 13.6 188 12.6 C204 12.1 214 11.2 220 10 L220 10.6 C192 10.6 154 11.2 114 11 C74 10.8 36 10.6 0 10 Z" fill="#9cd6ff" />
+			<path d="M0 10 C22 5.2 52 2.4 88 2.8 C126 3.2 156 6.2 184 5.4 C200 5 212 7.2 220 10 C196 10.9 156 11.8 114 11.4 C72 11 32 11.2 0 10 Z" fill="#f0f7ff" />
 		</svg>
 		<svg class="winter-dock-drift drift-mid" viewBox="0 0 270 15" preserveAspectRatio="none" aria-hidden="true">
-			<path d="M0 10 L270 10 L270 12.2 C228 12.8 184 14.2 138 13.4 C92 12.6 46 13.8 0 12.4 Z" fill="#9cd6ff" />
-			<path d="M0 10 C28 6.4 58 4 94 4.4 C132 4.8 164 2 204 2.4 C236 2.8 256 6 270 10 L270 11 C228 11.4 184 12.4 138 11.8 C92 11.2 46 12 0 11 Z" fill="#f0f7ff" />
+			<path d="M0 10 C24 12 58 13.4 98 12.8 C140 12.2 182 13.8 222 12.6 C244 12 260 11.2 270 10 L270 10.6 C236 10.6 188 11.2 138 11 C88 10.8 38 10.6 0 10 Z" fill="#9cd6ff" />
+			<path d="M0 10 C28 6.4 58 4 94 4.4 C132 4.8 164 2 204 2.4 C236 2.8 256 6 270 10 C236 11 188 11.8 138 11.4 C88 11 36 11.4 0 10 Z" fill="#f0f7ff" />
 		</svg>
 		<svg class="winter-dock-drift drift-right" viewBox="0 0 185 15" preserveAspectRatio="none" aria-hidden="true">
-			<path d="M0 10 L185 10 L185 12.2 C152 12.8 118 14 82 13.2 C48 12.5 22 13.4 0 12 Z" fill="#9cd6ff" />
-			<path d="M0 10 C24 5.6 52 3 86 3.4 C118 3.8 146 5.8 185 10 L185 11 C152 11.4 118 12.2 82 11.6 C48 11 22 11.6 0 11 Z" fill="#f0f7ff" />
+			<path d="M0 10 C18 11.8 46 13.2 82 12.6 C118 12.1 148 13.2 172 11.8 C178 11.4 182 10.8 185 10 L185 10.5 C154 10.6 118 11 82 10.8 C46 10.6 18 10.5 0 10 Z" fill="#9cd6ff" />
+			<path d="M0 10 C24 5.6 52 3 86 3.4 C118 3.8 146 5.8 185 10 C156 11 118 11.8 82 11.4 C46 11 18 11.2 0 10 Z" fill="#f0f7ff" />
 		</svg>
 		<div class="countdown-zone">
 			<div class="countdown-meta">
@@ -541,7 +541,7 @@
 	.winter-seal-snow {
 		display: none;
 		position: absolute;
-		top: -11px;
+		top: -14px;
 		left: -3px;
 		width: calc(100% + 6px);
 		height: 20px;
@@ -552,7 +552,7 @@
 	.winter-dock-drift {
 		display: none;
 		position: absolute;
-		top: -10px;
+		top: -12px;
 		height: 15px;
 		pointer-events: none;
 		z-index: 6;

@@ -224,9 +224,9 @@
 	.winter-snow-cap {
 		display: none;
 		position: absolute;
-		top: -11px;
-		left: -2px;
-		width: calc(100% + 4px);
+		top: -13px;
+		left: -1.5px;
+		width: calc(100% + 3px);
 		height: 24px;
 		pointer-events: none;
 		z-index: 4;

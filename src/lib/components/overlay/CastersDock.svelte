@@ -87,7 +87,7 @@
 	.winter-dock-snow {
 		display: none;
 		position: absolute;
-		top: -8px;
+		top: -10px;
 		left: -2px;
 		width: calc(100% + 4px);
 		height: 18px;
