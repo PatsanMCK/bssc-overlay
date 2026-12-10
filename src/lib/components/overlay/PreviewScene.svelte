@@ -69,6 +69,11 @@
 	let lastRestartToken: number | null = null;
 	let lastMutedProp: boolean | null = null;
 
+	// Split showcase keeps the video audible in the background but pulls it under the cards.
+	const SHOWCASE_VOLUME_RATIO = 0.3;
+	const VOLUME_RAMP_MS = 650;
+	let volumeRaf = 0;
+
 	// Reset error, fallback mute, & 20s blur timer ONLY when the actual video URL or file size changes
 	$effect(() => {
 		const sig = resolvedSig;
@@ -121,15 +126,36 @@
 		}
 	});
 
-	// Sync mute, volume, loop without restarting playback (yields volume control during active fade-out)
+	// Sync mute, loop, and volume without restarting playback. Volume eases down to the
+	// showcase level when the blur/split layer appears and back up when it closes;
+	// the transition fade-out below takes priority while leaving Preview.
 	$effect(() => {
 		const el = videoEl;
 		if (!el) return;
 		el.muted = monitorMode || overlay.preview.muted || autoplayMutedFallback;
 		el.loop = overlay.preview.loop;
-		if (fadeOutMs <= 0) {
-			el.volume = Math.max(0, Math.min(1, overlay.preview.volume));
+		if (fadeOutMs > 0) return;
+
+		const base = Math.max(0, Math.min(1, overlay.preview.volume));
+		const target = isBlurredShowcase ? base * SHOWCASE_VOLUME_RATIO : base;
+		const from = el.volume;
+		if (Math.abs(target - from) < 0.005) {
+			el.volume = target;
+			return;
 		}
+		const startedAt = performance.now();
+		const step = (now: number) => {
+			const t = Math.min(1, Math.max(0, (now - startedAt) / VOLUME_RAMP_MS));
+			const eased = 1 - (1 - t) * (1 - t);
+			el.volume = Math.max(0, Math.min(1, from + (target - from) * eased));
+			if (t < 1) volumeRaf = requestAnimationFrame(step);
+			else volumeRaf = 0;
+		};
+		volumeRaf = requestAnimationFrame(step);
+		return () => {
+			if (volumeRaf) cancelAnimationFrame(volumeRaf);
+			volumeRaf = 0;
+		};
 	});
 
 	// Smooth perceptual (quadratic ease-out) audio fade-out when transitioning away from Preview
@@ -137,6 +163,10 @@
 		const durationMs = fadeOutMs;
 		const el = untrack(() => videoEl);
 		if (!el || durationMs <= 0 || el.muted || el.volume <= 0) return;
+		if (volumeRaf) {
+			cancelAnimationFrame(volumeRaf);
+			volumeRaf = 0;
+		}
 
 		const startVol = el.volume;
 		const startedAt = performance.now();
