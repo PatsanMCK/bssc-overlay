@@ -220,6 +220,7 @@ export function createDefaultState(): OverlayState {
 			muted: false,
 			loop: true,
 			volume: 0.85,
+			showcaseVolume: 0.3,
 			showHud: true,
 			blurAfterSeconds: 20,
 			forceShowcase: false,

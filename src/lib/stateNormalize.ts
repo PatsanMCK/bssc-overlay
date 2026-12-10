@@ -293,6 +293,7 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 			muted: asBool(rawPv.muted, false),
 			loop: asBool(rawPv.loop, true),
 			volume: asNum(rawPv.volume, base.preview.volume, 0, 1),
+			showcaseVolume: asNum(rawPv.showcaseVolume, base.preview.showcaseVolume, 0, 1),
 			showHud: asBool(rawPv.showHud, true),
 			blurAfterSeconds: asNum(rawPv.blurAfterSeconds, base.preview.blurAfterSeconds, 0),
 			forceShowcase: asBool(rawPv.forceShowcase, false),

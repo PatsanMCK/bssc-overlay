@@ -221,6 +221,8 @@ export interface PreviewState {
 	muted: boolean;
 	loop: boolean;
 	volume: number;
+	/** Video volume (0..1) once the blurred split showcase is active */
+	showcaseVolume: number;
 	showHud: boolean;
 	/** Seconds of playback before video blurs into Map (left) + PvP (right) showcase */
 	blurAfterSeconds: number;

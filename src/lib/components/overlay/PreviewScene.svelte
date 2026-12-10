@@ -70,7 +70,6 @@
 	let lastMutedProp: boolean | null = null;
 
 	// Split showcase keeps the video audible in the background but pulls it under the cards.
-	const SHOWCASE_VOLUME_RATIO = 0.3;
 	const VOLUME_RAMP_MS = 650;
 	let volumeRaf = 0;
 
@@ -137,7 +136,9 @@
 		if (fadeOutMs > 0) return;
 
 		const base = Math.max(0, Math.min(1, overlay.preview.volume));
-		const target = isBlurredShowcase ? base * SHOWCASE_VOLUME_RATIO : base;
+		const target = isBlurredShowcase
+			? Math.min(base, Math.max(0, Math.min(1, overlay.preview.showcaseVolume)))
+			: base;
 		const from = el.volume;
 		if (Math.abs(target - from) < 0.005) {
 			el.volume = target;

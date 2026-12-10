@@ -2856,7 +2856,7 @@
 						{/each}
 					</div>
 
-					<div class="grid-2">
+					<div class="grid-3">
 						<label class="field">
 							<span>Blur &amp; Split Showcase After (seconds, 0 = off)</span>
 							<input
@@ -2881,6 +2881,20 @@
 								oninput={(e) => {
 									const v = Number((e.target as HTMLInputElement).value);
 									patchDebounced('pv-vol', (d) => { d.preview.volume = v; }, 50);
+								}}
+							/>
+						</div>
+						<div class="field">
+							<span>Split Showcase Volume ({Math.round(sync.state.preview.showcaseVolume * 100)}%)</span>
+							<input
+								type="range"
+								min="0"
+								max="1"
+								step="0.05"
+								value={sync.state.preview.showcaseVolume}
+								oninput={(e) => {
+									const v = Number((e.target as HTMLInputElement).value);
+									patchDebounced('pv-showcase-vol', (d) => { d.preview.showcaseVolume = v; }, 50);
 								}}
 							/>
 						</div>
