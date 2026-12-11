@@ -114,11 +114,6 @@
 						: 'Voice Offline'}
 			</span>
 		</div>
-		{#if casters.length > 0}
-			<div class="desk-count tabular">
-				{casters.length} {casters.length === 1 ? 'Caster' : 'Casters'} On Desk
-			</div>
-		{/if}
 	</footer>
 </section>
 
@@ -398,12 +393,6 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-	}
-
-	.desk-count {
-		font-size: 14px;
-		font-weight: 600;
-		color: var(--ink-muted);
 	}
 
 	.vc-pill {
