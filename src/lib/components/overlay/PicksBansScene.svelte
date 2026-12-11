@@ -541,7 +541,7 @@
 	/* === FLOATING CASTER DOCK (snow falls around it) === */
 	.pool-casters-float {
 		position: absolute;
-		right: 48px;
+		left: 48px;
 		bottom: 86px;
 		width: 440px;
 		z-index: 20;
