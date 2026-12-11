@@ -5,9 +5,11 @@
 		tournamentName: string;
 		roundName: string;
 		bestOf: number;
+		p1Name?: string;
+		p2Name?: string;
 	}
 
-	let { tournamentName, roundName, bestOf }: Props = $props();
+	let { tournamentName, roundName, bestOf, p1Name, p2Name }: Props = $props();
 </script>
 
 <header class="top-bar">
@@ -19,6 +21,14 @@
 			<span class="brand-full display">{tournamentName}</span>
 		</div>
 	</div>
+
+	{#if p1Name && p2Name}
+		<div class="match-identity tabular">
+			<span class="identity-side p1"><span class="identity-tick"></span>{p1Name}</span>
+			<span class="identity-vs display">vs</span>
+			<span class="identity-side p2">{p2Name}<span class="identity-tick"></span></span>
+		</div>
+	{/if}
 
 	<div class="round-pill">
 		<span class="round-label display">{roundName}</span>
@@ -72,6 +82,42 @@
 		letter-spacing: 0.02em;
 		line-height: 1.05;
 		color: var(--ink-primary);
+	}
+
+	.match-identity {
+		position: absolute;
+		left: 50%;
+		transform: translateX(-50%);
+		display: flex;
+		align-items: center;
+		gap: 18px;
+		padding: 0 18px;
+		background: var(--bg-ground);
+		font-size: 18px;
+		font-weight: 700;
+		color: var(--ink-secondary);
+	}
+
+	.identity-side {
+		display: inline-flex;
+		align-items: center;
+		gap: 9px;
+	}
+
+	.identity-tick {
+		width: 5px;
+		height: 18px;
+		display: inline-block;
+	}
+
+	.identity-side.p1 .identity-tick { background: var(--accent-p1); }
+	.identity-side.p2 .identity-tick { background: var(--accent-p2); }
+
+	.identity-vs {
+		font-size: 12px;
+		font-weight: 700;
+		letter-spacing: 0.1em;
+		color: var(--ink-muted);
 	}
 
 	.round-pill {

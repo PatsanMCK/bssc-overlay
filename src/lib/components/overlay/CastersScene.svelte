@@ -25,6 +25,8 @@
 		tournamentName={overlay.tournamentName}
 		roundName={overlay.roundName}
 		bestOf={overlay.bestOf}
+		p1Name={overlay.p1.name}
+		p2Name={overlay.p2.name}
 	/>
 
 	<!-- Title Band -->
@@ -38,17 +40,34 @@
 	<!-- Main Caster Cards Stage -->
 	<main class="casters-stage" class:compact={isCompact}>
 		{#if casters.length === 0}
-			<div class="empty-card">
-				<SabaMark variant="light" class="empty-mark" />
-				<div class="empty-title display">Waiting for Casters</div>
-				<div class="empty-sub">
-					{#if live.channelName}
-						Connected to #{live.channelName}
-					{:else if live.status === 'error' && live.error}
-						{live.error}
-					{:else}
-						Join the Discord caster voice channel to appear here
-					{/if}
+			<div class="empty-stage">
+				<div class="ghost-casters" aria-hidden="true">
+					<div class="ghost-card">
+						<div class="ghost-avatar"><SabaMark variant="light" class="ghost-mark" /></div>
+						<div class="ghost-footer">
+							<span class="ghost-line ghost-line-name"></span>
+							<span class="ghost-line ghost-line-handle"></span>
+						</div>
+					</div>
+					<div class="ghost-card">
+						<div class="ghost-avatar"><SabaMark variant="light" class="ghost-mark" /></div>
+						<div class="ghost-footer">
+							<span class="ghost-line ghost-line-name"></span>
+							<span class="ghost-line ghost-line-handle"></span>
+						</div>
+					</div>
+				</div>
+				<div class="empty-copy">
+					<div class="empty-title display">Waiting for Casters</div>
+					<div class="empty-sub">
+						{#if live.channelName}
+							Connected to #{live.channelName} — caster cards appear here when members join voice
+						{:else if live.status === 'error' && live.error}
+							{live.error}
+						{:else}
+							Join the Discord caster voice channel — caster cards appear here when members connect
+						{/if}
+					</div>
 				</div>
 			</div>
 		{:else}
@@ -95,11 +114,11 @@
 						: 'Voice Offline'}
 			</span>
 		</div>
-		<div class="desk-count tabular">
-			{casters.length > 0
-				? `${casters.length} ${casters.length === 1 ? 'Caster' : 'Casters'} On Desk`
-				: overlay.poolName}
-		</div>
+		{#if casters.length > 0}
+			<div class="desk-count tabular">
+				{casters.length} {casters.length === 1 ? 'Caster' : 'Casters'} On Desk
+			</div>
+		{/if}
 	</footer>
 </section>
 
@@ -302,22 +321,59 @@
 		color: var(--ink-secondary);
 	}
 
-	/* Empty State */
-	.empty-card {
-		border: 2px solid rgba(255, 255, 255, 0.3);
-		background: var(--bg-plate);
-		padding: 48px 64px;
+	/* Empty State: show the shape of what will appear */
+	.empty-stage {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: 14px;
-		text-align: center;
+		gap: 30px;
 	}
 
-	.empty-card :global(.empty-mark) {
-		width: 64px;
+	.ghost-casters {
+		display: flex;
+		gap: 36px;
+	}
+
+	.ghost-card {
+		width: 340px;
+		background: var(--bg-plate);
+		border: 2px solid rgba(255, 255, 255, 0.14);
+	}
+
+	.ghost-avatar {
+		width: 100%;
+		aspect-ratio: 1 / 1;
+		background: var(--bg-ground);
+		border-bottom: 1.5px solid rgba(255, 255, 255, 0.14);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.ghost-card :global(.ghost-mark) {
+		width: 84px;
 		height: auto;
-		opacity: 0.45;
+		opacity: 0.16;
+	}
+
+	.ghost-footer {
+		padding: 18px 20px 20px;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.ghost-line {
+		height: 13px;
+		background: rgba(255, 255, 255, 0.16);
+	}
+
+	.ghost-line-name { width: 62%; }
+	.ghost-line-handle { width: 38%; height: 10px; }
+
+	.empty-copy {
+		text-align: center;
+		max-width: 720px;
 	}
 
 	.empty-title {
@@ -326,6 +382,7 @@
 	}
 
 	.empty-sub {
+		margin-top: 10px;
 		font-size: 15px;
 		color: var(--ink-muted);
 	}

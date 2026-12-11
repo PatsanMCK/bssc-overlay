@@ -91,13 +91,6 @@ body {
 
 /* Shared overlay primitives & keyframes */
 .ov-grid-frame { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
-.stage-root[data-theme='winter'] .ov-grid-frame {
-	background-image: repeating-linear-gradient(
-		-45deg,
-		rgba(196, 226, 255, 0.035) 0 1px,
-		transparent 1px 28px
-	);
-}
 
 @keyframes ovFadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes ovFadeOut { from { opacity: 1; } to { opacity: 0; } }
