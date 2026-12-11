@@ -55,8 +55,6 @@
 		tournamentName={overlay.tournamentName}
 		roundName={overlay.roundName}
 		bestOf={overlay.bestOf}
-		p1Name={overlay.p1.name}
-		p2Name={overlay.p2.name}
 	/>
 
 	{#snippet playerPanel(slot: 'p1' | 'p2', player: PlayerInfo)}
