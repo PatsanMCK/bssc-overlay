@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
+	import { shouldShowCastersDock } from '$lib/casters';
 	import { formatActionVerb, getCurrentStep, getEffectiveSteps } from '$lib/draftFlows';
 	import { formatAcc, formatDifficulty, formatDuration } from '$lib/format';
 	import type {
@@ -27,6 +28,8 @@
 		actorName: string;
 		actorAvatar: string | null;
 	}
+
+	const showCasters = $derived(shouldShowCastersDock(castersLive, overlay.casters, 'picksbans'));
 
 	let announcement = $state<DraftAnnouncement | null>(null);
 	let lastSeenEventSeq = untrack(() => overlay.lastDraftEvent?.seq ?? 0);
@@ -148,10 +151,6 @@
 
 	<!-- Draft Control & Turn Banner -->
 	<div class="draft-strip">
-		<div class="strip-casters-slot">
-			<CastersDock settings={overlay.casters} live={castersLive} scene="picksbans" variant="compact" />
-		</div>
-
 		<div class="turn-center">
 			{#if !isAwaitingMapPlay}
 				{#if turnInfo}
@@ -331,6 +330,12 @@
 				</div>
 			</article>
 		{/each}
+
+		{#if showCasters}
+			<div class="pool-casters-float">
+				<CastersDock settings={overlay.casters} live={castersLive} scene="picksbans" variant="compact" />
+			</div>
+		{/if}
 	</div>
 
 	<!-- Bottom Match Flow Timeline -->
@@ -457,13 +462,6 @@
 		background: var(--bg-ground);
 	}
 
-	.strip-casters-slot {
-		min-width: 380px;
-		max-width: 440px;
-		display: flex;
-		align-items: center;
-	}
-
 	.turn-center {
 		display: flex;
 		justify-content: center;
@@ -538,6 +536,15 @@
 		font-weight: 700;
 		color: var(--ink-secondary);
 		letter-spacing: 0.04em;
+	}
+
+	/* === FLOATING CASTER DOCK (snow falls around it) === */
+	.pool-casters-float {
+		position: absolute;
+		right: 48px;
+		bottom: 86px;
+		width: 440px;
+		z-index: 20;
 	}
 
 	/* === MAP POOL STAGE (Dynamic Pool-Size Tiers) === */
