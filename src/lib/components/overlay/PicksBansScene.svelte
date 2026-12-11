@@ -456,9 +456,9 @@
 		height: 82px;
 		padding: 0 48px;
 		border-bottom: 1.5px solid var(--line-mid);
-		display: grid;
-		grid-template-columns: 1fr auto 1fr;
+		display: flex;
 		align-items: center;
+		justify-content: center;
 		background: var(--bg-ground);
 	}
 
