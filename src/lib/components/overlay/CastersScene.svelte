@@ -59,15 +59,6 @@
 				</div>
 				<div class="empty-copy">
 					<div class="empty-title display">Waiting for Casters</div>
-					<div class="empty-sub">
-						{#if live.channelName}
-							Connected to #{live.channelName} — caster cards appear here when members join voice
-						{:else if live.status === 'error' && live.error}
-							{live.error}
-						{:else}
-							Join the Discord caster voice channel — caster cards appear here when members connect
-						{/if}
-					</div>
 				</div>
 			</div>
 		{:else}
@@ -374,12 +365,6 @@
 	.empty-title {
 		font-size: 24px;
 		font-weight: 900;
-	}
-
-	.empty-sub {
-		margin-top: 10px;
-		font-size: 15px;
-		color: var(--ink-muted);
 	}
 
 	/* Bottom Bar */
