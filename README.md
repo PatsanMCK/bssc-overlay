@@ -1,4 +1,4 @@
-# BSSC Overlay — Beat Saber Saba Cup
+# BSSC Backup Overlay — Beat Saber Saba Cup
 
 Broadcast overlay (`1920×1080`) and live operator control desk for **Beat Saber Saba Cup (BSSC)**, built with **SvelteKit 5 + TypeScript + WebSocket sync**.
 
