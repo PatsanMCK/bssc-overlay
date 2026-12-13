@@ -24,4 +24,3 @@ export const lightOptions = [
 export type ReplaySyncKind = (typeof syncOptions)[number]['value'];
 export type ReplaySaberModel = (typeof saberOptions)[number]['value'];
 export type ReplayLightMode = (typeof lightOptions)[number]['value'];
-export type ReplayTrailStyle = 'flag' | 'rectangle';

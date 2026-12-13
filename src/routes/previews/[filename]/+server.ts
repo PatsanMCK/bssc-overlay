@@ -5,18 +5,10 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { PREVIEW_MIME_TYPES, parseByteRange } from '$lib/previewMedia';
 import { resolveProjectPath } from '$lib/server/security';
+import { etagMatches } from '$lib/shared/runtimeHelpers.mjs';
 import type { RequestHandler } from './$types';
 
 const CACHE_CONTROL = 'public, max-age=86400, stale-while-revalidate=3600';
-
-function etagMatches(header: string | null, etag: string): boolean {
-	if (!header) return false;
-	const trimmed = header.trim();
-	if (trimmed === '*') return true;
-	const stripWeak = (v: string) => v.trim().replace(/^W\//i, '');
-	const target = stripWeak(etag);
-	return trimmed.split(',').some((part) => stripWeak(part) === target);
-}
 
 function isNotModified(request: Request, etag: string, mtimeMs: number): boolean {
 	const inm = request.headers.get('if-none-match');
@@ -158,6 +150,17 @@ export const GET: RequestHandler = async ({ params, request }) => {
 		params.filename ?? ''
 	);
 
+	if (isNotModified(request, etag, stat.mtimeMs)) {
+		return new Response(null, {
+			status: 304,
+			headers: {
+				ETag: etag,
+				'Last-Modified': lastModified,
+				'Cache-Control': CACHE_CONTROL
+			}
+		});
+	}
+
 	const total = stat.size;
 	const rangeHeader = ifRangeSatisfied(request, etag, lastModified)
 		? request.headers.get('range')
@@ -183,17 +186,6 @@ export const GET: RequestHandler = async ({ params, request }) => {
 				'Content-Range': `bytes ${start}-${end}/${total}`,
 				'Accept-Ranges': 'bytes',
 				'Content-Length': String(chunkSize),
-				ETag: etag,
-				'Last-Modified': lastModified,
-				'Cache-Control': CACHE_CONTROL
-			}
-		});
-	}
-
-	if (isNotModified(request, etag, stat.mtimeMs)) {
-		return new Response(null, {
-			status: 304,
-			headers: {
 				ETag: etag,
 				'Last-Modified': lastModified,
 				'Cache-Control': CACHE_CONTROL

@@ -83,12 +83,6 @@ body {
 	font-family: var(--font-display);
 }
 
-/* Broadcast outlined lettering */
-.stroke-text-white {
-	color: transparent;
-	-webkit-text-stroke: 2px #ffffff;
-}
-
 /* Shared overlay primitives & keyframes */
 .ov-grid-frame { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
 

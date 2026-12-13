@@ -6,8 +6,7 @@ import {
 	exchangeSpotifyManualCode,
 	getSanitizedSpotifyConfig,
 	suggestSpotifyRedirectUri,
-	updateSpotifyConfig,
-	validateSpotifyRedirectUri
+	updateSpotifyConfig
 } from '$lib/server/spotifyService.mjs';
 
 export const POST: RequestHandler = async ({ request, url }) => {
@@ -27,35 +26,27 @@ export const POST: RequestHandler = async ({ request, url }) => {
 			});
 		}
 
-		// Validate redirectUri BEFORE persisting so invalid URIs are never written to spotify.config.json
-		let validatedRedirectUri: string | undefined;
-		if (typeof body.redirectUri === 'string' && body.redirectUri.trim()) {
-			const check = validateSpotifyRedirectUri(body.redirectUri);
-			if (!check.ok) {
-				return json({ error: check.error }, { status: 400 });
-			}
-			validatedRedirectUri = check.uri;
-		}
+		const overrideRedirectUri = typeof body.redirectUri === 'string' ? body.redirectUri.trim() : '';
 
 		if (
 			typeof body.clientId === 'string' ||
 			typeof body.clientSecret === 'string' ||
-			validatedRedirectUri !== undefined
+			overrideRedirectUri
 		) {
 			await updateSpotifyConfig({
 				enabled: true,
 				clientId: typeof body.clientId === 'string' ? body.clientId : undefined,
 				clientSecret: typeof body.clientSecret === 'string' ? body.clientSecret : undefined,
-				redirectUri: validatedRedirectUri
+				redirectUri: overrideRedirectUri || undefined
 			});
 		}
 
-		const started = await createSpotifyAuthStart(validatedRedirectUri ?? '');
+		const started = await createSpotifyAuthStart(overrideRedirectUri);
 		return json(started);
-	} catch (err) {
+	} catch (err: any) {
 		return json(
 			{ error: err instanceof Error ? err.message : 'Failed to start Spotify OAuth' },
-			{ status: 400 }
+			{ status: typeof err?.status === 'number' ? err.status : 400 }
 		);
 	}
 };

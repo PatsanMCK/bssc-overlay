@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { createRollMatcher } from '../shared/runtimeHelpers.mjs';
 import { readDiscordConfigCached } from './discordAnnouncer.mjs';
 import {
 	fetchWithTimeout,
@@ -24,7 +25,6 @@ function getRuntime() {
 			matchKey: '',
 			rawEntriesByUser: new Map(),
 			manualAssignments: new Map(),
-			manualRev: 0,
 			missingContentIntent: false,
 			lastSig: '',
 			live: {
@@ -43,12 +43,6 @@ function getRuntime() {
 	}
 	return globalThis.__bsscDiscordRollRuntime;
 }
-
-const normName = (raw) =>
-	String(raw || '')
-		.trim()
-		.toLowerCase()
-		.replace(/[^a-z0-9]/g, '');
 
 function combinedMessageText(msg) {
 	if (!msg) return '';
@@ -81,17 +75,17 @@ function isKnownRollBot(msg) {
 	return /dyno|roller/i.test(`${msg.author.username || ''} ${msg.author.global_name || ''}`);
 }
 
-export function isRollBotMessage(msg) {
+export function isRollBotMessage(msg, precomputedText = null) {
 	if (!msg?.author?.bot) return false;
 	const interactionName = String(msg?.interaction_metadata?.name || msg?.interaction?.name || '')
 		.trim()
 		.toLowerCase();
 	if (interactionName === 'roll') return true;
-	const text = combinedMessageText(msg);
+	const text = precomputedText !== null ? precomputedText : combinedMessageText(msg);
 	return isKnownRollBot(msg) ? ROLL_PHRASE_RE.test(text) : ROLLED_VERB_RE.test(text);
 }
 
-export function extractRoller(msg) {
+export function extractRoller(msg, precomputedText = null) {
 	const candidates = [
 		msg?.interaction_metadata?.user,
 		msg?.interaction?.user,
@@ -111,7 +105,8 @@ export function extractRoller(msg) {
 		).trim();
 		return { userId, username, displayName };
 	}
-	const embedMention = combinedMessageText(msg).match(/<@!?(\d{15,22})>/);
+	const text = precomputedText !== null ? precomputedText : combinedMessageText(msg);
+	const embedMention = text.match(/<@!?(\d{15,22})>/);
 	if (embedMention) {
 		const userId = embedMention[1];
 		return { userId, username: userId, displayName: userId };
@@ -120,16 +115,16 @@ export function extractRoller(msg) {
 }
 
 // Single-pass noise stripper: mentions, channels, custom emojis, dice specs (1d100, 100-sided, 1 die),
-// numeric ranges (1-100, 1 to 100), ordinals/multipliers (1st, 2nd, 2x), and round/map/game indices
+// numeric ranges (1-100, 1 to 100), ordinals/multipliers (1st, 2nd, 2x), and explicit #indices
 const ROLL_NOISE_RE =
-	/<(?:@!?|@&|#)\d+>|<a?:\w+:\d+>|\b\d*d\d+\b|\b\d+[\s-]+sided\b|(?:\*{1,2})?\b\d+\b(?:\*{1,2})?\s+(?:die|dice)\b|\b\d+\s*(?:-|to)\s*\d+\b|\b(?:round|map|game|match|roll|attempt|try)\s*#?\s*\d+\b|#\d+\b|\b\d+(?:st|nd|rd|th|x)\b/gi;
+	/<(?:@!?|@&|#)\d+>|<a?:\w+:\d+>|\b\d*d\d+\b|\b\d+[\s-]+sided\b|(?:\*{1,2})?\b\d+\b(?:\*{1,2})?\s+(?:die|dice)\b|\b\d+\s*(?:-|to)\s*\d+\b|\b(?:round|map|game|match|roll|attempt|try)\s*#\s*\d+\b|\b(?:round|map|game|match|attempt|try)\s+\d+\b|#\d+\b|\b\d+(?:st|nd|rd|th|x)\b/gi;
 
 const ROLL_VALUE_PATTERNS = [
-	/(?:result|total|outcome|got)[^\d.-]{0,20}(?<![\d.-])(\d{1,3})(?![\d.a-z])/gi,
-	/\*\*(?<![\d.-])(\d{1,3})(?![\d.a-z])\*\*/gi,
-	/(?:you\s+)?rolled(?:\s+a)?(?!\s+(?:out|back|over|up|in|into|through)\b)[^\d.-]{0,24}(?<![\d.-])(\d{1,3})(?![\d.a-z])/gi
+	/(?:result|total|outcome|got)(?:[^\d-]|(?<!\d)\.(?!\d)){0,20}(?<![\d.-])(\d{1,3})(?![\da-z]|\.\d)/gi,
+	/(?:you\s+)?rolled(?:\s+a)?(?!\s+(?:out|back|over|up|in|into|through)\b)(?:[^\d-]|(?<!\d)\.(?!\d)){0,24}(?<![\d.-])(\d{1,3})(?![\da-z]|\.\d)/gi,
+	/\*\*(?<![\d.-])(\d{1,3})(?![\da-z]|\.\d)\*\*/gi
 ];
-const ROLL_FALLBACK_PATTERN = /(?<![\d.-])(\d{1,3})(?![\d.a-z])/gi;
+const ROLL_FALLBACK_PATTERN = /(?<![\d.-])(\d{1,3})(?![\da-z]|\.\d)/gi;
 
 function scanFirst100(text, re) {
 	re.lastIndex = 0;
@@ -141,8 +136,8 @@ function scanFirst100(text, re) {
 	return null;
 }
 
-export function extractRollValue(msg) {
-	const raw = combinedMessageText(msg);
+export function extractRollValue(msg, precomputedText = null) {
+	const raw = precomputedText !== null ? precomputedText : combinedMessageText(msg);
 	if (!raw) return null;
 	const cleaned = raw.replace(ROLL_NOISE_RE, ' ');
 	for (let i = 0; i < ROLL_VALUE_PATTERNS.length; i++) {
@@ -157,7 +152,7 @@ export function extractRollValue(msg) {
 
 let cachedMatcher = null;
 
-export function compileRollMatcher(overlayState, manualAssignments) {
+function compileRollMatcher(overlayState, manualAssignments) {
 	const p1 = overlayState?.p1;
 	const p2 = overlayState?.p2;
 	const p1Name = String(p1?.name || '');
@@ -182,108 +177,7 @@ export function compileRollMatcher(overlayState, manualAssignments) {
 		return cachedMatcher.fn;
 	}
 
-	const p1Norm = normName(p1Name);
-	const p2Norm = normName(p2Name);
-	const p1Raw = p1Name.trim().toLowerCase();
-	const p2Raw = p2Name.trim().toLowerCase();
-
-	const p1Ids = new Set(p1IdsArr || []);
-	const p2Ids = new Set(p2IdsArr || []);
-
-	const buildSide = (baseName, extraArr) => {
-		const rawSet = new Set();
-		const normSet = new Set();
-		const subList = [];
-		const push = (val) => {
-			const r = String(val || '').trim().toLowerCase();
-			if (!r) return;
-			rawSet.add(r);
-			const n = normName(r);
-			if (n && !normSet.has(n)) {
-				normSet.add(n);
-				if (n.length >= 3) subList.push(n);
-			}
-		};
-		push(baseName);
-		if (extraArr) for (let i = 0; i < extraArr.length; i++) push(extraArr[i]);
-		return { rawSet, normSet, subList };
-	};
-
-	const s1 = buildSide(p1Name, p1NamesArr);
-	const s2 = buildSide(p2Name, p2NamesArr);
-	const hasManual = Boolean(manualAssignments && manualAssignments.size > 0);
-
-	const P1_P3 = { slot: 'p1', playerName: p1Name, priority: 3 };
-	const P2_P3 = { slot: 'p2', playerName: p2Name, priority: 3 };
-	const P1_P2 = { slot: 'p1', playerName: p1Name, priority: 2 };
-	const P2_P2 = { slot: 'p2', playerName: p2Name, priority: 2 };
-	const P1_P1 = { slot: 'p1', playerName: p1Name, priority: 1 };
-	const P2_P1 = { slot: 'p2', playerName: p2Name, priority: 1 };
-	const NONE = { slot: null, playerName: null, priority: 0 };
-
-	const fn = (entry) => {
-		const uid = entry.userId;
-		if (hasManual) {
-			const manual = manualAssignments.get(uid);
-			if (manual) {
-				const targetNorm = normName(manual.playerName);
-				const targetRaw = String(manual.playerName || '').trim().toLowerCase();
-				if ((targetNorm && p1Norm === targetNorm) || (!targetNorm && targetRaw && p1Raw === targetRaw)) {
-					return { slot: 'p1', playerName: p1Name, priority: 4 };
-				}
-				if ((targetNorm && p2Norm === targetNorm) || (!targetNorm && targetRaw && p2Raw === targetRaw)) {
-					return { slot: 'p2', playerName: p2Name, priority: 4 };
-				}
-				if (!targetRaw && (manual.slot === 'p1' || manual.slot === 'p2')) {
-					return { slot: manual.slot, playerName: manual.slot === 'p1' ? p1Name : p2Name, priority: 4 };
-				}
-			}
-		}
-
-		const inP1 = p1Ids.has(uid);
-		const inP2 = p2Ids.has(uid);
-		if (inP1 && !inP2) return P1_P3;
-		if (inP2 && !inP1) return P2_P3;
-
-		const eDisplayRaw = String(entry.displayName || '').trim().toLowerCase();
-		const eUserRaw = String(entry.username || '').trim().toLowerCase();
-		const eDisplay = eDisplayRaw ? normName(eDisplayRaw) : '';
-		const eUser = eUserRaw ? (eUserRaw === eDisplayRaw ? eDisplay : normName(eUserRaw)) : '';
-
-		const exactP1 =
-			(eDisplay !== '' && s1.normSet.has(eDisplay)) ||
-			(eUser !== '' && s1.normSet.has(eUser)) ||
-			(eDisplay === '' && eDisplayRaw !== '' && s1.rawSet.has(eDisplayRaw)) ||
-			(eUser === '' && eUserRaw !== '' && s1.rawSet.has(eUserRaw));
-		const exactP2 =
-			(eDisplay !== '' && s2.normSet.has(eDisplay)) ||
-			(eUser !== '' && s2.normSet.has(eUser)) ||
-			(eDisplay === '' && eDisplayRaw !== '' && s2.rawSet.has(eDisplayRaw)) ||
-			(eUser === '' && eUserRaw !== '' && s2.rawSet.has(eUserRaw));
-		if (exactP1 && !exactP2) return P1_P2;
-		if (exactP2 && !exactP1) return P2_P2;
-
-		let subP1 = false;
-		let subP2 = false;
-		const checkCand = (c) => {
-			if (c.length < 3) return;
-			for (let i = 0; i < s1.subList.length; i++) {
-				const n = s1.subList[i];
-				if (n.includes(c) || c.includes(n)) { subP1 = true; break; }
-			}
-			for (let i = 0; i < s2.subList.length; i++) {
-				const n = s2.subList[i];
-				if (n.includes(c) || c.includes(n)) { subP2 = true; break; }
-			}
-		};
-		checkCand(eDisplay);
-		if (eUser !== eDisplay) checkCand(eUser);
-		if (subP1 && !subP2) return P1_P1;
-		if (subP2 && !subP1) return P2_P1;
-
-		return NONE;
-	};
-
+	const fn = createRollMatcher(p1, p2, manualAssignments);
 	cachedMatcher = {
 		p1Name,
 		p2Name,
@@ -478,10 +372,14 @@ export async function pollDiscordRollsNow() {
 			if (runtime.initializedChannelId !== cfg.announceChannelId) {
 				runtime.initializedChannelId = cfg.announceChannelId;
 				runtime.baselineMessageId = isNumericId(messages[0]?.id) ? String(messages[0].id) : '0';
+				runtime.rawEntriesByUser.clear();
+				runtime.manualAssignments.clear();
+				runtime.manualAssignments.__rev = (runtime.manualAssignments.__rev || 0) + 1;
+				runtime.missingContentIntent = false;
 				return recomputeLive(runtime.getState?.(), cfg, null);
 			}
 
-			const baseline = BigInt(isNumericId(runtime.baselineMessageId) ? runtime.baselineMessageId : '0');
+			let baseline = BigInt(isNumericId(runtime.baselineMessageId) ? runtime.baselineMessageId : '0');
 			const unseen = messages
 				.filter((m) => isNumericId(m?.id) && BigInt(String(m.id)) > baseline)
 				.sort((a, b) => (BigInt(String(a.id)) < BigInt(String(b.id)) ? -1 : 1));
@@ -492,7 +390,9 @@ export async function pollDiscordRollsNow() {
 			let sawEmptyBotRoll = false;
 			for (const msg of unseen) {
 				const msgId = String(msg.id);
-				if (BigInt(msgId) > BigInt(isNumericId(runtime.baselineMessageId) ? runtime.baselineMessageId : '0')) {
+				const msgBig = BigInt(msgId);
+				if (msgBig > baseline) {
+					baseline = msgBig;
 					runtime.baselineMessageId = msgId;
 				}
 
@@ -508,9 +408,9 @@ export async function pollDiscordRollsNow() {
 					continue;
 				}
 
-				if (!isRollBotMessage(msg)) continue;
-				const value = extractRollValue(msg);
-				const roller = extractRoller(msg);
+				if (!isRollBotMessage(msg, text)) continue;
+				const value = extractRollValue(msg, text);
+				const roller = extractRoller(msg, text);
 				if (value === null || !roller) continue;
 
 				matchedAny = true;

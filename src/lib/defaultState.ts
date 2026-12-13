@@ -161,8 +161,7 @@ export function createDefaultState(): OverlayState {
 			durationSeconds: 300,
 			startedAtMs: null,
 			endsAtMs: null,
-			source: 'manual',
-			calledByName: null
+			source: 'manual'
 		},
 		p1: {
 			id: 'p1',
@@ -172,8 +171,6 @@ export function createDefaultState(): OverlayState {
 			name: 'PatsanMCK',
 			avatarUrl: 'https://cdn.scoresaber.com/avatars/76561199105171243.jpg',
 			country: 'RU',
-			globalRank: 463,
-			countryRank: 11,
 			pp: 13811.87,
 			seed: 1,
 			score: 0,
@@ -188,8 +185,6 @@ export function createDefaultState(): OverlayState {
 			name: 'Frepol',
 			avatarUrl: 'https://cdn.scoresaber.com/avatars/76561198873815741.jpg',
 			country: 'RU',
-			globalRank: 1121,
-			countryRank: 20,
 			pp: 11896.96,
 			seed: 2,
 			score: 0,
@@ -197,7 +192,6 @@ export function createDefaultState(): OverlayState {
 			replaysMax: 1
 		},
 		poolName: 'BSSC QUALIFIERS',
-		poolAuthor: 'snowwisslow',
 		draftFlow: createDraftFlowFromPreset('bo5-7maps'),
 		maps,
 		activeMapId: sampleMap.id,
@@ -275,7 +269,6 @@ export function createDefaultState(): OverlayState {
 				syncKind: 'slow',
 				waitSeconds: 30,
 				saber: 'beatkhana',
-				lights: 'static',
 				masterVolume: 0.85,
 				hitsoundVolume: 0.8,
 				disableGameUI: true,

@@ -1,8 +1,10 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 	import { shouldShowCastersDock } from '$lib/casters';
+	import { createEventTrigger } from '$lib/client/eventTrigger.svelte';
 	import { formatActionVerb, getCurrentStep, getEffectiveSteps } from '$lib/draftFlows';
 	import { formatAcc, formatDifficulty, formatDuration } from '$lib/format';
+	import { getPoolTier, showProtectCorners } from '$lib/overlayLogic';
 	import type {
 		DiscordCastersLive,
 		DraftActionType,
@@ -12,6 +14,7 @@
 	} from '$lib/types';
 	import CastersDock from './CastersDock.svelte';
 	import MatchHeader from './MatchHeader.svelte';
+	import OverlayEventModal from './OverlayEventModal.svelte';
 
 	let {
 		state: overlay,
@@ -32,64 +35,53 @@
 	const showCasters = $derived(shouldShowCastersDock(castersLive, overlay.casters, 'picksbans'));
 
 	let announcement = $state<DraftAnnouncement | null>(null);
-	let lastSeenEventSeq = untrack(() => overlay.lastDraftEvent?.seq ?? 0);
-	let baselineSynced = untrack(() => synced);
-	let hideTimer: ReturnType<typeof setTimeout> | null = null;
+	let announcementPhase = $state<'entering' | 'exiting'>('entering');
+	let justUpdatedMapId = $state<string | null>(null);
 
-	onMount(() => {
-		return () => {
-			if (hideTimer) clearTimeout(hideTimer);
-		};
-	});
-
-	$effect(() => {
-		const ev = overlay.lastDraftEvent;
-		if (!baselineSynced) {
-			if (synced) {
-				baselineSynced = true;
-				lastSeenEventSeq = ev?.seq ?? 0;
-			}
-			return;
-		}
-		if (!ev) {
-			lastSeenEventSeq = 0;
-			return;
-		}
-		if (ev.seq === lastSeenEventSeq) return;
-		lastSeenEventSeq = ev.seq;
-
-		if (ev.kind === 'clear') {
-			if (hideTimer) {
-				clearTimeout(hideTimer);
-				hideTimer = null;
-			}
+	createEventTrigger({
+		getEvent: () => overlay.lastDraftEvent,
+		getSynced: () => synced,
+		onClear: () => {
 			announcement = null;
-			return;
+			justUpdatedMapId = null;
+		},
+		onTrigger: (ev, schedule) => {
+			if (ev.kind === 'clear') {
+				announcement = null;
+				justUpdatedMapId = null;
+				return;
+			}
+			const kind = ev.kind;
+			const nextAnnouncement = untrack((): DraftAnnouncement | null => {
+				const map = overlay.maps.find((m) => m.id === ev.mapId);
+				if (!map) return null;
+				const actor = playerFor(ev.by);
+				return {
+					seq: ev.seq,
+					kind,
+					by: ev.by,
+					map: { ...map, modifiers: [...(map.modifiers ?? [])] },
+					pickOrder: map.pickOrder,
+					actorName: actor ? actor.name : 'Tiebreaker',
+					actorAvatar: actor?.avatarUrl ?? null
+				};
+			});
+
+			justUpdatedMapId = ev.mapId;
+			schedule(() => {
+				if (justUpdatedMapId === ev.mapId) justUpdatedMapId = null;
+			}, 1200);
+
+			if (!nextAnnouncement) return;
+			announcement = nextAnnouncement;
+			announcementPhase = 'entering';
+			schedule(() => {
+				announcementPhase = 'exiting';
+			}, 2560);
+			schedule(() => {
+				announcement = null;
+			}, 2800);
 		}
-
-		const kind = ev.kind;
-		const nextAnnouncement = untrack((): DraftAnnouncement | null => {
-			const map = overlay.maps.find((m) => m.id === ev.mapId);
-			if (!map) return null;
-			const actor = playerFor(ev.by);
-			return {
-				seq: ev.seq,
-				kind,
-				by: ev.by,
-				map: { ...map, modifiers: [...(map.modifiers ?? [])] },
-				pickOrder: map.pickOrder,
-				actorName: actor ? actor.name : 'Tiebreaker',
-				actorAvatar: actor?.avatarUrl ?? null
-			};
-		});
-
-		if (!nextAnnouncement) return;
-		announcement = nextAnnouncement;
-		if (hideTimer) clearTimeout(hideTimer);
-		hideTimer = setTimeout(() => {
-			announcement = null;
-			hideTimer = null;
-		}, 2800);
 	});
 
 	function playerFor(slot: PlayerSlot | null) {
@@ -128,15 +120,7 @@
 	}
 
 	// Dynamic card density tier based on map pool count
-	const poolTier = $derived(
-		overlay.maps.length <= 4
-			? 'lg'
-			: overlay.maps.length <= 6
-				? 'md'
-				: overlay.maps.length <= 9
-					? 'sm'
-					: 'xs'
-	);
+	const poolTier = $derived(getPoolTier(overlay.maps.length));
 </script>
 
 <section class="picksbans-scene">
@@ -176,15 +160,16 @@
 	</div>
 
 	<!-- Map Pool Grid -->
-	<div class="pool-stage tier-{poolTier}">
+	<div
+		class="pool-stage tier-{poolTier}"
+		class:has-casters={showCasters}
+		class:no-flow={flowSteps.length === 0}
+	>
 		{#each overlay.maps as map, idx (map.id)}
 			{@const actor = playerFor(map.actionedBy)}
 			{@const protector = playerFor(map.protectedBy)}
 			{@const winnerPlayer = playerFor(map.winner)}
-			{@const justUpdated =
-				overlay.lastDraftEvent !== null &&
-				overlay.lastDraftEvent.kind !== 'clear' &&
-				overlay.lastDraftEvent.mapId === map.id}
+			{@const justUpdated = justUpdatedMapId === map.id}
 
 			{@const hasStatus = Boolean(
 				protector ||
@@ -209,14 +194,16 @@
 				style="--stagger: {idx * 65}ms"
 			>
 				<!-- Protected Gold Corner Brackets -->
-				{#if map.protectedBy && !map.winner}
+				{#if showProtectCorners(map)}
 					<div class="protect-corner tl"></div>
 					<div class="protect-corner br"></div>
 				{/if}
 
 				<!-- Cover Art -->
 				<div class="cover-box">
-					<img src={map.coverUrl} alt={map.songName} />
+					{#if map.coverUrl}
+						<img src={map.coverUrl} alt={map.songName} />
+					{/if}
 
 					{#if map.status === 'banned'}
 						<div class="ban-hatch"></div>
@@ -289,7 +276,9 @@
 											<path d="M8 1L2 3.5V8c0 3.7 2.6 6.5 6 7.5 3.4-1 6-3.8 6-7.5V3.5L8 1z" />
 										</svg>
 										{#if !compactBadges}<span>Protect</span>{/if}
-										<img src={protector.avatarUrl} alt={protector.name} class="badge-pfp" />
+										{#if protector.avatarUrl}
+											<img src={protector.avatarUrl} alt={protector.name} class="badge-pfp" />
+										{/if}
 									</div>
 								{/if}
 
@@ -299,7 +288,9 @@
 										aria-label="Picked by {actor.name}"
 									>
 										<span>Pick</span>
-										<img src={actor.avatarUrl} alt={actor.name} class="badge-pfp" />
+										{#if actor.avatarUrl}
+											<img src={actor.avatarUrl} alt={actor.name} class="badge-pfp" />
+										{/if}
 									</div>
 								{:else if map.status === 'banned' && actor}
 									<div
@@ -307,7 +298,9 @@
 										aria-label="Banned by {actor.name}"
 									>
 										<span>Ban</span>
-										<img src={actor.avatarUrl} alt={actor.name} class="badge-pfp" />
+										{#if actor.avatarUrl}
+											<img src={actor.avatarUrl} alt={actor.name} class="badge-pfp" />
+										{/if}
 									</div>
 								{:else if map.status === 'tiebreaker'}
 									<div class="badge tb-badge">
@@ -321,7 +314,9 @@
 										aria-label="Won by {winnerPlayer.name}"
 									>
 										<span>Won</span>
-										<img src={winnerPlayer.avatarUrl} alt={winnerPlayer.name} class="badge-pfp" />
+										{#if winnerPlayer.avatarUrl}
+											<img src={winnerPlayer.avatarUrl} alt={winnerPlayer.name} class="badge-pfp" />
+										{/if}
 									</div>
 								{/if}
 							</div>
@@ -332,7 +327,7 @@
 		{/each}
 
 		{#if showCasters}
-			<div class="pool-casters-float">
+			<div class="pool-casters-float" class:no-flow={flowSteps.length === 0}>
 				<CastersDock settings={overlay.casters} live={castersLive} scene="picksbans" variant="compact" />
 			</div>
 		{/if}
@@ -372,7 +367,12 @@
 	<!-- Turn Result Announcement Overlay -->
 	{#if announcement}
 		{#key announcement.seq}
-			<div class="turn-announce-backdrop" aria-hidden="true">
+			<OverlayEventModal
+				zIndex={60}
+				width={980}
+				exiting={announcementPhase === 'exiting'}
+				extraClass="turn-announce-backdrop"
+			>
 				<div class="turn-announce-card {announcement.kind} {announcement.by ?? 'tb'}">
 					<!-- Top Action Banner -->
 					<div class="ta-banner">
@@ -404,7 +404,9 @@
 					<div class="ta-body">
 						<div class="ta-side-edge {announcement.by ?? 'tb'}"></div>
 						<div class="ta-cover">
-							<img src={announcement.map.coverUrl} alt={announcement.map.songName} />
+							{#if announcement.map.coverUrl}
+								<img src={announcement.map.coverUrl} alt={announcement.map.songName} />
+							{/if}
 							{#if announcement.kind === 'protect'}
 								<div class="ta-protect-corner tl"></div>
 								<div class="ta-protect-corner br"></div>
@@ -434,7 +436,7 @@
 						<div class="ta-timer-fill"></div>
 					</div>
 				</div>
-			</div>
+			</OverlayEventModal>
 		{/key}
 	{/if}
 </section>
@@ -547,6 +549,10 @@
 		z-index: 20;
 	}
 
+	.pool-casters-float.no-flow {
+		bottom: 20px;
+	}
+
 	/* === MAP POOL STAGE (Dynamic Pool-Size Tiers) === */
 	.pool-stage {
 		--card-w: 590px;
@@ -632,6 +638,17 @@
 		--tel-lbl-fs: 9px;
 		--tel-val-fs: 14px;
 		--tel-val-status-fs: 12.5px;
+	}
+
+	.pool-stage.has-casters.tier-xs {
+		--card-h: 164px;
+		--cover-w: 164px;
+		--stage-gap: 12px;
+		padding-bottom: 92px;
+	}
+
+	.pool-stage.has-casters.tier-sm.no-flow {
+		padding-bottom: 84px;
 	}
 
 	/* === BOTTOM FLOW TIMELINE === */
@@ -788,6 +805,11 @@
 		background: var(--bg-elevated);
 	}
 
+	.map-card.banned {
+		background: var(--bg-ground);
+		border-color: rgba(184, 50, 50, 0.55);
+	}
+
 	.map-card.p1-winner,
 	.map-card.picked.p1-winner {
 		border: 3px solid var(--accent-p1);
@@ -798,11 +820,6 @@
 	.map-card.picked.p2-winner {
 		border: 3px solid var(--accent-p2);
 		box-shadow: inset 0 -6px 0 var(--accent-p2);
-	}
-
-	.map-card.banned {
-		background: var(--bg-ground);
-		border-color: rgba(184, 50, 50, 0.55);
 	}
 
 	.map-card.banned .cover-box img {
@@ -1244,26 +1261,18 @@
 	}
 
 	/* === TURN RESULT ANNOUNCEMENT === */
-	.turn-announce-backdrop {
-		position: absolute;
-		inset: 0;
-		z-index: 60;
-		background: rgba(0, 0, 0, 0.82);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		pointer-events: none;
-		animation: taBackdrop 2800ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+	:global(.turn-announce-backdrop .ov-modal-card) {
+		animation: taCard 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+	}
+
+	:global(.turn-announce-backdrop.exiting .ov-modal-card) {
+		animation: taCardOut 240ms ease-in forwards;
 	}
 
 	.turn-announce-card {
-		width: 980px;
-		background: var(--bg-ground);
-		border: 2px solid var(--line-strong);
+		width: 100%;
 		position: relative;
 		overflow: hidden;
-		box-shadow: 14px 14px 0 #ffffff;
-		animation: taCard 2800ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 	}
 
 	.ta-banner {
@@ -1501,38 +1510,26 @@
 		width: 100%;
 		background: #ffffff;
 		transform-origin: left center;
-		animation: taTimer 2400ms 180ms linear forwards;
-	}
-
-	@keyframes taBackdrop {
-		0% {
-			opacity: 0;
-		}
-		10% {
-			opacity: 1;
-		}
-		86% {
-			opacity: 1;
-		}
-		100% {
-			opacity: 0;
-		}
+		animation: ovTimerDrain 2400ms 180ms linear forwards;
 	}
 
 	@keyframes taCard {
-		0% {
+		from {
 			opacity: 0;
 			transform: scale(0.92) translateY(24px);
 		}
-		12% {
+		to {
 			opacity: 1;
 			transform: scale(1) translateY(0);
 		}
-		86% {
+	}
+
+	@keyframes taCardOut {
+		from {
 			opacity: 1;
 			transform: scale(1) translateY(0);
 		}
-		100% {
+		to {
 			opacity: 0;
 			transform: scale(0.97) translateY(-16px);
 		}
@@ -1540,22 +1537,14 @@
 
 	@keyframes taSlash { from { opacity: 0; transform: scale(1.25); } to { opacity: 1; transform: scale(1); } }
 	@keyframes taCornerSnap { from { opacity: 0; transform: scale(1.4); } to { opacity: 1; transform: scale(1); } }
-	@keyframes taTimer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 
 	@media (prefers-reduced-motion: reduce) {
 		.turn-banner,
 		.map-card,
-		.turn-announce-backdrop,
-		.turn-announce-card,
-		.turn-announce-card * {
+		:global(.turn-announce-backdrop),
+		:global(.turn-announce-backdrop *) {
 			animation: none !important;
 			transition: none !important;
-		}
-
-		.turn-announce-backdrop,
-		.turn-announce-card {
-			opacity: 1 !important;
-			transform: none !important;
 		}
 	}
 </style>

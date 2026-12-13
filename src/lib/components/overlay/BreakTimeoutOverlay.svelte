@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { formatDuration, prefersReducedMotion } from '$lib/format';
+	import { computeBreakProgress, isBreakLive } from '$lib/overlayLogic';
 	import type { BreakTimeoutState } from '$lib/types';
 	import SabaMark from './SabaMark.svelte';
 
@@ -20,31 +21,27 @@
 		timers.push(setTimeout(fn, ms));
 	}
 
-	function isBreakLive(t: BreakTimeoutState | null | undefined, now: number): boolean {
-		if (!t || !t.active) return false;
-		if (t.kind === 'technical' || t.endsAtMs == null) return true;
-		return t.endsAtMs > now;
-	}
-
 	// Tick clock ONLY while a timed break is genuinely live or animating out (stops cleanly after expiry)
 	$effect(() => {
+		const now = Date.now();
 		const timedIncoming = Boolean(
-			timeout?.active && timeout.kind !== 'technical' && timeout.endsAtMs != null && timeout.endsAtMs > nowMs
+			timeout?.active && timeout.kind !== 'technical' && timeout.endsAtMs != null && timeout.endsAtMs > now
 		);
-		const timedShown = Boolean(shown && shown.kind !== 'technical' && shown.endsAtMs != null);
+		const timedShown = Boolean(shown && shown.kind !== 'technical' && shown.endsAtMs != null && shown.endsAtMs > now);
 		if (!timedIncoming && !timedShown) return;
-		nowMs = Date.now();
+		nowMs = now;
 		const tick = setInterval(() => {
 			nowMs = Date.now();
-		}, 200);
+		}, 250);
 		return () => clearInterval(tick);
 	});
 
 	// Manage line -> open -> closing curtain lifecycle
 	$effect(() => {
-		const target = isBreakLive(timeout, nowMs) ? timeout! : null;
+		const checkNow = phase === 'hidden' ? Date.now() : nowMs;
+		const target = isBreakLive(timeout, checkNow) ? timeout! : null;
 
-		if (target && target.guid !== shown?.guid) {
+		if (target && (target.guid !== shown?.guid || phase === 'closing')) {
 			clearTimers();
 			shown = { ...target };
 			phase = 'open';
@@ -82,12 +79,9 @@
 		hasTimer && shown?.endsAtMs ? Math.max(0, Math.ceil((shown.endsAtMs - nowMs) / 1000)) : 0
 	);
 
-	const progressRatio = $derived.by(() => {
-		if (!hasTimer || !shown?.endsAtMs) return 1;
-		const totalMs = Math.max(1000, (shown.durationSeconds || 300) * 1000);
-		const leftMs = Math.max(0, shown.endsAtMs - nowMs);
-		return Math.max(0, Math.min(1, leftMs / totalMs));
-	});
+	const progressRatio = $derived(
+		hasTimer ? computeBreakProgress(shown?.endsAtMs, shown?.durationSeconds ?? 300, nowMs) : 1
+	);
 
 	const isUrgent = $derived(hasTimer && phase === 'open' && remainingSec > 0 && remainingSec <= 10);
 </script>
@@ -195,11 +189,11 @@
 	}
 
 	.bt-root.phase-open .bt-scrim {
-		animation: btScrimIn 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+		animation: ovFadeIn 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 	}
 
 	.bt-root.phase-closing .bt-scrim {
-		animation: btScrimOut 580ms ease forwards;
+		animation: ovFadeOut 580ms ease forwards;
 	}
 
 	.bt-curtain {
@@ -210,7 +204,6 @@
 		border-bottom: 3px solid var(--line-strong);
 		overflow: hidden;
 		transform-origin: center center;
-		will-change: transform, opacity;
 	}
 
 	.bt-root.phase-open .bt-curtain {
@@ -381,25 +374,6 @@
 		background: var(--bt-accent);
 		transform-origin: left center;
 		transition: transform 220ms linear;
-		will-change: transform;
-	}
-
-	@keyframes btScrimIn {
-		from {
-			opacity: 0;
-		}
-		to {
-			opacity: 1;
-		}
-	}
-
-	@keyframes btScrimOut {
-		from {
-			opacity: 1;
-		}
-		to {
-			opacity: 0;
-		}
 	}
 
 	@keyframes btCurtainOpen {

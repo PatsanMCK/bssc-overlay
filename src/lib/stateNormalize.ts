@@ -1,9 +1,12 @@
 import { VALID_CORNER_POSITIONS, normalizeCornerLayouts } from './cornerLayout';
 import { cloneQualifiersMaps, createDefaultState } from './defaultState';
+import { BEAT_SABER_MODIFIERS, toggleModifierList } from './modifiers';
 import { saberOptions, type ReplaySaberModel } from './replayOptions';
+import { stripBeatKhanaSecrets } from './shared/runtimeHelpers.mjs';
 import { SPOTIFY_OVERLAY_SCENES } from './spotify';
 import type {
 	DraftActionType,
+	DraftHistoryEntry,
 	DraftStatus,
 	LivePlayerTelemetry,
 	MapPlayerResult,
@@ -13,7 +16,9 @@ import type {
 	PlayerInfo,
 	PlayerSlot,
 	PoolMap,
+	ReplayCallEvent,
 	SceneId,
+	SideSelectEvent,
 	TransitionStyle
 } from './types';
 
@@ -26,6 +31,7 @@ const VALID_STATUS = new Set<string>(['available', 'picked', 'banned', 'tiebreak
 const VALID_ACTIONS = new Set<string>(['protect', 'ban', 'pick', 'tiebreaker']);
 const VALID_CORNERS = new Set<string>(VALID_CORNER_POSITIONS);
 const VALID_SABERS = new Set<string>(saberOptions.map((o) => o.value));
+const VALID_MODIFIERS = new Set<string>(BEAT_SABER_MODIFIERS.map((m) => m.code));
 
 const BASE_TEMPLATE = createDefaultState();
 const BASE_MAP = BASE_TEMPLATE.maps[0];
@@ -51,10 +57,116 @@ function asStrArray(v: unknown, fb?: readonly string[]): string[] {
 	return out;
 }
 
+function asUniqueScenes(v: unknown, fb: readonly SceneId[]): SceneId[] {
+	if (!Array.isArray(v)) return [...fb];
+	const seen = new Set<SceneId>();
+	const out: SceneId[] = [];
+	for (let i = 0; i < v.length; i++) {
+		const s = v[i];
+		if (typeof s === 'string' && VALID_SCENES.has(s) && !seen.has(s as SceneId)) {
+			seen.add(s as SceneId);
+			out.push(s as SceneId);
+		}
+	}
+	return out;
+}
+
+function normalizeModifiersList(raw: unknown): string[] {
+	if (!Array.isArray(raw)) return [];
+	let out: string[] = [];
+	for (let i = 0; i < raw.length; i++) {
+		if (typeof raw[i] !== 'string') continue;
+		const code = raw[i].trim().toUpperCase();
+		if (VALID_MODIFIERS.has(code) && !out.includes(code)) {
+			out = toggleModifierList(out, code);
+		}
+	}
+	return out;
+}
+
+function normalizeLastDraftEvent(raw: unknown): OverlayState['lastDraftEvent'] {
+	if (!isObj(raw) || typeof raw.seq !== 'number' || !Number.isFinite(raw.seq) || raw.seq < 0) return null;
+	if (typeof raw.mapId !== 'string' || !raw.mapId) return null;
+	const kind =
+		raw.kind === 'pick' || raw.kind === 'ban' || raw.kind === 'protect' || raw.kind === 'tb' || raw.kind === 'clear'
+			? raw.kind
+			: null;
+	if (!kind) return null;
+	return { seq: Math.floor(raw.seq), mapId: raw.mapId, kind, by: asSlot(raw.by) };
+}
+
+function normalizeSideSelectEvent(raw: unknown): SideSelectEvent | null {
+	if (!isObj(raw) || typeof raw.seq !== 'number' || !Number.isFinite(raw.seq) || raw.seq < 0) return null;
+	const winnerSlot = asSlot(raw.winnerSlot);
+	if (!winnerSlot) return null;
+	return {
+		seq: Math.floor(raw.seq),
+		winnerSlot,
+		p1Name: asStr(raw.p1Name, ''),
+		p1Avatar: asStr(raw.p1Avatar, ''),
+		p2Name: asStr(raw.p2Name, ''),
+		p2Avatar: asStr(raw.p2Avatar, ''),
+		...(typeof raw.roundName === 'string' ? { roundName: raw.roundName } : {}),
+		...(raw.p1Roll === null || (typeof raw.p1Roll === 'number' && Number.isFinite(raw.p1Roll)) ? { p1Roll: raw.p1Roll } : {}),
+		...(raw.p2Roll === null || (typeof raw.p2Roll === 'number' && Number.isFinite(raw.p2Roll)) ? { p2Roll: raw.p2Roll } : {}),
+		...(raw.rollWinnerSlot === null || raw.rollWinnerSlot === 'p1' || raw.rollWinnerSlot === 'p2'
+			? { rollWinnerSlot: raw.rollWinnerSlot }
+			: {}),
+		...(raw.rollWinnerName === null || typeof raw.rollWinnerName === 'string'
+			? { rollWinnerName: raw.rollWinnerName }
+			: {}),
+		...(raw.rollWinnerChose === null || raw.rollWinnerChose === 'team1' || raw.rollWinnerChose === 'team2'
+			? { rollWinnerChose: raw.rollWinnerChose }
+			: {}),
+		...(raw.source === 'manual' || raw.source === 'beatkhana' ? { source: raw.source } : {})
+	};
+}
+
+function normalizeReplayCallEvent(raw: unknown): ReplayCallEvent | null {
+	if (!isObj(raw) || typeof raw.seq !== 'number' || !Number.isFinite(raw.seq) || raw.seq < 0) return null;
+	const callerSlot = asSlot(raw.callerSlot);
+	if (!callerSlot) return null;
+	const replaysMax = asInt(raw.replaysMax, 1, 1, 20);
+	return {
+		seq: Math.floor(raw.seq),
+		callerSlot,
+		callerName: asStr(raw.callerName, ''),
+		callerAvatar: asStr(raw.callerAvatar, ''),
+		replaysRemaining: asInt(raw.replaysRemaining, 0, 0, replaysMax),
+		replaysMax,
+		...(typeof raw.mapName === 'string' ? { mapName: raw.mapName } : {}),
+		...(typeof raw.mapCoverUrl === 'string' ? { mapCoverUrl: raw.mapCoverUrl } : {}),
+		...(typeof raw.toBeatAccuracy === 'number' && Number.isFinite(raw.toBeatAccuracy)
+			? { toBeatAccuracy: Math.max(0, Math.min(100, raw.toBeatAccuracy)) }
+			: {}),
+		...(typeof raw.toBeatScore === 'number' && Number.isFinite(raw.toBeatScore)
+			? { toBeatScore: Math.max(0, Math.floor(raw.toBeatScore)) }
+			: {}),
+		...(typeof raw.roundName === 'string' ? { roundName: raw.roundName } : {})
+	};
+}
+
+function normalizeDraftHistoryEntry(raw: unknown): DraftHistoryEntry | null {
+	if (!isObj(raw) || typeof raw.mapId !== 'string' || !raw.mapId) return null;
+	if (!VALID_ACTIONS.has(raw.action)) return null;
+	const prevStatus = VALID_STATUS.has(raw.prevStatus) ? (raw.prevStatus as DraftStatus) : 'available';
+	return {
+		stepIndex: asInt(raw.stepIndex, 0, 0),
+		mapId: raw.mapId,
+		action: raw.action as DraftActionType,
+		actor: raw.action === 'tiebreaker' ? null : asSlot(raw.actor),
+		prevStatus,
+		prevActionedBy: asSlot(raw.prevActionedBy),
+		prevPickOrder: typeof raw.prevPickOrder === 'number' && Number.isFinite(raw.prevPickOrder) ? Math.floor(raw.prevPickOrder) : null,
+		prevProtectedBy: asSlot(raw.prevProtectedBy),
+		...(typeof raw.autoAssigned === 'boolean' ? { autoAssigned: raw.autoAssigned } : {})
+	};
+}
+
 function normalizePlayerSlot(raw: unknown, base: PlayerInfo): PlayerInfo {
 	if (!isObj(raw)) return { ...base, platformIds: [...(base.platformIds ?? [])] };
-	const replaysMax = asInt(raw.replaysMax, base.replaysMax, 1);
-	const rawRemaining = asInt(raw.replaysRemaining, base.replaysRemaining, 0);
+	const replaysMax = asInt(raw.replaysMax, base.replaysMax, 1, 20);
+	const rawRemaining = asInt(raw.replaysRemaining, base.replaysRemaining, 0, replaysMax);
 	return {
 		id: asStr(raw.id, base.id),
 		scoresaberId: typeof raw.scoresaberId === 'number' ? String(raw.scoresaberId) : asStr(raw.scoresaberId, base.scoresaberId),
@@ -65,11 +177,9 @@ function normalizePlayerSlot(raw: unknown, base: PlayerInfo): PlayerInfo {
 		name: asStr(raw.name, base.name),
 		avatarUrl: asStr(raw.avatarUrl, base.avatarUrl),
 		country: asStr(raw.country, base.country),
-		globalRank: asInt(raw.globalRank, base.globalRank, 0),
-		countryRank: asInt(raw.countryRank, base.countryRank, 0),
 		pp: asNum(raw.pp, base.pp, 0),
 		seed: asInt(raw.seed, base.seed, 0),
-		score: asInt(raw.score, base.score, 0),
+		score: asInt(raw.score, base.score, 0, 99),
 		replaysMax,
 		replaysRemaining: Math.min(rawRemaining, replaysMax)
 	};
@@ -78,6 +188,7 @@ function normalizePlayerSlot(raw: unknown, base: PlayerInfo): PlayerInfo {
 function normalizePoolMap(raw: Record<string, any>, idx: number): PoolMap {
 	const diff = VALID_DIFFS.has(raw.difficulty) ? (raw.difficulty as PoolMap['difficulty']) : 'ExpertPlus';
 	const status = VALID_STATUS.has(raw.status) ? (raw.status as DraftStatus) : 'available';
+	const isBanned = status === 'banned';
 	return {
 		id: asStr(raw.id, `map-${idx}`),
 		hash: asStr(raw.hash, ''),
@@ -89,7 +200,7 @@ function normalizePoolMap(raw: Record<string, any>, idx: number): PoolMap {
 		coverUrl: asStr(raw.coverUrl, BASE_MAP.coverUrl),
 		characteristic: asStr(raw.characteristic, 'Standard'),
 		difficulty: diff,
-		modifiers: asStrArray(raw.modifiers),
+		modifiers: normalizeModifiersList(raw.modifiers),
 		bpm: asNum(raw.bpm, 0, 0),
 		duration: asNum(raw.duration, 0, 0),
 		njs: asNum(raw.njs, 0, 0),
@@ -98,9 +209,9 @@ function normalizePoolMap(raw: Record<string, any>, idx: number): PoolMap {
 		stars: typeof raw.stars === 'number' && Number.isFinite(raw.stars) ? raw.stars : null,
 		status,
 		actionedBy: asSlot(raw.actionedBy),
-		pickOrder: typeof raw.pickOrder === 'number' && Number.isFinite(raw.pickOrder) ? Math.floor(raw.pickOrder) : null,
-		protectedBy: asSlot(raw.protectedBy),
-		winner: asSlot(raw.winner),
+		pickOrder: status === 'picked' && typeof raw.pickOrder === 'number' && Number.isFinite(raw.pickOrder) ? Math.floor(raw.pickOrder) : null,
+		protectedBy: isBanned ? null : asSlot(raw.protectedBy),
+		winner: isBanned ? null : asSlot(raw.winner),
 		previewFile: typeof raw.previewFile === 'string' && raw.previewFile ? raw.previewFile : null
 	};
 }
@@ -134,7 +245,7 @@ function normalizePlayedResult(raw: unknown, base: PlayedMapResult, clearScores 
 		songAuthorName: asStr(raw.songAuthorName, base.songAuthorName),
 		levelAuthorName: asStr(raw.levelAuthorName, base.levelAuthorName),
 		difficulty: VALID_DIFFS.has(raw.difficulty) ? raw.difficulty : base.difficulty,
-		modifiers: asStrArray(raw.modifiers),
+		modifiers: normalizeModifiersList(raw.modifiers),
 		coverUrl: asStr(raw.coverUrl, base.coverUrl),
 		key: asStr(raw.key, base.key),
 		pickedBy,
@@ -171,8 +282,15 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 	let maps: PoolMap[];
 	if (Array.isArray(p.maps)) {
 		maps = [];
+		const seenIds = new Set<string>();
 		for (let i = 0; i < p.maps.length; i++) {
-			if (isObj(p.maps[i])) maps.push(normalizePoolMap(p.maps[i], maps.length));
+			if (isObj(p.maps[i])) {
+				const nm = normalizePoolMap(p.maps[i], maps.length);
+				if (!seenIds.has(nm.id)) {
+					seenIds.add(nm.id);
+					maps.push(nm);
+				}
+			}
 		}
 	} else {
 		maps = cloneQualifiersMaps();
@@ -225,22 +343,30 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 		}
 	}
 
+	const draftHistory: DraftHistoryEntry[] = [];
+	if (rawDf && Array.isArray(rawDf.history)) {
+		for (let i = 0; i < rawDf.history.length; i++) {
+			const h = normalizeDraftHistoryEntry(rawDf.history[i]);
+			if (h) draftHistory.push(h);
+		}
+	}
+
 	return {
 		version: 1,
 		tournamentName: asStr(p.tournamentName, base.tournamentName),
 		tournamentShort: asStr(p.tournamentShort, base.tournamentShort),
 		roundName: asStr(p.roundName, base.roundName),
-		bestOf: asInt(p.bestOf, base.bestOf, 1),
+		bestOf: asInt(p.bestOf, base.bestOf, 1, 15),
 		scene: validScene,
 		transition: validTransition,
 		theme: validTheme,
 		sceneSeq: asInt(p.sceneSeq, base.sceneSeq, 0),
-		lastDraftEvent: isObj(p.lastDraftEvent) && typeof p.lastDraftEvent.seq === 'number' ? p.lastDraftEvent as OverlayState['lastDraftEvent'] : null,
-		lastSideSelectEvent: isObj(p.lastSideSelectEvent) && typeof p.lastSideSelectEvent.seq === 'number' ? p.lastSideSelectEvent as OverlayState['lastSideSelectEvent'] : null,
-		lastReplayCallEvent: isObj(p.lastReplayCallEvent) && typeof p.lastReplayCallEvent.seq === 'number' ? p.lastReplayCallEvent as OverlayState['lastReplayCallEvent'] : null,
+		lastDraftEvent: normalizeLastDraftEvent(p.lastDraftEvent),
+		lastSideSelectEvent: normalizeSideSelectEvent(p.lastSideSelectEvent),
+		lastReplayCallEvent: normalizeReplayCallEvent(p.lastReplayCallEvent),
 		breakTimeout: {
 			active: asBool(rawBt.active, false),
-			guid: typeof rawBt.guid === 'string' ? rawBt.guid : null,
+			guid: typeof rawBt.guid === 'string' && rawBt.guid ? rawBt.guid : null,
 			kind: rawBt.kind === 'team' ? 'team' : 'technical',
 			callerSlot: asSlot(rawBt.callerSlot),
 			callerName: asStr(rawBt.callerName, base.breakTimeout.callerName),
@@ -248,24 +374,38 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 			durationSeconds: asInt(rawBt.durationSeconds, base.breakTimeout.durationSeconds, 0),
 			startedAtMs: typeof rawBt.startedAtMs === 'number' && Number.isFinite(rawBt.startedAtMs) ? rawBt.startedAtMs : null,
 			endsAtMs: typeof rawBt.endsAtMs === 'number' && Number.isFinite(rawBt.endsAtMs) ? rawBt.endsAtMs : null,
-			source: rawBt.source === 'beatkhana' ? 'beatkhana' : 'manual',
-			calledByName: typeof rawBt.calledByName === 'string' ? rawBt.calledByName : null
+			source: rawBt.source === 'beatkhana' ? 'beatkhana' : 'manual'
 		},
 		p1: normalizePlayerSlot(p.p1, base.p1),
 		p2: normalizePlayerSlot(p.p2, base.p2),
 		poolName: asStr(p.poolName, base.poolName),
-		poolAuthor: asStr(p.poolAuthor, base.poolAuthor),
 		draftFlow: rawDf
 			? {
-					...base.draftFlow,
-					...rawDf,
 					presetId: asStr(rawDf.presetId, base.draftFlow.presetId),
 					flowName: asStr(rawDf.flowName, base.draftFlow.flowName),
 					steps,
-					currentStepIndex: asInt(rawDf.currentStepIndex, 0, 0),
+					currentStepIndex: asInt(rawDf.currentStepIndex, 0, 0, steps.length),
 					flipped: asBool(rawDf.flipped, false),
 					autoTiebreaker: asBool(rawDf.autoTiebreaker, true),
-					history: Array.isArray(rawDf.history) ? rawDf.history.filter(isObj) as OverlayState['draftFlow']['history'] : []
+					history: draftHistory,
+					...(typeof rawDf.bkMatchGuid === 'string' || rawDf.bkMatchGuid === null ? { bkMatchGuid: rawDf.bkMatchGuid } : {}),
+					...(typeof rawDf.bkFlowSignature === 'string' || rawDf.bkFlowSignature === null
+						? { bkFlowSignature: rawDf.bkFlowSignature }
+						: {}),
+					...(typeof rawDf.bkMapActionCount === 'number' && Number.isFinite(rawDf.bkMapActionCount)
+						? { bkMapActionCount: Math.max(0, Math.floor(rawDf.bkMapActionCount)) }
+						: {}),
+					...(typeof rawDf.bkSide1TeamGuid === 'string' || rawDf.bkSide1TeamGuid === null
+						? { bkSide1TeamGuid: rawDf.bkSide1TeamGuid }
+						: {}),
+					...(typeof rawDf.bkDecideTeamsCount === 'number' && Number.isFinite(rawDf.bkDecideTeamsCount)
+						? { bkDecideTeamsCount: Math.max(0, Math.floor(rawDf.bkDecideTeamsCount)) }
+						: {}),
+					...(typeof rawDf.bkReplaySignature === 'string' || rawDf.bkReplaySignature === null
+						? { bkReplaySignature: rawDf.bkReplaySignature }
+						: {}),
+					...(typeof rawDf.manualProtectsDone === 'boolean' ? { manualProtectsDone: rawDf.manualProtectsDone } : {}),
+					...(typeof rawDf.awaitingMapPlay === 'boolean' ? { awaitingMapPlay: rawDf.awaitingMapPlay } : {})
 				}
 			: {
 					...base.draftFlow,
@@ -273,7 +413,12 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 					history: []
 				},
 		maps,
-		activeMapId: typeof p.activeMapId === 'string' ? p.activeMapId : p.activeMapId === null ? null : base.activeMapId,
+		activeMapId:
+			typeof p.activeMapId === 'string'
+				? p.activeMapId || null
+				: p.activeMapId === null
+					? null
+					: base.activeMapId,
 		waiting: {
 			headline: asStr(rawWait.headline, base.waiting.headline),
 			countdown: {
@@ -286,7 +431,12 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 			}
 		},
 		preview: {
-			mapId: typeof rawPv.mapId === 'string' ? rawPv.mapId : rawPv.mapId === null ? null : base.preview.mapId,
+			mapId:
+				typeof rawPv.mapId === 'string'
+					? rawPv.mapId || null
+					: rawPv.mapId === null
+						? null
+						: base.preview.mapId,
 			manualFile: typeof rawPv.manualFile === 'string' && rawPv.manualFile ? rawPv.manualFile : null,
 			forceBlack: asBool(rawPv.forceBlack, false),
 			playing: asBool(rawPv.playing, base.preview.playing),
@@ -332,7 +482,6 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 					typeof rawRp.saber === 'string' && VALID_SABERS.has(rawRp.saber)
 						? (rawRp.saber as ReplaySaberModel)
 						: base.gameplay.replay.saber,
-				lights: rawRp.lights === 'full' || rawRp.lights === 'none' ? rawRp.lights : 'static',
 				masterVolume: asNum(rawRp.masterVolume, base.gameplay.replay.masterVolume, 0, 1),
 				hitsoundVolume: asNum(rawRp.hitsoundVolume, base.gameplay.replay.hitsoundVolume, 0, 1),
 				disableGameUI: asBool(rawRp.disableGameUI, base.gameplay.replay.disableGameUI),
@@ -350,9 +499,7 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 			headline: asStr(rawCas.headline, base.casters.headline),
 			subtitle: asStr(rawCas.subtitle, base.casters.subtitle),
 			cornerEnabled: asBool(rawCas.cornerEnabled, base.casters.cornerEnabled),
-			cornerScenes: Array.isArray(rawCas.cornerScenes)
-				? (rawCas.cornerScenes.filter((s: unknown) => typeof s === 'string' && VALID_SCENES.has(s)) as SceneId[])
-				: [...base.casters.cornerScenes],
+			cornerScenes: asUniqueScenes(rawCas.cornerScenes, base.casters.cornerScenes),
 			slot1UserId: typeof rawCas.slot1UserId === 'string' && rawCas.slot1UserId ? rawCas.slot1UserId : null,
 			slot2UserId: typeof rawCas.slot2UserId === 'string' && rawCas.slot2UserId ? rawCas.slot2UserId : null,
 			excludedUserIds: asStrArray(rawCas.excludedUserIds, base.casters.excludedUserIds),
@@ -367,9 +514,7 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 				spotifyFallbackPos,
 				128
 			),
-			cornerScenes: Array.isArray(rawSp.cornerScenes)
-				? (rawSp.cornerScenes.filter((s: unknown) => typeof s === 'string' && VALID_SCENES.has(s)) as SceneId[])
-				: [...base.spotify.cornerScenes],
+			cornerScenes: asUniqueScenes(rawSp.cornerScenes, base.spotify.cornerScenes),
 			hideWhenPaused: asBool(rawSp.hideWhenPaused, base.spotify.hideWhenPaused),
 			showAlbumArt: asBool(rawSp.showAlbumArt, base.spotify.showAlbumArt),
 			previewSample: asBool(rawSp.previewSample, false),
@@ -380,37 +525,5 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 }
 
 export function stripSecrets(next: OverlayState): OverlayState {
-	const bk = next.beatkhana;
-	const hasAuthToken =
-		Boolean(bk.authToken) || (bk.hasAuthToken === false ? false : Boolean(bk.hasAuthToken));
-	const hasRefreshToken =
-		Boolean(bk.refreshToken) ||
-		(bk.hasRefreshToken === false ? false : Boolean(bk.hasRefreshToken));
-	const hasClientSecret =
-		Boolean(bk.oauthClientSecret) ||
-		(bk.hasClientSecret === false ? false : Boolean(bk.hasClientSecret));
-
-	if (
-		!bk.authToken &&
-		!bk.refreshToken &&
-		!bk.oauthClientSecret &&
-		bk.hasAuthToken === hasAuthToken &&
-		bk.hasRefreshToken === hasRefreshToken &&
-		bk.hasClientSecret === hasClientSecret
-	) {
-		return next;
-	}
-
-	return {
-		...next,
-		beatkhana: {
-			...bk,
-			hasAuthToken,
-			hasRefreshToken,
-			hasClientSecret,
-			authToken: '',
-			refreshToken: '',
-			oauthClientSecret: ''
-		}
-	};
+	return stripBeatKhanaSecrets(next) as OverlayState;
 }

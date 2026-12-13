@@ -1,3 +1,7 @@
+import { normDiscordName } from '$lib/shared/runtimeHelpers.mjs';
+
+export { normDiscordName };
+
 export function finiteNonNeg(raw: unknown, fallback = 0): number {
 	const n = typeof raw === 'number' ? raw : Number(raw);
 	return Number.isFinite(n) && n >= 0 ? n : fallback;
@@ -36,13 +40,6 @@ export function collectNumericIds(...sources: unknown[]): string[] {
 	};
 	for (const src of sources) push(src);
 	return out;
-}
-
-export function normDiscordName(raw: unknown): string {
-	return String(raw ?? '')
-		.trim()
-		.toLowerCase()
-		.replace(/[^a-z0-9]/g, '');
 }
 
 export function formatDuration(sec: number): string {

@@ -1,7 +1,9 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { createEventTrigger } from '$lib/client/eventTrigger.svelte';
 	import { formatAcc, formatScore } from '$lib/format';
+	import { formatReplaysLeftPill, hasReplayToBeat } from '$lib/overlayLogic';
 	import type { ReplayCallEvent } from '$lib/types';
+	import OverlayEventModal from './OverlayEventModal.svelte';
 	import SabaMark from './SabaMark.svelte';
 
 	let { event, synced = true }: { event: ReplayCallEvent | null; synced?: boolean } = $props();
@@ -11,55 +13,33 @@
 
 	let activeEvent = $state<ReplayCallEvent | null>(null);
 	let phase = $state<'entering' | 'exiting'>('entering');
-	let lastSeenSeq = untrack(() => event?.seq ?? 0);
-	let baselineSynced = untrack(() => synced);
-	let timers: ReturnType<typeof setTimeout>[] = [];
 
-	function clearAllTimers() {
-		for (const t of timers) clearTimeout(t);
-		timers = [];
-	}
-
-	onMount(() => () => clearAllTimers());
-
-	$effect(() => {
-		const seq = event?.seq ?? 0;
-		if (!baselineSynced) {
-			if (synced) {
-				baselineSynced = true;
-				lastSeenSeq = seq;
-			}
-			return;
+	createEventTrigger({
+		getEvent: () => event,
+		getSynced: () => synced,
+		onTrigger: (ev, schedule) => {
+			activeEvent = { ...ev };
+			phase = 'entering';
+			schedule(() => {
+				phase = 'exiting';
+			}, HOLD_MS);
+			schedule(() => {
+				activeEvent = null;
+			}, HOLD_MS + EXIT_MS);
 		}
-		if (!event) {
-			lastSeenSeq = 0;
-			return;
-		}
-		if (seq === lastSeenSeq) return;
-		lastSeenSeq = seq;
-		clearAllTimers();
-
-		activeEvent = { ...event };
-		phase = 'entering';
-
-		timers.push(setTimeout(() => { phase = 'exiting'; }, HOLD_MS));
-		timers.push(setTimeout(() => { activeEvent = null; }, HOLD_MS + EXIT_MS));
 	});
 </script>
 
 {#if activeEvent}
 	{@const isP1 = activeEvent.callerSlot === 'p1'}
-	{@const hasToBeat =
-		(typeof activeEvent.toBeatAccuracy === 'number' && activeEvent.toBeatAccuracy > 0) ||
-		(typeof activeEvent.toBeatScore === 'number' && activeEvent.toBeatScore > 0)}
-	<div
-		class="rc-backdrop"
-		class:exiting={phase === 'exiting'}
-		class:slot-p1={isP1}
-		class:slot-p2={!isP1}
-		aria-hidden="true"
+	{@const hasToBeat = hasReplayToBeat(activeEvent)}
+	<OverlayEventModal
+		zIndex={62}
+		width={960}
+		exiting={phase === 'exiting'}
+		extraClass="rc-backdrop {isP1 ? 'slot-p1' : 'slot-p2'}"
 	>
-		<div class="rc-card">
+		<div class="rc-card-inner">
 			<div class="rc-accent-strip"></div>
 
 			<header class="rc-top">
@@ -75,9 +55,7 @@
 					</div>
 				</div>
 				<div class="rc-remaining-pill display">
-					{activeEvent.replaysMax > 1 && activeEvent.replaysRemaining > 0
-						? `${activeEvent.replaysRemaining} ${activeEvent.replaysRemaining === 1 ? 'Replay' : 'Replays'} Left`
-						: 'No Replays Left'}
+					{formatReplaysLeftPill(activeEvent.replaysMax, activeEvent.replaysRemaining)}
 				</div>
 			</header>
 
@@ -137,47 +115,25 @@
 				<div class="rc-timer-fill" style:--hold={`${HOLD_MS}ms`}></div>
 			</div>
 		</div>
-	</div>
+	</OverlayEventModal>
 {/if}
 
 <style>
-	.rc-backdrop {
-		position: absolute;
-		inset: 0;
-		z-index: 62;
-		background: rgba(0, 0, 0, 0.84);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		pointer-events: none;
-		animation: ovFadeIn 220ms var(--ease-snap) both;
-	}
-
-	.rc-backdrop.exiting {
-		animation: ovFadeOut 280ms var(--ease-snap) forwards;
-	}
-
-	.rc-backdrop.slot-p1 {
+	:global(.rc-backdrop.slot-p1) {
 		--rc-accent: var(--accent-p1);
 		--rc-ink: var(--ink-p1);
 	}
 
-	.rc-backdrop.slot-p2 {
+	:global(.rc-backdrop.slot-p2) {
 		--rc-accent: var(--accent-p2);
 		--rc-ink: var(--ink-p2);
 	}
 
-	.rc-card {
-		width: 960px;
-		background: var(--bg-ground);
-		border: 2px solid var(--line-strong);
-		box-shadow: 14px 14px 0 #ffffff;
-		position: relative;
-		overflow: hidden;
+	:global(.rc-backdrop .ov-modal-card) {
 		animation: rcCardIn 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
 	}
 
-	.rc-backdrop.exiting .rc-card {
+	:global(.rc-backdrop.exiting .ov-modal-card) {
 		animation: rcCardOut 260ms ease-in forwards;
 	}
 
@@ -426,14 +382,10 @@
 	@keyframes rcTextSlide { from { opacity: 0; transform: translateX(26px); } to { opacity: 1; transform: translateX(0); } }
 
 	@media (prefers-reduced-motion: reduce) {
-		.rc-backdrop,
-		.rc-backdrop * {
+		:global(.rc-backdrop),
+		:global(.rc-backdrop *) {
 			animation: none !important;
 			transition: none !important;
 		}
-	}
-
-	:global(.stage-root[data-theme='winter']) .rc-card {
-		box-shadow: 14px 14px 0 var(--winter-ice);
 	}
 </style>

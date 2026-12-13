@@ -4,11 +4,18 @@ import {
 	isValidDiscordSnowflake,
 	maskSecret,
 	readJsonConfigCached,
-	writeJsonConfigAtomic
+	updateJsonConfigAtomic
 } from './jsonConfigStore.mjs';
 
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
 const DISCORD_CONFIG_FILE = 'discord.config.json';
+
+export function escapeDiscordMarkdown(raw) {
+	return String(raw ?? '')
+		.replace(/[\r\n]+/g, ' ')
+		.replace(/([\\*_`~|<>])/g, '\\$1')
+		.trim();
+}
 
 export function normalizeDiscordConfig(parsed) {
 	return {
@@ -36,26 +43,27 @@ export async function getSanitizedDiscordConfig() {
 }
 
 export async function updateDiscordConfig(next) {
-	const { config: current } = await readDiscordConfigCached();
 	const clearToken = Boolean(next?.clearToken);
 	const incomingToken = typeof next?.botToken === 'string' ? next.botToken.trim() : '';
-	const resolvedToken = clearToken ? '' : incomingToken || current.botToken;
-	const nextChannelId =
-		typeof next?.announceChannelId === 'string'
-			? next.announceChannelId.trim()
-			: current.announceChannelId;
 
-	if (nextChannelId && !isValidDiscordSnowflake(nextChannelId)) {
-		throw new Error('Discord channel ID must be a 15–22 digit numeric snowflake');
-	}
+	const updated = await updateJsonConfigAtomic(DISCORD_CONFIG_FILE, normalizeDiscordConfig, (current) => {
+		const resolvedToken = clearToken ? '' : incomingToken || current.botToken;
+		const nextChannelId =
+			typeof next?.announceChannelId === 'string'
+				? next.announceChannelId.trim()
+				: current.announceChannelId;
 
-	const updated = {
-		enabled: typeof next?.enabled === 'boolean' ? next.enabled : current.enabled,
-		botToken: resolvedToken,
-		announceChannelId: nextChannelId
-	};
+		if (nextChannelId && !isValidDiscordSnowflake(nextChannelId)) {
+			throw new Error('Discord channel ID must be a 15–22 digit numeric snowflake');
+		}
 
-	await writeJsonConfigAtomic(DISCORD_CONFIG_FILE, updated);
+		return {
+			enabled: typeof next?.enabled === 'boolean' ? next.enabled : current.enabled,
+			botToken: resolvedToken,
+			announceChannelId: nextChannelId
+		};
+	});
+
 	return {
 		enabled: updated.enabled,
 		announceChannelId: updated.announceChannelId,
@@ -168,30 +176,39 @@ async function postDiscordChannelMessage(rawContent) {
 }
 
 export async function announceDiscordProtect({ slot, playerName, mapName, mapCode }) {
-	const who = String(playerName || '').trim() || (slot === 'p2' ? 'P2' : 'P1');
-	const map = String(mapName || 'Unknown Map').trim();
-	const rawCode = String(mapCode || '').trim();
+	const who = escapeDiscordMarkdown(playerName) || (slot === 'p2' ? 'P2' : 'P1');
+	const map = escapeDiscordMarkdown(mapName) || 'Unknown Map';
+	const rawCode = escapeDiscordMarkdown(mapCode);
 	const codePart = rawCode && rawCode !== '—' ? ` (${rawCode})` : '';
 	return postDiscordChannelMessage(`${who} Protected ${map}${codePart}`);
 }
 
 export async function announceDiscordProtectReminder({ team1Name, team2Name }) {
-	const t1 = String(team1Name || '').trim() || 'Team 1';
-	const t2 = String(team2Name || '').trim() || 'Team 2';
+	const t1 = escapeDiscordMarkdown(team1Name) || 'Team 1';
+	const t2 = escapeDiscordMarkdown(team2Name) || 'Team 2';
 	return postDiscordChannelMessage(
 		`**Team 1 Selected: ${t1}** (Team 2: ${t2}) — **Don't forget your Protects!**`
 	);
 }
 
+function getAnnouncerRuntime() {
+	if (!globalThis.__bsscDiscordAnnouncerRuntime) {
+		globalThis.__bsscDiscordAnnouncerRuntime = { lastAnnouncedKey: null };
+	}
+	return globalThis.__bsscDiscordAnnouncerRuntime;
+}
+
 export function handleOverlayStateForDiscordAnnouncer(nextState, prevState) {
-	if (!prevState || !nextState) return;
+	if (!nextState) return;
 	const nextEv = nextState.lastSideSelectEvent;
 	if (!nextEv || typeof nextEv !== 'object' || typeof nextEv.seq !== 'number' || nextEv.seq <= 0) return;
+	// Never spam Discord when the operator manually triggers or replays the reveal animation
+	if (nextEv.source === 'manual') return;
 	const prevSeq =
-		prevState.lastSideSelectEvent && typeof prevState.lastSideSelectEvent.seq === 'number'
+		prevState?.lastSideSelectEvent && typeof prevState.lastSideSelectEvent.seq === 'number'
 			? prevState.lastSideSelectEvent.seq
 			: 0;
-	if (nextEv.seq <= prevSeq) return;
+	if (prevState && nextEv.seq <= prevSeq) return;
 
 	const isP2Team1 = nextEv.winnerSlot === 'p2';
 	const team1Name = isP2Team1
@@ -200,6 +217,12 @@ export function handleOverlayStateForDiscordAnnouncer(nextState, prevState) {
 	const team2Name = isP2Team1
 		? (nextEv.p1Name || nextState.p1?.name || 'Team 2')
 		: (nextEv.p2Name || nextState.p2?.name || 'Team 2');
+
+	const matchGuid = String(nextState.draftFlow?.bkMatchGuid || '');
+	const dedupKey = `${matchGuid}:${nextEv.seq}:${team1Name}:${team2Name}`;
+	const runtime = getAnnouncerRuntime();
+	if (runtime.lastAnnouncedKey === dedupKey) return;
+	runtime.lastAnnouncedKey = dedupKey;
 
 	announceDiscordProtectReminder({ team1Name, team2Name }).catch((err) => {
 		console.error('[BSSC Discord] Failed to post protect reminder:', err);

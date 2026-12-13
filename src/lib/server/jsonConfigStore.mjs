@@ -13,29 +13,42 @@ function getConfigCacheMap() {
 	return globalThis.__bsscJsonConfigCache;
 }
 
+function getWriteQueueMap() {
+	if (!globalThis.__bsscJsonWriteQueues) {
+		globalThis.__bsscJsonWriteQueues = new Map();
+	}
+	return globalThis.__bsscJsonWriteQueues;
+}
+
+const STAT_CACHE_TTL_MS = 1000;
+
 export async function readJsonConfigCached(filename, normalize) {
 	const cfgPath = resolveProjectPath(filename);
 	const cache = getConfigCacheMap();
+	const now = Date.now();
+	const hit = cache.get(cfgPath);
+	if (hit && now - hit.checkedAtMs < STAT_CACHE_TTL_MS && hit.normalize === normalize) {
+		return { found: hit.value.found, config: structuredClone(hit.value.config) };
+	}
 	try {
 		const stat = await fs.stat(cfgPath);
 		const key = `${cfgPath}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
-		const hit = cache.get(cfgPath);
-		if (hit && hit.key === key) {
-			return hit.value;
+		if (hit && hit.key === key && hit.normalize === normalize) {
+			hit.checkedAtMs = now;
+			return { found: hit.value.found, config: structuredClone(hit.value.config) };
 		}
 		const raw = await fs.readFile(cfgPath, 'utf8');
 		const parsed = JSON.parse(raw);
 		const value = { found: true, config: normalize(parsed) };
-		cache.set(cfgPath, { key, value });
-		return value;
+		cache.set(cfgPath, { key, value, normalize, checkedAtMs: now });
+		return { found: true, config: structuredClone(value.config) };
 	} catch {
 		cache.delete(cfgPath);
 		return { found: false, config: normalize(null) };
 	}
 }
 
-export async function writeJsonConfigAtomic(filename, data) {
-	const cfgPath = resolveProjectPath(filename);
+async function writeJsonConfigAtomicUnlocked(cfgPath, data) {
 	const tmpPath = `${cfgPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
 	const payload = JSON.stringify(data, null, 2);
 	try {
@@ -57,8 +70,34 @@ export async function writeJsonConfigAtomic(filename, data) {
 	getConfigCacheMap().delete(cfgPath);
 }
 
-export function invalidateJsonConfigCache(filename) {
-	getConfigCacheMap().delete(resolveProjectPath(filename));
+export function withConfigWriteLock(filename, fn) {
+	const cfgPath = resolveProjectPath(filename);
+	const queues = getWriteQueueMap();
+	const prev = queues.get(cfgPath) || Promise.resolve();
+	const next = prev.catch(() => {}).then(fn);
+	const tail = next.catch(() => {});
+	queues.set(cfgPath, tail);
+	tail.finally(() => {
+		if (queues.get(cfgPath) === tail) queues.delete(cfgPath);
+	});
+	return next;
+}
+
+export async function writeJsonConfigAtomic(filename, data) {
+	const cfgPath = resolveProjectPath(filename);
+	return withConfigWriteLock(filename, () => writeJsonConfigAtomicUnlocked(cfgPath, data));
+}
+
+export async function updateJsonConfigAtomic(filename, normalize, updater) {
+	const cfgPath = resolveProjectPath(filename);
+	return withConfigWriteLock(filename, async () => {
+		getConfigCacheMap().delete(cfgPath);
+		const { found, config } = await readJsonConfigCached(filename, normalize);
+		const updated = await updater(config, found);
+		const normalized = normalize(updated);
+		await writeJsonConfigAtomicUnlocked(cfgPath, normalized);
+		return normalized;
+	});
 }
 
 export function maskSecret(secret) {
@@ -132,6 +171,25 @@ function isLoopbackHost(hostname) {
 	return h === 'localhost' || h === '127.0.0.1' || h === '::1';
 }
 
+function stripPortIfDefault(hostStr, proto) {
+	const h = String(hostStr || '').trim().toLowerCase();
+	if (!h) return '';
+	if (proto === 'https' && h.endsWith(':443')) return h.slice(0, -4);
+	if (proto === 'http' && h.endsWith(':80')) return h.slice(0, -3);
+	return h;
+}
+
+function extractHostname(hostStr) {
+	const s = String(hostStr || '').trim();
+	if (!s) return '';
+	if (s.startsWith('[')) {
+		const end = s.indexOf(']');
+		return end > 0 ? s.slice(1, end) : s;
+	}
+	const colon = s.lastIndexOf(':');
+	return colon > 0 ? s.slice(0, colon) : s;
+}
+
 /**
  * Shared Origin / Sec-Fetch-Site validation for both SvelteKit API routes and /control/ws upgrades.
  */
@@ -157,24 +215,36 @@ export function isAllowedSameOriginHeaders({
 		return false;
 	}
 
-	const originHost = parsedOrigin.host.toLowerCase();
+	if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
+		return false;
+	}
+
+	const expectedProto =
+		lastForwardedValue(forwardedProto) || String(urlProtocol || '').replace(':', '').toLowerCase();
+	const originProto = parsedOrigin.protocol.replace(':', '').toLowerCase();
+	const originHost = stripPortIfDefault(parsedOrigin.host, originProto);
+
 	const allowed = new Set();
+	const h = stripPortIfDefault(host, expectedProto || originProto);
+	const hName = extractHostname(h);
 	const xfh = lastForwardedValue(forwardedHost);
-	const h = String(host || '').trim().toLowerCase();
-	if (xfh) allowed.add(xfh);
+	const trustForwarded =
+		Boolean(xfh) &&
+		(process.env.TRUST_PROXY === '1' || !hName || isLoopbackHost(hName));
+	if (trustForwarded) allowed.add(stripPortIfDefault(xfh, expectedProto || originProto));
 	if (h) allowed.add(h);
-	if (urlHost) allowed.add(String(urlHost).trim().toLowerCase());
+	if (urlHost) allowed.add(stripPortIfDefault(urlHost, expectedProto || originProto));
 	if (process.env.ORIGIN) {
 		try {
-			allowed.add(new URL(process.env.ORIGIN).host.toLowerCase());
+			const envOrigin = new URL(process.env.ORIGIN);
+			allowed.add(stripPortIfDefault(envOrigin.host, envOrigin.protocol.replace(':', '').toLowerCase()));
 		} catch {
 			// Ignore malformed ORIGIN env
 		}
 	}
-	if (allowed.size > 0 && !allowed.has(originHost)) return false;
+	if (allowed.size === 0 || !allowed.has(originHost)) return false;
 
 	// Enforce scheme match for non-loopback requests when reverse proxy/URL scheme is known
-	const expectedProto = lastForwardedValue(forwardedProto) || String(urlProtocol || '').replace(':', '').toLowerCase();
 	if (
 		expectedProto === 'https' &&
 		parsedOrigin.protocol === 'http:' &&

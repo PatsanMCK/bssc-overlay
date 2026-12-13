@@ -45,7 +45,7 @@ export const POST: RequestHandler = async ({ request, fetch }) => {
 			if (codeVerifier) form.set('code_verifier', codeVerifier);
 			if (!clientSecret) form.set('client_id', clientId);
 		} else if (grantType === 'refresh_token') {
-			const refreshToken = bodyRefreshToken || String(savedCfg.refreshToken || '').trim();
+			const refreshToken = bodyRefreshToken || (sameClient ? String(savedCfg.refreshToken || '').trim() : '');
 			if (!refreshToken) {
 				return json({ error: 'Missing refresh_token' }, { status: 400 });
 			}
@@ -98,14 +98,19 @@ export const POST: RequestHandler = async ({ request, fetch }) => {
 		}
 
 		const accessToken = String(data.access_token);
-		const nextRefreshToken = String(data.refresh_token || bodyRefreshToken || savedCfg.refreshToken || '');
-		await updateBeatKhanaConfig({
-			apiUrl,
-			oauthClientId: clientId,
-			...(clientSecret ? { oauthClientSecret: clientSecret } : {}),
-			authToken: accessToken,
-			...(nextRefreshToken ? { refreshToken: nextRefreshToken } : {})
-		});
+		const nextRefreshToken = String(
+			data.refresh_token || bodyRefreshToken || (sameClient ? savedCfg.refreshToken : '') || ''
+		);
+		await updateBeatKhanaConfig(
+			{
+				apiUrl,
+				oauthClientId: clientId,
+				...(clientSecret ? { oauthClientSecret: clientSecret } : {}),
+				authToken: accessToken,
+				...(nextRefreshToken ? { refreshToken: nextRefreshToken } : {})
+			},
+			{ clearClientSecret: !sameClient && !clientSecret }
+		);
 
 		return json({
 			accessToken,

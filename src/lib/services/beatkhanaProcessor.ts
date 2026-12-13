@@ -5,6 +5,7 @@ import {
 	normalizeAccuracy,
 	normDiscordName
 } from '$lib/format';
+import { createRollMatcher } from '$lib/shared/runtimeHelpers.mjs';
 import type {
 	DiscordRollEntry,
 	DiscordRollsLive,
@@ -15,6 +16,12 @@ import type {
 	PlayerSlot,
 	PoolMap
 } from '$lib/types';
+
+export interface PreResolvedBeatKhanaSides {
+	bkPicksBans?: any[];
+	side1Override?: string | null;
+	resolved?: ReturnType<typeof resolveMatchSides>;
+}
 
 export interface ReplayDetection {
 	isReplay: boolean;
@@ -99,11 +106,20 @@ function finiteOrder(val: unknown, fallback = 0): number {
 
 function extractUserObjsFromTeam(team: any): any[] {
 	const users: any[] = [];
-	if (team?.captain) users.push(team.captain);
+	const seen = new Set<string>();
+	const pushUser = (u: any) => {
+		if (!u || typeof u !== 'object') return;
+		const guid = u.guid ? String(u.guid) : '';
+		if (guid) {
+			if (seen.has(guid)) return;
+			seen.add(guid);
+		}
+		users.push(u);
+	};
+	if (team?.captain) pushUser(team.captain);
 	if (Array.isArray(team?.members)) {
 		for (const m of team.members) {
-			const u = m?.teamMember ?? m?.user ?? m;
-			if (u) users.push(u);
+			pushUser(m?.teamMember ?? m?.user ?? m);
 		}
 	}
 	return users;
@@ -148,10 +164,12 @@ function extractDiscordIdentityFromTeam(team: any): {
 
 function extractPlatformIdentity(user: any): {
 	id: string | null;
+	ssIds: string[];
+	blIds: string[];
 	allIds: string[];
 	source: 'scoresaber' | 'beatleader';
 } {
-	if (!user) return { id: null, allIds: [], source: 'scoresaber' };
+	if (!user) return { id: null, ssIds: [], blIds: [], allIds: [], source: 'scoresaber' };
 
 	const allIds = collectNumericIds(
 		user.scoresaberId,
@@ -172,22 +190,22 @@ function extractPlatformIdentity(user: any): {
 		user.ssOculusPCId,
 		user.ssQuestId
 	);
-	if (ssIds.length > 0) {
-		return { id: ssIds[0], allIds, source: 'scoresaber' };
-	}
-
-	// BeatLeader fallback
 	const blIds = collectNumericIds(
 		user.beatleaderId,
 		user.blSteamId,
 		user.blOculusPCId,
 		user.blQuestId
 	);
-	if (blIds.length > 0) {
-		return { id: blIds[0], allIds, source: 'beatleader' };
+	if (ssIds.length > 0) {
+		return { id: ssIds[0], ssIds, blIds, allIds, source: 'scoresaber' };
 	}
 
-	return { id: allIds[0] ?? null, allIds, source: 'scoresaber' };
+	// BeatLeader fallback
+	if (blIds.length > 0) {
+		return { id: blIds[0], ssIds, blIds, allIds, source: 'beatleader' };
+	}
+
+	return { id: allIds[0] ?? null, ssIds, blIds, allIds, source: 'scoresaber' };
 }
 
 function extractPlatformIdentityFromTeam(
@@ -247,7 +265,9 @@ function extractPlatformIdentityFromTeam(
 			primaryId = ident.id;
 			primarySource = ident.source;
 		} else if (primaryId && ident.allIds.includes(primaryId)) {
-			primarySource = ident.source;
+			if (ident.ssIds.includes(primaryId)) primarySource = 'scoresaber';
+			else if (ident.blIds.includes(primaryId)) primarySource = 'beatleader';
+			else primarySource = ident.source;
 		}
 		for (const cid of ident.allIds) {
 			if (!seenIds.has(cid)) {
@@ -276,8 +296,8 @@ export function emptyTelemetry() {
 	};
 }
 
-function slicePostClearPicksBans(rawPicksBans: readonly any[]): any[] {
-	if (!Array.isArray(rawPicksBans) || rawPicksBans.length === 0) return [];
+function slicePostClearPicksBans(rawPicksBans: readonly any[]): { entries: any[]; cleared: boolean } {
+	if (!Array.isArray(rawPicksBans) || rawPicksBans.length === 0) return { entries: [], cleared: false };
 	const sorted = [...rawPicksBans].sort((a, b) => finiteOrder(a?.flowOrder) - finiteOrder(b?.flowOrder));
 	let lastClearIdx = -1;
 	for (let i = 0; i < sorted.length; i++) {
@@ -286,7 +306,9 @@ function slicePostClearPicksBans(rawPicksBans: readonly any[]): any[] {
 			lastClearIdx = i;
 		}
 	}
-	return lastClearIdx >= 0 ? sorted.slice(lastClearIdx + 1) : sorted;
+	return lastClearIdx >= 0
+		? { entries: sorted.slice(lastClearIdx + 1), cleared: true }
+		: { entries: sorted, cleared: false };
 }
 
 /**
@@ -296,13 +318,16 @@ function slicePostClearPicksBans(rawPicksBans: readonly any[]): any[] {
 export function extractSide1TeamGuid(
 	match: any,
 	operations?: any,
-	preSlicedPicksBans?: readonly any[]
+	preSlicedPicksBans?: readonly any[],
+	wasCleared?: boolean
 ): string | null {
 	if (operations?.side1TeamGuid) return String(operations.side1TeamGuid);
 
-	const activePicksBans =
-		preSlicedPicksBans ??
-		slicePostClearPicksBans(Array.isArray(match?.picksBans) ? match.picksBans : []);
+	const sliced =
+		preSlicedPicksBans !== undefined
+			? { entries: preSlicedPicksBans, cleared: Boolean(wasCleared) }
+			: slicePostClearPicksBans(Array.isArray(match?.picksBans) ? match.picksBans : []);
+	const activePicksBans = sliced.entries;
 	let latestDecide: any = null;
 	for (let i = 0; i < activePicksBans.length; i++) {
 		const pb = activePicksBans[i];
@@ -318,6 +343,7 @@ export function extractSide1TeamGuid(
 		latestDecide?.actioner?.guid ??
 		null;
 	if (fromDecide) return String(fromDecide);
+	if (sliced.cleared) return null;
 
 	const direct = match?.side1TeamGuid ?? null;
 	return direct ? String(direct) : null;
@@ -510,6 +536,8 @@ function resolveScoreSlot(
 interface PreparedScore {
 	raw: any;
 	_epoch: number;
+	_sortEpoch: number;
+	_idx: number;
 	mapKey: string;
 }
 
@@ -519,22 +547,18 @@ function prepareMatchScores(rawScores: readonly any[]): {
 } {
 	const grouped = new Map<string, PreparedScore[]>();
 	let lastValidEpoch = 0;
-	let latestEpoch = -1;
+	let latestSortEpoch = -1;
 	let latestMapKey = '';
 
 	for (let idx = 0; idx < rawScores.length; idx++) {
 		const s = rawScores[idx];
 		const parsed = safeEpoch(s?.createdAt ?? s?.submittedAt, 0);
-		let _epoch: number;
-		if (parsed > 0) {
-			_epoch = parsed;
-			if (parsed > lastValidEpoch) lastValidEpoch = parsed;
-		} else {
-			_epoch = lastValidEpoch > 0 ? lastValidEpoch + idx + 1 : idx + 1;
-		}
+		if (parsed > lastValidEpoch) lastValidEpoch = parsed;
+		const _epoch = parsed > 0 ? parsed : 0;
+		const _sortEpoch = parsed > 0 ? parsed : lastValidEpoch > 0 ? lastValidEpoch + idx + 1 : 0;
 		const mapKey = String(s?.mapGuid || s?.mapHashIfNotMap || s?.mapHash || 'unknown');
-		if (_epoch >= latestEpoch) {
-			latestEpoch = _epoch;
+		if (_sortEpoch >= latestSortEpoch) {
+			latestSortEpoch = _sortEpoch;
 			latestMapKey = mapKey;
 		}
 		let arr = grouped.get(mapKey);
@@ -542,7 +566,7 @@ function prepareMatchScores(rawScores: readonly any[]): {
 			arr = [];
 			grouped.set(mapKey, arr);
 		}
-		arr.push({ raw: s, _epoch, mapKey });
+		arr.push({ raw: s, _epoch, _sortEpoch, _idx: idx, mapKey });
 	}
 	return { grouped, latestMapKey };
 }
@@ -596,49 +620,77 @@ function aggregateRoundBySlot(
 	};
 }
 
-export function groupScoreRounds(entries: any[], windowMs = 60_000): any[][] {
+function extractTeamSizeLimits(match: any): Map<string, number> | undefined {
+	if (!Array.isArray(match?.teams)) return undefined;
+	const limits = new Map<string, number>();
+	for (const t of match.teams) {
+		const guid = t?.teamGuid ?? t?.team?.guid;
+		if (!guid) continue;
+		const teamObj = t?.team ?? t;
+		const memberCount = Array.isArray(teamObj?.members) ? teamObj.members.length : 0;
+		if (teamObj?.isSolo === false && memberCount > 1) {
+			limits.set(String(guid), memberCount);
+		}
+	}
+	return limits.size > 0 ? limits : undefined;
+}
+
+export function groupScoreRounds(
+	entries: any[],
+	windowMs = 60_000,
+	teamSizeLimits?: Map<string, number>
+): any[][] {
 	if (entries.length === 0) return [];
 	let lastValid = 0;
 	const withEpoch = entries.map((entry, idx) => {
 		const raw = entry?.raw ?? entry;
-		const parsed =
-			typeof entry?._epoch === 'number' && Number.isFinite(entry._epoch) && entry._epoch > 0
-				? entry._epoch
-				: safeEpoch(raw?.createdAt ?? raw?.submittedAt, 0);
-		let ep: number;
-		if (parsed > 0) {
-			ep = parsed;
-			if (parsed > lastValid) lastValid = parsed;
-		} else {
-			ep = lastValid > 0 ? lastValid + idx + 1 : 0;
-		}
-		return { entry: raw, ep, idx };
+		const hasPrecomputed = typeof entry?._epoch === 'number' && Number.isFinite(entry._epoch);
+		const parsed = hasPrecomputed
+			? entry._epoch
+			: safeEpoch(raw?.createdAt ?? raw?.submittedAt, 0);
+		if (parsed > lastValid) lastValid = parsed;
+		const ep = parsed > 0 ? parsed : 0;
+		const sortEp =
+			typeof entry?._sortEpoch === 'number' && Number.isFinite(entry._sortEpoch)
+				? entry._sortEpoch
+				: parsed > 0
+					? parsed
+					: lastValid > 0
+						? lastValid + idx + 1
+						: 0;
+		const order = typeof entry?._idx === 'number' ? entry._idx : idx;
+		return { entry: raw, ep, sortEp, order };
 	});
-	withEpoch.sort((a, b) => a.ep - b.ep || a.idx - b.idx);
+	withEpoch.sort((a, b) => a.sortEp - b.sortEp || a.order - b.order);
 
 	const rounds: any[][] = [];
 	let currentRound: any[] = [];
 	let roundStartEp = 0;
-	const seenUsers = new Set<string>();
+	const seenCounts = new Map<string, number>();
 
 	for (const { entry, ep } of withEpoch) {
-		const userKey = String(
-			entry?.user?.guid ?? entry?.userGuid ?? entry?.teamGuid ?? entry?.team?.guid ?? ''
-		);
+		const explicitUserGuid = entry?.user?.guid ?? entry?.userGuid;
+		const teamGuid = entry?.teamGuid ?? entry?.team?.guid;
+		const userKey = String(explicitUserGuid ?? teamGuid ?? '');
+		const maxAllowed =
+			!explicitUserGuid && teamGuid && teamSizeLimits
+				? (teamSizeLimits.get(String(teamGuid)) ?? 1)
+				: 1;
+		const seenCount = userKey ? (seenCounts.get(userKey) ?? 0) : 0;
 		const startsNew =
 			currentRound.length === 0 ||
-			(userKey !== '' && seenUsers.has(userKey)) ||
+			(userKey !== '' && seenCount >= maxAllowed) ||
 			(ep > 0 && roundStartEp > 0 && Math.abs(ep - roundStartEp) > windowMs);
 
 		if (startsNew) {
 			currentRound = [entry];
 			rounds.push(currentRound);
 			roundStartEp = ep;
-			seenUsers.clear();
-			if (userKey) seenUsers.add(userKey);
+			seenCounts.clear();
+			if (userKey) seenCounts.set(userKey, 1);
 		} else {
 			currentRound.push(entry);
-			if (userKey) seenUsers.add(userKey);
+			if (userKey) seenCounts.set(userKey, seenCount + 1);
 		}
 	}
 	return rounds;
@@ -653,7 +705,8 @@ export function detectBeatKhanaReplay(
 	side1Override?: string | null,
 	swapSides = false,
 	preResolved?: ReturnType<typeof resolveMatchSides>,
-	prePrepared?: { grouped: Map<string, PreparedScore[]>; latestMapKey: string }
+	prePrepared?: { grouped: Map<string, PreparedScore[]>; latestMapKey: string },
+	preGroupedRounds?: Map<string, any[][]>
 ): ReplayDetection {
 	const none: ReplayDetection = {
 		isReplay: false,
@@ -676,7 +729,11 @@ export function detectBeatKhanaReplay(
 
 	const mapEntries = grouped.get(latestMapKey);
 	if (!mapEntries || mapEntries.length === 0) return none;
-	const rounds = groupScoreRounds(mapEntries);
+	let rounds = preGroupedRounds?.get(latestMapKey);
+	if (!rounds) {
+		rounds = groupScoreRounds(mapEntries, 60_000, extractTeamSizeLimits(match));
+		preGroupedRounds?.set(latestMapKey, rounds);
+	}
 	const latestRoundIdx = rounds.length - 1;
 	const latestRound = rounds[latestRoundIdx];
 	if (!latestRound || latestRound.length === 0) return none;
@@ -710,7 +767,9 @@ export function buildPlayedResultsFromBeatKhana(
 	side1Override?: string | null,
 	swapSides = false,
 	preResolved?: ReturnType<typeof resolveMatchSides>,
-	prePrepared?: { grouped: Map<string, PreparedScore[]>; latestMapKey: string }
+	prePrepared?: { grouped: Map<string, PreparedScore[]>; latestMapKey: string },
+	preGroupedRounds?: Map<string, any[][]>,
+	prePoolById?: Map<string, PoolMap>
 ): PlayedMapResult[] {
 	const rawScores: any[] = match?.results?.scores ?? match?.scores ?? [];
 	if (!Array.isArray(rawScores) || rawScores.length === 0) return [];
@@ -719,18 +778,23 @@ export function buildPlayedResultsFromBeatKhana(
 	const side1 = swapSides ? resolved.side2 : resolved.side1;
 	const side2 = swapSides ? resolved.side1 : resolved.side2;
 	const { grouped } = prePrepared ?? prepareMatchScores(rawScores);
+	const teamLimits = extractTeamSizeLimits(match);
 
-	const poolById = new Map<string, PoolMap>();
+	const poolById = prePoolById ?? new Map<string, PoolMap>();
 	const poolByHash = new Map<string, PoolMap>();
 	for (const m of poolMaps) {
-		poolById.set(m.id, m);
+		if (!prePoolById) poolById.set(m.id, m);
 		if (m.hash) poolByHash.set(m.hash.toLowerCase(), m);
 	}
 
 	const resultsWithEpoch: { epoch: number; idx: number; result: PlayedMapResult }[] = [];
 
 	for (const [mapKey, entries] of grouped.entries()) {
-		const rounds = groupScoreRounds(entries);
+		let rounds = preGroupedRounds?.get(mapKey);
+		if (!rounds) {
+			rounds = groupScoreRounds(entries, 60_000, teamLimits);
+			preGroupedRounds?.set(mapKey, rounds);
+		}
 		let countedRound: any[] | null = null;
 		for (let i = rounds.length - 1; i >= 0; i--) {
 			const r = rounds[i];
@@ -762,7 +826,12 @@ export function buildPlayedResultsFromBeatKhana(
 					: null;
 
 		const refEntry = p1Agg.lastEntry ?? p2Agg.lastEntry;
-		const roundEpoch = entries[entries.length - 1]?._epoch ?? resultsWithEpoch.length;
+		let roundEpoch = 0;
+		for (let i = 0; i < entries.length; i++) {
+			const ep = entries[i]?._epoch ?? 0;
+			if (ep > roundEpoch) roundEpoch = ep;
+		}
+		if (roundEpoch === 0) roundEpoch = resultsWithEpoch.length;
 
 		resultsWithEpoch.push({
 			epoch: roundEpoch,
@@ -852,74 +921,6 @@ function rollEntryKey(e: DiscordRollEntry): string {
 	return e.messageId || e.userId || `${e.username}:${e.value}:${e.timestampMs}`;
 }
 
-function resolveRollEntryForPlayer(
-	player: PlayerInfo,
-	fallbackSlot: PlayerSlot,
-	otherName: string,
-	entries: DiscordRollEntry[],
-	rolls: DiscordRollsLive,
-	usedKeys: Set<string>
-): DiscordRollEntry | null {
-	const available = entries.filter((e) => !usedKeys.has(rollEntryKey(e)));
-	if (available.length === 0) return null;
-
-	const ids = new Set(player.discordIds ?? []);
-	const pNameNorm = normDiscordName(player.name);
-	const pNameRaw = String(player.name || '').trim().toLowerCase();
-	const oNameNorm = normDiscordName(otherName);
-	const oNameRaw = String(otherName || '').trim().toLowerCase();
-	const allRawNames = [player.name, ...(player.discordNames ?? [])]
-		.map((n) => String(n ?? '').trim().toLowerCase())
-		.filter(Boolean);
-	const normNames = new Set(allRawNames.map(normDiscordName).filter(Boolean));
-	const rawNames = new Set(allRawNames);
-
-	const claim = (e: DiscordRollEntry): DiscordRollEntry => {
-		usedKeys.add(rollEntryKey(e));
-		return e;
-	};
-
-	for (const e of available) {
-		if (e.userId && ids.has(e.userId)) return claim(e);
-	}
-	for (const e of available) {
-		if (!e.assignedPlayerName) continue;
-		const aNorm = normDiscordName(e.assignedPlayerName);
-		const aRaw = e.assignedPlayerName.trim().toLowerCase();
-		if ((pNameNorm && aNorm === pNameNorm) || (!pNameNorm && pNameRaw && aRaw === pNameRaw)) {
-			return claim(e);
-		}
-	}
-	for (const e of available) {
-		const dRaw = String(e.displayName ?? '').trim().toLowerCase();
-		const uRaw = String(e.username ?? '').trim().toLowerCase();
-		const dNorm = normDiscordName(dRaw);
-		const uNorm = normDiscordName(uRaw);
-		if (
-			(dNorm && normNames.has(dNorm)) ||
-			(uNorm && normNames.has(uNorm)) ||
-			(!dNorm && dRaw && rawNames.has(dRaw)) ||
-			(!uNorm && uRaw && rawNames.has(uRaw))
-		) {
-			return claim(e);
-		}
-	}
-
-	const slotEntry = fallbackSlot === 'p1' ? rolls.p1Roll : rolls.p2Roll;
-	if (slotEntry && !usedKeys.has(rollEntryKey(slotEntry))) {
-		const aNorm = slotEntry.assignedPlayerName ? normDiscordName(slotEntry.assignedPlayerName) : '';
-		const aRaw = slotEntry.assignedPlayerName
-			? slotEntry.assignedPlayerName.trim().toLowerCase()
-			: '';
-		const assignedToOther =
-			Boolean(slotEntry.assignedPlayerName) &&
-			((Boolean(oNameNorm) && aNorm === oNameNorm) ||
-				(!oNameNorm && Boolean(oNameRaw) && aRaw === oNameRaw));
-		if (!assignedToOther) return claim(slotEntry);
-	}
-	return null;
-}
-
 export function resolveSideSelectRolls(
 	p1: PlayerInfo,
 	p2: PlayerInfo,
@@ -941,14 +942,74 @@ export function resolveSideSelectRolls(
 			rollWinnerChose: null
 		};
 	}
-	const entries: DiscordRollEntry[] = [];
-	if (rolls.p1Roll) entries.push(rolls.p1Roll);
-	if (rolls.p2Roll) entries.push(rolls.p2Roll);
-	if (Array.isArray(rolls.unmatched)) entries.push(...rolls.unmatched);
 
+	const entries: DiscordRollEntry[] = [];
+	const seenKeys = new Set<string>();
+	const pushUnique = (e: DiscordRollEntry | null | undefined) => {
+		if (!e) return;
+		const k = rollEntryKey(e);
+		if (!seenKeys.has(k)) {
+			seenKeys.add(k);
+			entries.push(e);
+		}
+	};
+	pushUnique(rolls.p1Roll);
+	pushUnique(rolls.p2Roll);
+	if (Array.isArray(rolls.unmatched)) {
+		for (const u of rolls.unmatched) pushUnique(u);
+	}
+
+	// Build unified manual assignment map from assignedPlayerName/assignedSlot hints so
+	// global priority (discordId > manual > exact name > substring > slot fallback) prevents P1-greedy stealing.
+	const manualHints = new Map<string, { slot: PlayerSlot; playerName: string | null }>();
+	for (const e of entries) {
+		if (!e.userId) continue;
+		if (e.assignedSlot === 'p1' || e.assignedSlot === 'p2' || e.assignedPlayerName) {
+			manualHints.set(e.userId, {
+				slot: e.assignedSlot ?? 'p1',
+				playerName: e.assignedPlayerName ?? null
+			});
+		}
+	}
+
+	const matchEntry = createRollMatcher(p1, p2, manualHints.size > 0 ? manualHints : null);
+	// Score entries by unified priority (note: discordId=3 beats manual=4 only if manual wasn't set by ID;
+	// here assignedPlayerName can come from name matching, so evaluate discordId first at priority 5,
+	// then explicit manual assignment at 4, then name matches at 2/1).
+	const p1Ids = new Set(p1.discordIds ?? []);
+	const p2Ids = new Set(p2.discordIds ?? []);
+	const ranked = entries
+		.map((e, idx) => {
+			const inP1 = Boolean(e.userId) && p1Ids.has(e.userId);
+			const inP2 = Boolean(e.userId) && p2Ids.has(e.userId);
+			if (inP1 && !inP2) return { e, slot: 'p1' as PlayerSlot, priority: 5, idx };
+			if (inP2 && !inP1) return { e, slot: 'p2' as PlayerSlot, priority: 5, idx };
+			const m = matchEntry(e);
+			if (m.slot === 'p1' || m.slot === 'p2') {
+				return { e, slot: m.slot as PlayerSlot, priority: m.priority, idx };
+			}
+			if (e === rolls.p1Roll && !e.assignedPlayerName) return { e, slot: 'p1' as PlayerSlot, priority: 0.5, idx };
+			if (e === rolls.p2Roll && !e.assignedPlayerName) return { e, slot: 'p2' as PlayerSlot, priority: 0.5, idx };
+			return { e, slot: null, priority: 0, idx };
+		})
+		.filter((x): x is { e: DiscordRollEntry; slot: PlayerSlot; priority: number; idx: number } => x.slot !== null)
+		.sort((a, b) => b.priority - a.priority || b.e.timestampMs - a.e.timestampMs || a.idx - b.idx);
+
+	let p1Entry: DiscordRollEntry | null = null;
+	let p2Entry: DiscordRollEntry | null = null;
 	const usedKeys = new Set<string>();
-	const p1Entry = resolveRollEntryForPlayer(p1, 'p1', p2.name, entries, rolls, usedKeys);
-	const p2Entry = resolveRollEntryForPlayer(p2, 'p2', p1.name, entries, rolls, usedKeys);
+	for (const item of ranked) {
+		const k = rollEntryKey(item.e);
+		if (usedKeys.has(k)) continue;
+		if (item.slot === 'p1' && !p1Entry) {
+			p1Entry = item.e;
+			usedKeys.add(k);
+		} else if (item.slot === 'p2' && !p2Entry) {
+			p2Entry = item.e;
+			usedKeys.add(k);
+		}
+	}
+
 	const p1Roll = p1Entry?.value ?? null;
 	const p2Roll = p2Entry?.value ?? null;
 
@@ -975,7 +1036,8 @@ export function resolveSideSelectRolls(
 export function applyBeatKhanaOverlayToState(
 	draft: OverlayState,
 	bkPayload: any,
-	discordRolls?: DiscordRollsLive | null
+	discordRolls?: DiscordRollsLive | null,
+	preResolved?: PreResolvedBeatKhanaSides
 ): { p1EnrichQuery: string | null; p2EnrichQuery: string | null } {
 	const match = bkPayload?.match ?? bkPayload?.detail?.match;
 	if (!match) return { p1EnrichQuery: null, p2EnrichQuery: null };
@@ -987,19 +1049,31 @@ export function applyBeatKhanaOverlayToState(
 	const bkNotice = bkPayload?.notice ?? bkPayload?.detail?.notice ?? null;
 	const bkSettings = bkPayload?.detail?.settings ?? bkPayload?.settings ?? match?.settings ?? null;
 	const configuredMaxReplays =
-		typeof bkSettings?.replaysPerMatch === 'number' && bkSettings.replaysPerMatch > 0
+		typeof bkSettings?.replaysPerMatch === 'number' &&
+		Number.isFinite(bkSettings.replaysPerMatch) &&
+		bkSettings.replaysPerMatch > 0
 			? Math.floor(bkSettings.replaysPerMatch)
-			: typeof match?.replaysPerMatch === 'number' && match.replaysPerMatch > 0
+			: typeof match?.replaysPerMatch === 'number' &&
+				  Number.isFinite(match.replaysPerMatch) &&
+				  match.replaysPerMatch > 0
 				? Math.floor(match.replaysPerMatch)
 				: null;
 
 	const rawPicksBans: any[] = Array.isArray(match.picksBans) ? match.picksBans : [];
-	const bkPicksBans = slicePostClearPicksBans(rawPicksBans);
-	const side1Override = extractSide1TeamGuid(match, operations, bkPicksBans);
+	const slicedPb = preResolved?.bkPicksBans
+		? { entries: preResolved.bkPicksBans, cleared: false }
+		: slicePostClearPicksBans(rawPicksBans);
+	const bkPicksBans = slicedPb.entries;
+	const side1Override =
+		preResolved?.side1Override !== undefined
+			? preResolved.side1Override
+			: bkPayload?._preResolved?.side1Override !== undefined
+				? bkPayload._preResolved.side1Override
+				: extractSide1TeamGuid(match, operations, bkPicksBans, slicedPb.cleared);
 	const incomingSide1Guid = side1Override ? String(side1Override) : null;
 	let decideTeamsCount = 0;
-	for (let i = 0; i < rawPicksBans.length; i++) {
-		const pb = rawPicksBans[i];
+	for (let i = 0; i < bkPicksBans.length; i++) {
+		const pb = bkPicksBans[i];
 		if (!pb?.isPending && String(pb?.actionType ?? '').toLowerCase() === 'decideteams') {
 			decideTeamsCount += 1;
 		}
@@ -1012,7 +1086,7 @@ export function applyBeatKhanaOverlayToState(
 		taPlayers: Array.isArray(taState?.players) ? taState.players : null
 	};
 
-	const resolved = resolveMatchSides(match, side1Override, sidesCtx);
+	const resolved = preResolved?.resolved ?? bkPayload?._preResolved?.resolved ?? resolveMatchSides(match, side1Override, sidesCtx);
 	const prevActiveMapId = draft.activeMapId;
 	const incomingMatchGuid = match?.guid ? String(match.guid) : null;
 	const isSameMatch =
@@ -1025,7 +1099,6 @@ export function applyBeatKhanaOverlayToState(
 		draft.draftFlow.bkSide1TeamGuid = incomingSide1Guid;
 		draft.draftFlow.bkDecideTeamsCount = decideTeamsCount;
 		draft.draftFlow.bkReplaySignature = null;
-		draft.draftFlow.bkTimeoutGuid = null;
 		draft.draftFlow.manualProtectsDone = false;
 		draft.draftFlow.awaitingMapPlay = false;
 		draft.draftFlow.history = [];
@@ -1042,16 +1115,30 @@ export function applyBeatKhanaOverlayToState(
 	}
 
 	const prevSide1Guid = draft.draftFlow.bkSide1TeamGuid ?? null;
-	const prevDecideCount = draft.draftFlow.bkDecideTeamsCount ?? 0;
+	const prevDecideCount = Math.min(draft.draftFlow.bkDecideTeamsCount ?? 0, decideTeamsCount);
 	const sideChanged = isSameMatch && incomingSide1Guid !== prevSide1Guid;
 	const decideAdded = isSameMatch && decideTeamsCount > prevDecideCount;
 
 	// When BeatKhana records a fresh Team 1 selection, clear any prior manual swap so Team 1 is always on the left (P1)
 	if ((sideChanged || decideAdded) && incomingSide1Guid) {
+		const wasSwapped = Boolean(draft.beatkhana.swapSides);
 		draft.beatkhana.swapSides = false;
+		if (wasSwapped) {
+			const flipSlot = (s: PlayerSlot | null): PlayerSlot | null =>
+				s === 'p1' ? 'p2' : s === 'p2' ? 'p1' : null;
+			for (const m of draft.maps) {
+				m.protectedBy = flipSlot(m.protectedBy);
+			}
+			for (const st of draft.draftFlow.steps) {
+				if (st.action === 'protect') st.actor = flipSlot(st.actor);
+			}
+		}
 		if (draft.draftFlow.presetId === 'beatkhana') {
 			draft.draftFlow.flipped = false;
 		}
+	}
+	if (isSameMatch && decideTeamsCount < (draft.draftFlow.bkDecideTeamsCount ?? 0)) {
+		draft.draftFlow.bkDecideTeamsCount = decideTeamsCount;
 	}
 
 	const swapSides = Boolean(draft.beatkhana.swapSides);
@@ -1073,8 +1160,8 @@ export function applyBeatKhanaOverlayToState(
 	} else if (match.bracket?.name) {
 		draft.roundName = String(match.bracket.name);
 	}
-	if (typeof match.maxScore === 'number' && match.maxScore > 0) {
-		draft.bestOf = match.maxScore * 2 - 1;
+	if (typeof match.maxScore === 'number' && Number.isFinite(match.maxScore) && match.maxScore > 0) {
+		draft.bestOf = Math.min(15, Math.max(1, Math.floor(match.maxScore) * 2 - 1));
 	}
 	const scheduledMs = parseMatchStartTimeMs(match?.scheduledTime ?? match?.startTime ?? null);
 	if (scheduledMs !== null) {
@@ -1093,12 +1180,18 @@ export function applyBeatKhanaOverlayToState(
 		const player = draft[slot];
 		const prevName = player.name;
 		const prevId = player.scoresaberId;
+		const prevPlatformSet = new Set(player.platformIds ?? []);
 		const team = side.team;
 		const nextName = getTeamDisplayName(team, isSameMatch ? prevName : fallbackName);
+		const idChanged =
+			side.platformId !== null &&
+			side.platformId !== prevId &&
+			!prevPlatformSet.has(side.platformId) &&
+			!side.platformIds.includes(prevId);
 		const changedPlayer =
 			!isSameMatch ||
 			nextName.toLowerCase() !== prevName.toLowerCase() ||
-			(side.platformId !== null && side.platformId !== prevId);
+			idChanged;
 
 		player.name = nextName;
 		const teamAvatar = getTeamAvatarUrl(team, '');
@@ -1106,20 +1199,27 @@ export function applyBeatKhanaOverlayToState(
 		else if (changedPlayer) player.avatarUrl = DEFAULT_FALLBACK_AVATAR;
 
 		player.country = getTeamCountry(team, changedPlayer ? 'XX' : player.country);
-		if (typeof team.seed === 'number') player.seed = team.seed;
-		else if (!isSameMatch) player.seed = defaultSeed;
+		if (typeof team.seed === 'number' && Number.isFinite(team.seed) && team.seed >= 0) {
+			player.seed = Math.floor(team.seed);
+		} else if (!isSameMatch) {
+			player.seed = defaultSeed;
+		}
 
-		if (side.points !== null) player.score = side.points;
-		else if (!isSameMatch) player.score = 0;
+		if (side.points !== null && Number.isFinite(side.points)) {
+			player.score = Math.min(99, Math.max(0, Math.floor(side.points)));
+		} else if (!isSameMatch) {
+			player.score = 0;
+		}
 
-		if (side.replaysRemaining !== null) {
-			player.replaysRemaining = side.replaysRemaining;
-			if (side.replaysUsed !== null) {
-				player.replaysMax = Math.max(1, side.replaysRemaining + side.replaysUsed);
+		if (side.replaysRemaining !== null && Number.isFinite(side.replaysRemaining)) {
+			const rem = Math.max(0, Math.floor(side.replaysRemaining));
+			player.replaysRemaining = rem;
+			if (side.replaysUsed !== null && Number.isFinite(side.replaysUsed)) {
+				player.replaysMax = Math.max(1, rem + Math.max(0, Math.floor(side.replaysUsed)));
 			} else if (configuredMaxReplays !== null) {
-				player.replaysMax = Math.max(configuredMaxReplays, side.replaysRemaining);
+				player.replaysMax = Math.max(configuredMaxReplays, rem);
 			} else {
-				player.replaysMax = Math.max(player.replaysMax || 1, side.replaysRemaining);
+				player.replaysMax = Math.max(player.replaysMax || 1, rem);
 			}
 		} else if (!isSameMatch) {
 			const fallbackMax = configuredMaxReplays ?? Math.max(1, player.replaysMax || 1);
@@ -1140,8 +1240,6 @@ export function applyBeatKhanaOverlayToState(
 		}
 
 		if (!changedPlayer) return null;
-		player.globalRank = 0;
-		player.countryRank = 0;
 		player.pp = 0;
 		draft.gameplay[slot === 'p1' ? 'p1Telemetry' : 'p2Telemetry'] = emptyTelemetry();
 		return side.platformId || nextName;
@@ -1165,6 +1263,7 @@ export function applyBeatKhanaOverlayToState(
 					p2Name: draft.p2.name,
 					p2Avatar: draft.p2.avatarUrl,
 					roundName: draft.roundName,
+					source: 'beatkhana',
 					...rollSummary
 				};
 			}
@@ -1222,7 +1321,15 @@ export function applyBeatKhanaOverlayToState(
 			if (mHash) latestProtectByHash.set(mHash, pb);
 		}
 		if (isPickAction(pb) || isBanAction(pb) || isTbAction(pb)) {
-			bkMapActions.push(pb);
+			const dedupKey = mGuid || mHash;
+			if (!dedupKey || !uniqueActionedMaps.has(dedupKey)) {
+				bkMapActions.push(pb);
+			} else {
+				const prevIdx = bkMapActions.findIndex(
+					(existing) => String(existing?.mapGuid ?? existing?.map?.guid ?? existing?.map?.hash ?? '').toUpperCase() === dedupKey.toUpperCase()
+				);
+				if (prevIdx >= 0) bkMapActions[prevIdx] = pb;
+			}
 			if (mGuid) {
 				latestMainByGuid.set(mGuid, pb);
 				uniqueActionedMaps.add(mGuid);
@@ -1365,6 +1472,8 @@ export function applyBeatKhanaOverlayToState(
 					draft.preview.mapId = newestTransition.mapId;
 				}
 				draft.draftFlow.awaitingMapPlay = newestTransition.kind === 'pick';
+			} else if (slicedPb.cleared && uniqueActionedMaps.size === 0) {
+				draft.draftFlow.awaitingMapPlay = false;
 			}
 		}
 
@@ -1393,9 +1502,17 @@ export function applyBeatKhanaOverlayToState(
 
 	const rawScores: any[] = match?.results?.scores ?? match?.scores ?? [];
 	const preparedScores = Array.isArray(rawScores) && rawScores.length > 0 ? prepareMatchScores(rawScores) : undefined;
+	const groupedRoundsCache = preparedScores ? new Map<string, any[][]>() : undefined;
 
 	// Replay & Per-Map Scores (pass pre-resolved sides, swapSides & preparedScores so we only parse/group once)
-	const replay = detectBeatKhanaReplay(match, side1Override, swapSides, resolved, preparedScores);
+	const replay = detectBeatKhanaReplay(
+		match,
+		side1Override,
+		swapSides,
+		resolved,
+		preparedScores,
+		groupedRoundsCache
+	);
 	draft.gameplay.isReplay = replay.isReplay;
 	draft.gameplay.replaySide = replay.replaySide;
 	draft.gameplay.toBeatAccuracy = replay.toBeatAccuracy;
@@ -1430,7 +1547,6 @@ export function applyBeatKhanaOverlayToState(
 		if (fullReplaySig !== prevSig && !isNoticeUpgrade) {
 			draft.draftFlow.bkReplaySignature = fullReplaySig;
 			const caller = replayCallerSlot === 'p1' ? draft.p1 : draft.p2;
-			const opponent = replayCallerSlot === 'p1' ? draft.p2 : draft.p1;
 			const replayMap =
 				(replay.mapKey ? mapById.get(replay.mapKey) : undefined) ??
 				(bkNotice?.mapGuid ? mapById.get(String(bkNotice.mapGuid)) : undefined) ??
@@ -1441,8 +1557,6 @@ export function applyBeatKhanaOverlayToState(
 				callerSlot: replayCallerSlot,
 				callerName: caller.name,
 				callerAvatar: caller.avatarUrl,
-				opponentName: opponent.name,
-				opponentAvatar: opponent.avatarUrl,
 				replaysRemaining: caller.replaysRemaining,
 				replaysMax: caller.replaysMax,
 				mapName: replayMap?.songName,
@@ -1463,7 +1577,15 @@ export function applyBeatKhanaOverlayToState(
 			}
 		}
 	} else if (!replay.isReplay && bkNotice?.kind !== 'replay') {
-		draft.draftFlow.bkReplaySignature = null;
+		const prevSig = draft.draftFlow.bkReplaySignature ?? null;
+		// Preserve a notice-only replay signature until scores for that map arrive (avoid double-firing on intermediate updates)
+		const isPendingNoticeSig = Boolean(prevSig && !/:r\d+$/.test(prevSig));
+		const latestMapHasScores = Boolean(
+			preparedScores?.latestMapKey && (preparedScores.grouped.get(preparedScores.latestMapKey)?.length ?? 0) > 0
+		);
+		if (!isPendingNoticeSig || latestMapHasScores) {
+			draft.draftFlow.bkReplaySignature = null;
+		}
 	}
 
 	// BeatKhana! Team Break / Timeout sync (technical breaks remain local-only without a timer)
@@ -1518,10 +1640,8 @@ export function applyBeatKhanaOverlayToState(
 				? parsedStartedMs
 				: parsedEndsAtMs - durationSeconds * 1000,
 			endsAtMs: parsedEndsAtMs,
-			source: 'beatkhana',
-			calledByName: bkTimeout.calledByName ? String(bkTimeout.calledByName) : null
+			source: 'beatkhana'
 		};
-		draft.draftFlow.bkTimeoutGuid = guid;
 	} else if (
 		(operations && 'timeout' in operations && !bkTimeout) ||
 		bkNotice?.kind === 'timeoutEnded' ||
@@ -1531,7 +1651,6 @@ export function applyBeatKhanaOverlayToState(
 			draft.breakTimeout.active = false;
 			draft.breakTimeout.guid = null;
 			draft.breakTimeout.endsAtMs = null;
-			draft.draftFlow.bkTimeoutGuid = null;
 		}
 	}
 
@@ -1541,7 +1660,9 @@ export function applyBeatKhanaOverlayToState(
 		side1Override,
 		swapSides,
 		resolved,
-		preparedScores
+		preparedScores,
+		groupedRoundsCache,
+		mapById
 	);
 	draft.mapEnd.history = playedResults;
 	for (const pm of draft.maps) {
@@ -1646,7 +1767,7 @@ export function parseRealtimeScore(raw: any): LivePlayerTelemetry {
 	if (explicitAcc !== undefined && (explicitAcc > 0 || chosenScore === 0)) {
 		accuracy = normalizeAccuracy(explicitAcc);
 	} else if (chosenMax > 0 && chosenScore > 0) {
-		accuracy = normalizeAccuracy((chosenScore / chosenMax) * 100);
+		accuracy = Math.min(100, Math.max(0, (chosenScore / chosenMax) * 100));
 	}
 
 	const tel: LivePlayerTelemetry = {
@@ -1707,12 +1828,18 @@ export function swapOverlaySides(d: OverlayState): void {
 		d.beatkhana.swapSides = !d.beatkhana.swapSides;
 	}
 	if (d.draftFlow.presetId === 'beatkhana') {
-		d.draftFlow.flipped = false;
 		for (const st of d.draftFlow.steps) {
 			st.actor = swapSlot(st.actor);
 		}
 	} else {
 		d.draftFlow.flipped = !d.draftFlow.flipped;
+	}
+	if (d.draftFlow.bkReplaySignature) {
+		if (d.draftFlow.bkReplaySignature.startsWith('p1:')) {
+			d.draftFlow.bkReplaySignature = `p2:${d.draftFlow.bkReplaySignature.slice(3)}`;
+		} else if (d.draftFlow.bkReplaySignature.startsWith('p2:')) {
+			d.draftFlow.bkReplaySignature = `p1:${d.draftFlow.bkReplaySignature.slice(3)}`;
+		}
 	}
 
 	d.draftFlow.history = d.draftFlow.history.map((h) => ({

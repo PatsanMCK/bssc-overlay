@@ -2,7 +2,11 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { fetchWithTimeout } from '$lib/server/jsonConfigStore.mjs';
 import { validateBeatKhanaApiUrl } from '$lib/server/security';
+import { createTtlLruCache } from '$lib/server/ttlLruCache';
 import { parseMatchStartTimeMs } from '$lib/services/beatkhanaProcessor';
+
+const hostPathPreference = new Map<string, 'tournament' | 'tournaments'>();
+const upcomingCache = createTtlLruCache<unknown>(32, 10_000);
 
 export const GET: RequestHandler = async ({ url, request, fetch }) => {
 	const slug = (url.searchParams.get('slug') ?? '').trim();
@@ -17,21 +21,33 @@ export const GET: RequestHandler = async ({ url, request, fetch }) => {
 		return json({ error: 'Missing tournament slug' }, { status: 400 });
 	}
 
+	const cacheKey = `${apiUrl}|${slug}|${bkAuth ? 'auth' : 'pub'}`;
+	const cached = upcomingCache.get(cacheKey);
+	if (cached) {
+		return json(cached);
+	}
+
 	try {
 		const headers = bkAuth ? { Authorization: bkAuth } : undefined;
+		const preferred = hostPathPreference.get(apiUrl) ?? 'tournament';
+		const fallback = preferred === 'tournament' ? 'tournaments' : 'tournament';
+
 		let res = await fetchWithTimeout(
-			`${apiUrl}/tournament/${encodeURIComponent(slug)}?matches=true`,
+			`${apiUrl}/${preferred}/${encodeURIComponent(slug)}?matches=true`,
 			{ headers, redirect: 'error' },
 			10_000,
 			fetch
 		);
 		if (res.status === 404) {
 			res = await fetchWithTimeout(
-				`${apiUrl}/tournaments/${encodeURIComponent(slug)}?matches=true`,
+				`${apiUrl}/${fallback}/${encodeURIComponent(slug)}?matches=true`,
 				{ headers, redirect: 'error' },
 				10_000,
 				fetch
 			);
+			if (res.ok) hostPathPreference.set(apiUrl, fallback);
+		} else if (res.ok) {
+			hostPathPreference.set(apiUrl, preferred);
 		}
 		if (!res.ok) {
 			return json({ error: `BeatKhana! API returned ${res.status}` }, { status: res.status });
@@ -57,17 +73,20 @@ export const GET: RequestHandler = async ({ url, request, fetch }) => {
 				const hasWinner = Boolean(m?.results?.winner || m?.results?.winnerGuid);
 				return hasTwoTeams && !hasWinner;
 			})
-			.sort((a, b) => {
-				const ta = parseMatchStartTimeMs(a.scheduledTime ?? a.startTime) ?? Number.MAX_SAFE_INTEGER;
-				const tb = parseMatchStartTimeMs(b.scheduledTime ?? b.startTime) ?? Number.MAX_SAFE_INTEGER;
-				return Math.abs(ta - now) - Math.abs(tb - now);
-			});
+			.map((m) => {
+				const t = parseMatchStartTimeMs(m.scheduledTime ?? m.startTime);
+				return { m, dist: t === null ? Number.MAX_SAFE_INTEGER : Math.abs(t - now) };
+			})
+			.sort((a, b) => a.dist - b.dist)
+			.map((x) => x.m);
 
-		return json({
+		const payload = {
 			tournamentName: data?.name ?? slug,
 			tournamentGuid: data?.guid ?? null,
 			upcoming: upcoming.slice(0, 8)
-		});
+		};
+		upcomingCache.set(cacheKey, payload);
+		return json(payload);
 	} catch (err) {
 		return json(
 			{ error: err instanceof Error ? err.message : 'Failed to fetch tournament matches' },

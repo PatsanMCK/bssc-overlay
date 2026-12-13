@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
-import { collectNumericIds } from '$lib/format';
+import { collectNumericIds, finiteNonNeg } from '$lib/format';
 import { fetchWithTimeout } from '$lib/server/jsonConfigStore.mjs';
+import { createTtlLruCache } from '$lib/server/ttlLruCache';
 import type { RequestHandler } from './$types';
 
 interface LookupPlayer {
@@ -10,8 +11,6 @@ interface LookupPlayer {
 	name: string;
 	avatarUrl: string;
 	country: string;
-	globalRank: number;
-	countryRank: number;
 	pp: number;
 }
 
@@ -23,11 +22,6 @@ function safeDecode(val: string): string {
 	}
 }
 
-function safeNum(raw: unknown): number {
-	const n = Number(raw);
-	return Number.isFinite(n) ? n : 0;
-}
-
 function toScoreSaberPlayer(p: any): LookupPlayer {
 	const idStr = String(p.id);
 	return {
@@ -37,9 +31,7 @@ function toScoreSaberPlayer(p: any): LookupPlayer {
 		name: String(p.name ?? ''),
 		avatarUrl: String(p.profilePicture ?? ''),
 		country: String(p.country || 'XX'),
-		globalRank: Math.floor(safeNum(p.rank)),
-		countryRank: Math.floor(safeNum(p.countryRank)),
-		pp: Math.round(safeNum(p.pp) * 100) / 100
+		pp: Math.round(finiteNonNeg(p.pp) * 100) / 100
 	};
 }
 
@@ -58,9 +50,7 @@ function toBeatLeaderPlayer(p: any): LookupPlayer {
 		name: String(p.name ?? ''),
 		avatarUrl: String(p.avatar ?? ''),
 		country: String(p.country || 'XX'),
-		globalRank: Math.floor(safeNum(p.rank)),
-		countryRank: Math.floor(safeNum(p.countryRank)),
-		pp: Math.round(safeNum(p.pp) * 100) / 100
+		pp: Math.round(finiteNonNeg(p.pp) * 100) / 100
 	};
 }
 
@@ -106,10 +96,11 @@ async function fetchScoreSaber(
 
 async function fetchBeatLeader(
 	cleaned: string,
-	fetcher: typeof fetch
+	fetcher: typeof fetch,
+	tryDirectAlias = true
 ): Promise<{ player: LookupPlayer; exact: boolean } | null> {
-	// Only hit direct /player/<id> endpoint for numeric IDs or safe non-traversal single-token aliases
-	if (isSafePathSegment(cleaned) && (/^\d{5,}$/.test(cleaned) || !/\s/.test(cleaned))) {
+	// Only hit direct /player/<id> endpoint for numeric IDs or explicit BeatLeader alias lookups
+	if (isSafePathSegment(cleaned) && (/^\d{5,}$/.test(cleaned) || (tryDirectAlias && !/\s/.test(cleaned)))) {
 		const directRes = await fetchWithTimeout(
 			`https://api.beatleader.com/player/${encodeURIComponent(cleaned)}?stats=false`,
 			{},
@@ -146,36 +137,7 @@ async function fetchBeatLeader(
 
 const PLAYER_CACHE_TTL_MS = 5 * 60 * 1000;
 const PLAYER_CACHE_MAX = 200;
-const playerCache = new Map<string, { player: LookupPlayer; expiresAt: number }>();
-const inFlight = new Map<string, Promise<LookupPlayer | null>>();
-
-function getCachedPlayer(key: string): LookupPlayer | null {
-	const hit = playerCache.get(key);
-	if (!hit) return null;
-	if (Date.now() > hit.expiresAt) {
-		playerCache.delete(key);
-		return null;
-	}
-	// True LRU recency bump
-	playerCache.delete(key);
-	playerCache.set(key, hit);
-	return hit.player;
-}
-
-function setCachedPlayer(key: string, player: LookupPlayer) {
-	if (playerCache.has(key)) playerCache.delete(key);
-	else if (playerCache.size >= PLAYER_CACHE_MAX) {
-		const now = Date.now();
-		for (const [k, v] of playerCache) {
-			if (now > v.expiresAt) playerCache.delete(k);
-		}
-		if (playerCache.size >= PLAYER_CACHE_MAX) {
-			const oldest = playerCache.keys().next().value;
-			if (oldest !== undefined) playerCache.delete(oldest);
-		}
-	}
-	playerCache.set(key, { player, expiresAt: Date.now() + PLAYER_CACHE_TTL_MS });
-}
+const playerCache = createTtlLruCache<LookupPlayer>(PLAYER_CACHE_MAX, PLAYER_CACHE_TTL_MS);
 
 export const GET: RequestHandler = async ({ params, fetch }) => {
 	// params.query is already decoded by SvelteKit; avoid double decodeURIComponent throwing URIError on '%'
@@ -197,46 +159,75 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 	}
 
 	const cacheKey = `${mode}:${cleaned.toLowerCase()}`;
-	const cached = getCachedPlayer(cacheKey);
+	const cached = playerCache.get(cacheKey);
 	if (cached) {
 		return json({ player: cached }, { headers: { 'Cache-Control': 'public, max-age=300' } });
 	}
 
 	try {
-		let pending = inFlight.get(cacheKey);
-		if (!pending) {
-			pending = (async () => {
-				if (mode === 'bl') {
-					const bl = await fetchBeatLeader(cleaned, fetch).catch(() => null);
-					if (bl) return bl.player;
-					const ss = await fetchScoreSaber(cleaned, fetch).catch(() => null);
-					return ss?.player ?? null;
+		const chosen = await playerCache.coalesce(cacheKey, async () => {
+			if (mode === 'bl') {
+				const blRes = await Promise.allSettled([fetchBeatLeader(cleaned, fetch, true)]);
+				if (blRes[0].status === 'fulfilled' && blRes[0].value) return blRes[0].value.player;
+				const ssRes = await Promise.allSettled([fetchScoreSaber(cleaned, fetch)]);
+				if (ssRes[0].status === 'fulfilled' && ssRes[0].value) return ssRes[0].value.player;
+				if (blRes[0].status === 'rejected' && ssRes[0].status === 'rejected') {
+					throw blRes[0].reason;
 				}
-				if (mode === 'ss') {
-					const ss = await fetchScoreSaber(cleaned, fetch).catch(() => null);
-					if (ss) return ss.player;
-					const bl = await fetchBeatLeader(cleaned, fetch).catch(() => null);
-					return bl?.player ?? null;
+				return null;
+			}
+			if (mode === 'ss') {
+				const ssRes = await Promise.allSettled([fetchScoreSaber(cleaned, fetch)]);
+				if (ssRes[0].status === 'fulfilled' && ssRes[0].value) return ssRes[0].value.player;
+				const blRes = await Promise.allSettled([fetchBeatLeader(cleaned, fetch, false)]);
+				if (blRes[0].status === 'fulfilled' && blRes[0].value) return blRes[0].value.player;
+				if (ssRes[0].status === 'rejected' && blRes[0].status === 'rejected') {
+					throw ssRes[0].reason;
 				}
-				const [ssRes, blRes] = await Promise.allSettled([
-					fetchScoreSaber(cleaned, fetch),
-					fetchBeatLeader(cleaned, fetch)
-				]);
-				if (ssRes.status === 'rejected' && blRes.status === 'rejected') {
-					throw ssRes.reason;
-				}
-				const ss = ssRes.status === 'fulfilled' ? ssRes.value : null;
-				const bl = blRes.status === 'fulfilled' ? blRes.value : null;
-				return ss?.exact ? ss.player : bl?.exact ? bl.player : ss?.player ?? bl?.player ?? null;
-			})().finally(() => {
-				inFlight.delete(cacheKey);
-			});
-			inFlight.set(cacheKey, pending);
-		}
+				return null;
+			}
 
-		const chosen = await pending;
+			// Fast path for numeric platform IDs: try ScoreSaber first so exact Steam/SS IDs never stall on BeatLeader
+			if (/^\d{10,}$/.test(cleaned)) {
+				const ssRes = await Promise.allSettled([fetchScoreSaber(cleaned, fetch)]);
+				if (ssRes[0].status === 'fulfilled' && ssRes[0].value?.exact) {
+					return ssRes[0].value.player;
+				}
+				const blRes = await Promise.allSettled([fetchBeatLeader(cleaned, fetch, false)]);
+				if (blRes[0].status === 'fulfilled' && blRes[0].value) return blRes[0].value.player;
+				if (ssRes[0].status === 'rejected' && blRes[0].status === 'rejected') {
+					throw ssRes[0].reason;
+				}
+				return null;
+			}
+
+			// Race ScoreSaber exact match so we don't block 7-14s on a slow BeatLeader search
+			const ssPromise = fetchScoreSaber(cleaned, fetch);
+			const blPromise = fetchBeatLeader(cleaned, fetch, false);
+			const fastExact = await new Promise<LookupPlayer | null>((resolve) => {
+				let settled = 0;
+				const done = () => {
+					if (++settled === 2) resolve(null);
+				};
+				ssPromise.then((res) => {
+					if (res?.exact) resolve(res.player);
+					else done();
+				}, done);
+				blPromise.then(done, done);
+			});
+			if (fastExact) return fastExact;
+
+			const [ssRes, blRes] = await Promise.allSettled([ssPromise, blPromise]);
+			if (ssRes.status === 'rejected' && blRes.status === 'rejected') {
+				throw ssRes.reason;
+			}
+			const ss = ssRes.status === 'fulfilled' ? ssRes.value : null;
+			const bl = blRes.status === 'fulfilled' ? blRes.value : null;
+			return ss?.exact ? ss.player : bl?.exact ? bl.player : ss?.player ?? bl?.player ?? null;
+		});
+
 		if (chosen) {
-			setCachedPlayer(cacheKey, chosen);
+			playerCache.set(cacheKey, chosen);
 			return json({ player: chosen }, { headers: { 'Cache-Control': 'public, max-age=300' } });
 		}
 

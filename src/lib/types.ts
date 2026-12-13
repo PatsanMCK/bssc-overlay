@@ -1,4 +1,4 @@
-import type { ReplayLightMode, ReplaySaberModel, ReplaySyncKind } from './replayOptions';
+import type { ReplaySaberModel, ReplaySyncKind } from './replayOptions';
 
 export type SceneId = 'waiting' | 'picksbans' | 'preview' | 'gameplay' | 'mapend' | 'matchend' | 'casters';
 
@@ -72,8 +72,6 @@ export interface DraftFlowState {
 	bkDecideTeamsCount?: number;
 	/** Signature of the latest BeatKhana! replay call so animations fire once per call */
 	bkReplaySignature?: string | null;
-	/** Active BeatKhana! timeout GUID currently mirrored into overlay state */
-	bkTimeoutGuid?: string | null;
 	/** Operator skipped remaining manual protects so the flow can jump to BeatKhana's current step */
 	manualProtectsDone?: boolean;
 	/** True after a map is picked; hides the next-step indicator on the overlay until "Map Played" is pressed */
@@ -93,6 +91,7 @@ export interface SideSelectEvent {
 	rollWinnerSlot?: PlayerSlot | null;
 	rollWinnerName?: string | null;
 	rollWinnerChose?: 'team1' | 'team2' | null;
+	source?: 'beatkhana' | 'manual';
 }
 
 export interface ReplayCallEvent {
@@ -100,8 +99,6 @@ export interface ReplayCallEvent {
 	callerSlot: PlayerSlot;
 	callerName: string;
 	callerAvatar: string;
-	opponentName: string;
-	opponentAvatar: string;
 	replaysRemaining: number;
 	replaysMax: number;
 	mapName?: string;
@@ -122,7 +119,6 @@ export interface BreakTimeoutState {
 	startedAtMs: number | null;
 	endsAtMs: number | null;
 	source: 'beatkhana' | 'manual';
-	calledByName?: string | null;
 }
 
 export interface PlayerInfo {
@@ -137,8 +133,6 @@ export interface PlayerInfo {
 	name: string;
 	avatarUrl: string;
 	country: string;
-	globalRank: number;
-	countryRank: number;
 	pp: number;
 	seed: number;
 	score: number;
@@ -279,7 +273,6 @@ export interface ReplayCompositorConfig {
 	syncKind: ReplaySyncKind;
 	waitSeconds: number;
 	saber: ReplaySaberModel;
-	lights: ReplayLightMode;
 	masterVolume: number;
 	hitsoundVolume: number;
 	disableGameUI: boolean;
@@ -327,7 +320,6 @@ export interface OverlayState {
 	p1: PlayerInfo;
 	p2: PlayerInfo;
 	poolName: string;
-	poolAuthor: string;
 	draftFlow: DraftFlowState;
 	maps: PoolMap[];
 	activeMapId: string | null;

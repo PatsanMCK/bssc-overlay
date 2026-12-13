@@ -70,6 +70,19 @@ export const SAMPLE_SPOTIFY_TRACK: SpotifyTrackInfo = {
 };
 
 const coverColorCache = new Map<string, string | null>();
+let accentCanvas: HTMLCanvasElement | null = null;
+let accentCtx: CanvasRenderingContext2D | null = null;
+
+function getAccentCanvasContext(): CanvasRenderingContext2D | null {
+	if (typeof document === 'undefined') return null;
+	if (!accentCanvas) {
+		accentCanvas = document.createElement('canvas');
+		accentCanvas.width = 24;
+		accentCanvas.height = 24;
+		accentCtx = accentCanvas.getContext('2d', { willReadFrequently: true });
+	}
+	return accentCtx;
+}
 
 function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
 	const rn = r / 255;
@@ -138,14 +151,12 @@ export async function extractCoverAccentColor(url: string): Promise<string | nul
 		img.onload = () => {
 			try {
 				const size = 24;
-				const canvas = document.createElement('canvas');
-				canvas.width = size;
-				canvas.height = size;
-				const ctx = canvas.getContext('2d', { willReadFrequently: true });
+				const ctx = getAccentCanvasContext();
 				if (!ctx) {
 					resolve(null);
 					return;
 				}
+				ctx.clearRect(0, 0, size, size);
 				ctx.drawImage(img, 0, 0, size, size);
 				const data = ctx.getImageData(0, 0, size, size).data;
 
@@ -202,12 +213,10 @@ export async function extractCoverAccentColor(url: string): Promise<string | nul
 		img.src = url;
 	});
 
-	if (resolved !== null) {
-		if (coverColorCache.size >= 64) {
-			const oldest = coverColorCache.keys().next().value;
-			if (oldest) coverColorCache.delete(oldest);
-		}
-		coverColorCache.set(url, resolved);
+	if (coverColorCache.size >= 64) {
+		const oldest = coverColorCache.keys().next().value;
+		if (oldest) coverColorCache.delete(oldest);
 	}
+	coverColorCache.set(url, resolved);
 	return resolved;
 }

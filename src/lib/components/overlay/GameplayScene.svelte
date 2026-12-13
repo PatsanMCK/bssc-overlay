@@ -8,9 +8,11 @@
 		formatScore,
 		normalizeAccuracy
 	} from '$lib/format';
+	import { computeTugOfWar, hasReplayToBeat } from '$lib/overlayLogic';
 	import type { DiscordCastersLive, LivePlayerTelemetry, OverlayState, PlayerInfo } from '$lib/types';
 	import CastersDock from './CastersDock.svelte';
 	import MatchHeader from './MatchHeader.svelte';
+	import SabaMark from './SabaMark.svelte';
 	import ReplayCompositor, {
 		type ReplayCompositorState,
 		type ReplayPlayer,
@@ -36,49 +38,57 @@
 	const TILE_HEIGHT = 720;
 	const TILE_GAP = 16;
 
-	// Native 1410x1080 render resolution per live replay inside ChroViewer,
-	// uniformly scaled by exact 2/3 into the two 940x720 stage frames.
-	const REPLAY_RENDER_WIDTH = 1410;
-	const REPLAY_RENDER_HEIGHT = 1080;
-	const COMPOSITOR_SCALE_X = TILE_WIDTH / REPLAY_RENDER_WIDTH;
-	const COMPOSITOR_SCALE_Y = TILE_HEIGHT / REPLAY_RENDER_HEIGHT;
-	const COMPOSITOR_P2_X = Math.round((TILE_WIDTH + TILE_GAP) / COMPOSITOR_SCALE_X); // 1434 exact
-	const COMPOSITOR_WIDTH = COMPOSITOR_P2_X + REPLAY_RENDER_WIDTH; // 2844 exact
-	const COMPOSITOR_HEIGHT = REPLAY_RENDER_HEIGHT; // 1080 exact
-	const REPLAY_RENDER_SETTINGS = {
+	// Native 1410x1080 supersampling per live replay inside ChroViewer on OBS,
+	// dropping to native 940x720 (1x) in Monitor Mode.
+	const renderWidth = $derived(monitorMode ? TILE_WIDTH : 1410);
+	const renderHeight = $derived(monitorMode ? TILE_HEIGHT : 1080);
+	const compositorScaleX = $derived(TILE_WIDTH / renderWidth);
+	const compositorScaleY = $derived(TILE_HEIGHT / renderHeight);
+	const compositorP2X = $derived(Math.round((TILE_WIDTH + TILE_GAP) / compositorScaleX));
+	const compositorWidth = $derived(compositorP2X + renderWidth);
+	const compositorHeight = $derived(renderHeight);
+	const replayRenderSettings = $derived({
 		renderScale: 1,
-		outputWidth: REPLAY_RENDER_WIDTH,
-		outputHeight: REPLAY_RENDER_HEIGHT,
+		outputWidth: renderWidth,
+		outputHeight: renderHeight,
 		useMapEnvironment: false,
 		preferReplayEnvironment: false,
 		overrideEnvironment: true,
 		environmentOverrideId: 'DefaultEnvironment',
 		staticLights: true
-	} as const;
+	});
 
 	let compositorReady = $state(false);
 	let compositorState = $state<ReplayCompositorState | null>(null);
 	let compositorScores = $state<ReplayPlayerScore[]>([]);
 
-	function toReplayScoreInput(tel: LivePlayerTelemetry): ReplayScore | null {
+	function toReplayScoreInput(tel: LivePlayerTelemetry | null | undefined): ReplayScore | null {
+		if (!tel) return null;
+		const score = tel.score ?? 0;
+		const accuracy = tel.accuracy ?? 0;
+		const combo = tel.combo ?? 0;
+		const notesMissed = tel.notesMissed ?? 0;
+		const badCuts = tel.badCuts ?? 0;
+		const wallHits = tel.wallHits ?? 0;
+		const bombHits = tel.bombHits ?? 0;
 		const hasData =
-			tel.score > 0 ||
-			tel.accuracy > 0 ||
-			tel.combo > 0 ||
-			tel.notesMissed > 0 ||
-			tel.badCuts > 0 ||
-			tel.wallHits > 0 ||
-			tel.bombHits > 0 ||
+			score > 0 ||
+			accuracy > 0 ||
+			combo > 0 ||
+			notesMissed > 0 ||
+			badCuts > 0 ||
+			wallHits > 0 ||
+			bombHits > 0 ||
 			tel.songPosition !== undefined;
 		if (!hasData) return null;
 		const out: ReplayScore = {
-			score: tel.score,
-			accuracy: Math.max(0, Math.min(1, tel.accuracy / 100)),
-			combo: tel.combo,
-			notesMissed: tel.notesMissed,
-			badCuts: tel.badCuts,
-			wallHits: tel.wallHits,
-			bombHits: tel.bombHits
+			score,
+			accuracy: Math.max(0, Math.min(1, accuracy / 100)),
+			combo,
+			notesMissed,
+			badCuts,
+			wallHits,
+			bombHits
 		};
 		if (tel.songPosition !== undefined) out.songPosition = tel.songPosition;
 		if (tel.scoreWithModifiers !== undefined) out.scoreWithModifiers = tel.scoreWithModifiers;
@@ -124,10 +134,8 @@
 				platformIds: p1Ids,
 				x: 0,
 				y: 0,
-				width: REPLAY_RENDER_WIDTH,
-				height: REPLAY_RENDER_HEIGHT,
-				settings: REPLAY_RENDER_SETTINGS,
-				score: toReplayScoreInput(overlay.gameplay.p1Telemetry)
+				width: renderWidth,
+				height: renderHeight
 			});
 		}
 		if (p2Ids.length > 0) {
@@ -135,15 +143,21 @@
 				id: 'p2',
 				playerId: p2Ids[0],
 				platformIds: p2Ids,
-				x: COMPOSITOR_P2_X,
+				x: compositorP2X,
 				y: 0,
-				width: REPLAY_RENDER_WIDTH,
-				height: REPLAY_RENDER_HEIGHT,
-				settings: REPLAY_RENDER_SETTINGS,
-				score: toReplayScoreInput(overlay.gameplay.p2Telemetry)
+				width: renderWidth,
+				height: renderHeight
 			});
 		}
 		return list;
+	});
+
+	const replayScoresById = $derived.by<Partial<Record<string, ReplayScore | null>>>(() => {
+		if (!compositorEnabled) return {};
+		return {
+			p1: toReplayScoreInput(overlay.gameplay.p1Telemetry),
+			p2: toReplayScoreInput(overlay.gameplay.p2Telemetry)
+		};
 	});
 
 	const hasP1Feed = $derived(compositorEnabled && p1Ids.length > 0);
@@ -242,14 +256,14 @@
 	);
 
 	const hasRealtimeTelemetry = $derived(
-		overlay.gameplay.p1Telemetry.score > 0 ||
-			overlay.gameplay.p1Telemetry.accuracy > 0 ||
-			overlay.gameplay.p1Telemetry.combo > 0 ||
-			overlay.gameplay.p1Telemetry.notesMissed > 0 ||
-			overlay.gameplay.p2Telemetry.score > 0 ||
-			overlay.gameplay.p2Telemetry.accuracy > 0 ||
-			overlay.gameplay.p2Telemetry.combo > 0 ||
-			overlay.gameplay.p2Telemetry.notesMissed > 0
+		(overlay.gameplay.p1Telemetry.score ?? 0) > 0 ||
+			(overlay.gameplay.p1Telemetry.accuracy ?? 0) > 0 ||
+			(overlay.gameplay.p1Telemetry.combo ?? 0) > 0 ||
+			(overlay.gameplay.p1Telemetry.notesMissed ?? 0) > 0 ||
+			(overlay.gameplay.p2Telemetry.score ?? 0) > 0 ||
+			(overlay.gameplay.p2Telemetry.accuracy ?? 0) > 0 ||
+			(overlay.gameplay.p2Telemetry.combo ?? 0) > 0 ||
+			(overlay.gameplay.p2Telemetry.notesMissed ?? 0) > 0
 	);
 
 	const isLiveMode = $derived(
@@ -263,27 +277,19 @@
 	const p2Tel = $derived(resolveTelemetry(SIM_P2_TEL, p2CompositorEntry, overlay.gameplay.p2Telemetry));
 
 	const p1TotalMisses = $derived(
-		p1Tel.notesMissed + p1Tel.badCuts + p1Tel.wallHits + p1Tel.bombHits
+		(p1Tel.notesMissed ?? 0) + (p1Tel.badCuts ?? 0) + (p1Tel.wallHits ?? 0) + (p1Tel.bombHits ?? 0)
 	);
 	const p2TotalMisses = $derived(
-		p2Tel.notesMissed + p2Tel.badCuts + p2Tel.wallHits + p2Tel.bombHits
+		(p2Tel.notesMissed ?? 0) + (p2Tel.badCuts ?? 0) + (p2Tel.wallHits ?? 0) + (p2Tel.bombHits ?? 0)
 	);
 
 	// Center-anchored expanding Tug-of-War (+/- 2.5% acc diff reaches full edge)
-	const TOW_MAX_DIFF = 2.5;
-	const towExtent = $derived.by(() => {
-		if (!isLiveMode || (p1Tel.accuracy === 0 && p2Tel.accuracy === 0)) return 0;
-		const diff = Math.abs(p1Tel.accuracy - p2Tel.accuracy);
-		if (diff <= 0) return 0;
-		const normalized = Math.min(1, diff / TOW_MAX_DIFF);
-		return Math.sqrt(normalized) * 50;
-	});
-
-	const accDiff = $derived(Math.abs(p1Tel.accuracy - p2Tel.accuracy));
-	const p1Leading = $derived(p1Tel.accuracy > p2Tel.accuracy);
-	const p2Leading = $derived(p2Tel.accuracy > p1Tel.accuracy);
-	const towP1Width = $derived(p1Leading ? towExtent : 0);
-	const towP2Width = $derived(p2Leading ? towExtent : 0);
+	const tow = $derived(computeTugOfWar(p1Tel.accuracy ?? 0, p2Tel.accuracy ?? 0, isLiveMode));
+	const accDiff = $derived(tow.diff);
+	const p1Leading = $derived(tow.leading === 'p1');
+	const p2Leading = $derived(tow.leading === 'p2');
+	const towP1Width = $derived(tow.p1Width);
+	const towP2Width = $derived(tow.p2Width);
 
 	const songDuration = $derived.by(() => {
 		if (
@@ -348,12 +354,13 @@
 			{#if replayPlayers.length > 0}
 				<div
 					class="compositor-layer"
-					style:width={`${COMPOSITOR_WIDTH}px`}
-					style:height={`${COMPOSITOR_HEIGHT}px`}
-					style:transform={`scale(${COMPOSITOR_SCALE_X}, ${COMPOSITOR_SCALE_Y})`}
+					style:width={`${compositorWidth}px`}
+					style:height={`${compositorHeight}px`}
+					style:transform={`scale(${compositorScaleX}, ${compositorScaleY})`}
 				>
 					<ReplayCompositor
 						players={replayPlayers}
+						scoresById={replayScoresById}
 						syncKind={replayCfg.syncKind}
 						waitSeconds={replayCfg.waitSeconds}
 						saber={replayCfg.saber}
@@ -362,14 +369,14 @@
 						hitsoundVolume={replayCfg.hitsoundVolume}
 						disableGameUI={replayCfg.disableGameUI}
 						hidePlatform={replayCfg.hidePlatform}
-						settings={REPLAY_RENDER_SETTINGS}
+						settings={replayRenderSettings}
 						backgroundColor="#000000"
 						waitingColor="rgba(255, 255, 255, 0.72)"
 						waitingText="Waiting for replay stream"
 						syncScores={true}
 						scoreRateHz={10}
-						width={COMPOSITOR_WIDTH}
-						height={COMPOSITOR_HEIGHT}
+						width={compositorWidth}
+						height={compositorHeight}
 						onready={(ready) => (compositorReady = ready)}
 						onstate={(nextState) => (compositorState = nextState)}
 						onscores={(nextScores) => (compositorScores = nextScores)}
@@ -396,7 +403,7 @@
 						<div class="pov-corner tl"></div>
 						<div class="pov-corner br"></div>
 						<div class="pov-placeholder">
-							<img src="/saba-mark-white.png" alt="" class="ghost-mark" />
+							<SabaMark variant="light" class="ghost-mark" />
 							<span class="placeholder-title display">
 								{overlay.gameplay.simulateLive
 									? 'Simulated POV Feed'
@@ -492,7 +499,7 @@
 				{#if side === 'right' && isLiveMode && leading && accDiff > 0}
 					<span class="lead-delta">+{formatAcc(accDiff)}%</span>
 				{/if}
-				{#if overlay.gameplay.isReplay && overlay.gameplay.replaySide === side && overlay.gameplay.toBeatAccuracy > 0}
+				{#if overlay.gameplay.isReplay && overlay.gameplay.replaySide === side && hasReplayToBeat(overlay.gameplay)}
 					<span class="to-beat">
 						To Beat: {formatAcc(overlay.gameplay.toBeatAccuracy)}% ({formatScore(overlay.gameplay.toBeatScore)})
 					</span>
@@ -521,7 +528,9 @@
 
 		{#if activeMap}
 			<div class="now-playing">
-				<img src={activeMap.coverUrl} alt={activeMap.songName} class="np-cover" />
+				{#if activeMap.coverUrl}
+					<img src={activeMap.coverUrl} alt={activeMap.songName} class="np-cover" />
+				{/if}
 				<div class="np-info">
 					<div class="np-title display">{activeMap.songName}</div>
 					<div class="np-sub">
@@ -792,7 +801,7 @@
 		text-align: center;
 	}
 
-	.ghost-mark {
+	:global(.ghost-mark) {
 		width: 96px;
 		height: auto;
 		opacity: 0.16;

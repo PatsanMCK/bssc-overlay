@@ -17,7 +17,13 @@
 </script>
 
 <img src={defaultSrc} {alt} class="saba-mark saba-mark-default {className}" />
-<img src={winterSrc} {alt} class="saba-mark saba-mark-winter {className}" />
+<img
+	src={winterSrc}
+	{alt}
+	loading="lazy"
+	decoding="async"
+	class="saba-mark saba-mark-winter {className}"
+/>
 
 <style>
 	.saba-mark-winter {

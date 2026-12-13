@@ -2,10 +2,16 @@
 	import { untrack } from 'svelte';
 	import { shouldShowCastersDock } from '$lib/casters';
 	import { formatAcc, formatDifficulty, formatDuration } from '$lib/format';
+	import {
+		computeFadeGain,
+		computePreviewTargetVolume,
+		shouldShowPreviewShowcase
+	} from '$lib/overlayLogic';
 	import { resolvePreviewFile } from '$lib/previewMedia';
 	import type { DiscordCastersLive, OverlayState, PlayerInfo, PreviewFileInfo } from '$lib/types';
 	import CastersDock from './CastersDock.svelte';
 	import SabaMark from './SabaMark.svelte';
+	import ScorePips from './ScorePips.svelte';
 
 	let {
 		state: overlay,
@@ -28,13 +34,15 @@
 	const showCasters = $derived(shouldShowCastersDock(castersLive, overlay.casters, 'preview'));
 
 	let videoEl = $state<HTMLVideoElement | null>(null);
+	let blurCanvasEl = $state<HTMLCanvasElement | null>(null);
 	let videoFailed = $state(false);
+	let videoEnded = $state(false);
+	let videoFrameReady = $state(false);
 	let autoplayMutedFallback = $state(false);
 	let pendingRestart = false;
 	let elapsedPlaybackSec = $state(0);
 
 	const winsNeeded = $derived(Math.ceil(overlay.bestOf / 2));
-	const pips = $derived(Array.from({ length: winsNeeded }, (_, i) => i));
 
 	// Accumulate active preview playback time only while video is playing and before showcase blur activates
 	$effect(() => {
@@ -68,6 +76,7 @@
 	let lastSig: string | null = null;
 	let lastRestartToken: number | null = null;
 	let lastMutedProp: boolean | null = null;
+	let lastVolEl: HTMLVideoElement | null = null;
 
 	// Split showcase keeps the video audible in the background but pulls it under the cards.
 	const VOLUME_RAMP_MS = 650;
@@ -79,6 +88,8 @@
 		if (sig !== lastSig) {
 			lastSig = sig;
 			videoFailed = false;
+			videoEnded = false;
+			videoFrameReady = false;
 			autoplayMutedFallback = false;
 			elapsedPlaybackSec = 0;
 		}
@@ -113,6 +124,7 @@
 		if (token !== lastRestartToken) {
 			lastRestartToken = token;
 			videoFailed = false;
+			videoEnded = false;
 			elapsedPlaybackSec = 0;
 			const el = untrack(() => videoEl);
 			const shouldPlay = untrack(() => overlay.preview.playing);
@@ -135,10 +147,16 @@
 		el.loop = overlay.preview.loop;
 		if (fadeOutMs > 0) return;
 
-		const base = Math.max(0, Math.min(1, overlay.preview.volume));
-		const target = isBlurredShowcase
-			? Math.min(base, Math.max(0, Math.min(1, overlay.preview.showcaseVolume)))
-			: base;
+		const target = computePreviewTargetVolume(
+			overlay.preview.volume,
+			overlay.preview.showcaseVolume,
+			isBlurredShowcase
+		);
+		if (el !== lastVolEl) {
+			lastVolEl = el;
+			el.volume = target;
+			return;
+		}
 		const from = el.volume;
 		if (Math.abs(target - from) < 0.005) {
 			el.volume = target;
@@ -163,21 +181,29 @@
 	$effect(() => {
 		const durationMs = fadeOutMs;
 		const el = untrack(() => videoEl);
-		if (!el || durationMs <= 0 || el.muted || el.volume <= 0) return;
+		const isMuted = monitorMode || overlay.preview.muted || autoplayMutedFallback;
+		if (!el || durationMs <= 0 || isMuted) return;
 		if (volumeRaf) {
 			cancelAnimationFrame(volumeRaf);
 			volumeRaf = 0;
 		}
 
-		const startVol = el.volume;
+		const fallbackVol = untrack(() =>
+			computePreviewTargetVolume(
+				overlay.preview.volume,
+				overlay.preview.showcaseVolume,
+				isBlurredShowcase
+			)
+		);
+		const startVol = el.volume > 0 ? el.volume : fallbackVol;
+		if (startVol <= 0) return;
 		const startedAt = performance.now();
 		let rafId = 0;
 
 		const step = (now: number) => {
-			const t = Math.min(1, Math.max(0, (now - startedAt) / durationMs));
-			const gain = (1 - t) * (1 - t);
+			const gain = computeFadeGain(now - startedAt, durationMs);
 			el.volume = Math.max(0, Math.min(1, startVol * gain));
-			if (t < 1) {
+			if (gain > 0) {
 				rafId = requestAnimationFrame(step);
 			} else {
 				el.volume = 0;
@@ -191,16 +217,16 @@
 		};
 	});
 
-	// Sync play/pause state only when videoEl, resolvedUrl, or playing flag changes
+	// Sync play/pause state only when videoEl, resolvedUrl, fadeOutMs, or playing flag changes
 	$effect(() => {
 		const el = videoEl;
 		const url = resolvedUrl;
-		const playing = overlay.preview.playing;
+		const canPlay = overlay.preview.playing && fadeOutMs === 0;
 		if (!el || !url) return;
 
-		if (playing) {
+		if (canPlay) {
 			if (el.paused) tryPlay(el);
-		} else if (!el.paused) {
+		} else if (!el.paused && fadeOutMs === 0) {
 			el.pause();
 		}
 	});
@@ -209,7 +235,7 @@
 		if (!pendingRestart || !videoEl) return;
 		pendingRestart = false;
 		videoEl.currentTime = 0;
-		if (overlay.preview.playing) tryPlay(videoEl);
+		if (overlay.preview.playing && fadeOutMs === 0) tryPlay(videoEl);
 	}
 
 	const blurDelay = $derived(
@@ -217,9 +243,45 @@
 	);
 
 	const isBlurredShowcase = $derived(
-		hasVideo &&
-			(overlay.preview.forceShowcase || (blurDelay > 0 && elapsedPlaybackSec >= blurDelay))
+		shouldShowPreviewShowcase({
+			hasVideo,
+			forceShowcase: overlay.preview.forceShowcase,
+			blurAfterSeconds: blurDelay,
+			elapsedSec: elapsedPlaybackSec,
+			ended: videoEnded
+		})
 	);
+
+	// Downscaled 480x270 canvas blur (~2fps) avoids running a 60fps 1080p GPU Gaussian blur on <video>
+	$effect(() => {
+		const active = isBlurredShowcase;
+		const frameReady = videoFrameReady;
+		const canvas = blurCanvasEl;
+		const el = untrack(() => videoEl);
+		if (!active || !frameReady || !canvas || !el || audioTail) return;
+
+		const ctx = canvas.getContext('2d');
+		if (!ctx) return;
+
+		const paint = () => {
+			if (el.readyState < 2) return;
+			try {
+				ctx.save();
+				ctx.filter = 'blur(6px) brightness(0.4) contrast(1.06)';
+				ctx.drawImage(el, -14, -8, 508, 286);
+				ctx.restore();
+			} catch {
+				// Ignore transient decode/draw errors
+			}
+		};
+
+		paint();
+		if (monitorMode) return;
+		const tick = setInterval(() => {
+			if (!el.paused && !el.ended) paint();
+		}, 500);
+		return () => clearInterval(tick);
+	});
 
 	const pickedByName = $derived.by(() => {
 		if (!selectedMap) return null;
@@ -243,15 +305,25 @@
 		<video
 			bind:this={videoEl}
 			class="preview-video"
-			class:blurred={isBlurredShowcase}
 			src={resolvedUrl}
-			preload="auto"
+			preload={monitorMode ? 'metadata' : 'auto'}
 			playsinline
 			loop={overlay.preview.loop}
 			muted={monitorMode || overlay.preview.muted || autoplayMutedFallback}
 			onloadedmetadata={handleLoadedMetadata}
+			onloadeddata={() => (videoFrameReady = true)}
+			onplay={() => (videoEnded = false)}
+			onended={() => (videoEnded = true)}
 			onerror={() => (videoFailed = true)}
 		></video>
+		<canvas
+			bind:this={blurCanvasEl}
+			width="480"
+			height="270"
+			class="preview-blur-canvas"
+			class:active={isBlurredShowcase && !audioTail}
+			aria-hidden="true"
+		></canvas>
 
 		{#if !audioTail}
 		<!-- Initial 0–20s Clean Preview Lower-Third, Bug & Commentary Plate -->
@@ -273,7 +345,9 @@
 
 			<div class="lower-third" class:hud-exiting={isBlurredShowcase}>
 				<div class="lt-cover">
-					<img src={selectedMap.coverUrl} alt={selectedMap.songName} />
+					{#if selectedMap.coverUrl}
+						<img src={selectedMap.coverUrl} alt={selectedMap.songName} />
+					{/if}
 				</div>
 				<div class="lt-body">
 					<div class="lt-top">
@@ -325,7 +399,9 @@
 
 						<div class="smap-main">
 							<div class="smap-cover">
-								<img src={selectedMap.coverUrl} alt={selectedMap.songName} />
+								{#if selectedMap.coverUrl}
+									<img src={selectedMap.coverUrl} alt={selectedMap.songName} />
+								{/if}
 							</div>
 							<div class="smap-titles">
 								<h1 class="smap-title display">{selectedMap.songName}</h1>
@@ -363,16 +439,24 @@
 				{#snippet pvpPlayer(slot: 'p1' | 'p2', player: PlayerInfo)}
 					<div class="pvp-player {slot}">
 						<div class="pvp-edge {slot}-edge"></div>
-						<div class="pvp-avatar"><img src={player.avatarUrl} alt={player.name} /></div>
+						<div class="pvp-avatar">
+							{#if player.avatarUrl}
+								<img src={player.avatarUrl} alt={player.name} />
+							{/if}
+						</div>
 						<div class="pvp-info">
 							<div class="pvp-name-row">
 								<span class="pvp-name display">{player.name}</span>
 								<span class="country-chip">{player.country}</span>
 							</div>
 							<div class="pvp-stats tabular"><span>Seed #{player.seed}</span></div>
-							<div class="pvp-pips">
-								{#each pips as idx}<span class="pip {slot}-pip" class:filled={idx < player.score}><img src="/saba-mark-white.png" alt="" class="pip-mark" /></span>{/each}
-							</div>
+							<ScorePips
+								{slot}
+								score={player.score}
+								{winsNeeded}
+								playerName={player.name}
+								fillDirection="ltr"
+							/>
 						</div>
 					</div>
 				{/snippet}
@@ -439,15 +523,22 @@
 		object-fit: cover;
 		display: block;
 		background: var(--bg-ground);
-		transition:
-			filter 1250ms cubic-bezier(0.22, 1, 0.36, 1),
-			transform 1250ms cubic-bezier(0.22, 1, 0.36, 1);
 	}
 
-	.preview-video.blurred {
-		will-change: filter, transform;
-		filter: blur(22px) brightness(0.4) contrast(1.06);
-		transform: scale(1.06);
+	.preview-blur-canvas {
+		position: absolute;
+		inset: 0;
+		width: 1920px;
+		height: 1080px;
+		opacity: 0;
+		pointer-events: none;
+		z-index: 1;
+		background: var(--bg-ground);
+		transition: opacity 900ms cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.preview-blur-canvas.active {
+		opacity: 1;
 	}
 
 	/* === INITIAL LOWER-THIRD === */
@@ -455,6 +546,7 @@
 		position: absolute;
 		top: 36px;
 		right: 44px;
+		z-index: 5;
 		display: flex;
 		align-items: stretch;
 		background: var(--bg-ground);
@@ -523,6 +615,7 @@
 	.lower-third {
 		position: absolute;
 		left: 48px;
+		z-index: 5;
 		bottom: 44px;
 		display: flex;
 		align-items: stretch;
@@ -642,7 +735,7 @@
 		align-items: center;
 		z-index: 10;
 		background: radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0.14) 0%, rgba(0, 0, 0, 0.52) 100%);
-		animation: showcaseScrimIn 850ms ease-out both;
+		animation: ovFadeIn 850ms ease-out both;
 	}
 
 	/* LEFT: MAP SHOWCASE */
@@ -947,43 +1040,6 @@
 		flex-wrap: wrap;
 	}
 
-	.pvp-pips {
-		display: flex;
-		align-items: flex-end;
-		gap: 8px;
-		margin-top: 4px;
-	}
-
-	.pip {
-		width: 24px;
-		height: 26px;
-		padding-bottom: 3px;
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		border-bottom: 3px solid rgba(255, 255, 255, 0.18);
-	}
-
-	.pip-mark {
-		width: 20px;
-		height: 20px;
-		object-fit: contain;
-		display: block;
-		opacity: 0.18;
-	}
-
-	.pip.filled .pip-mark {
-		opacity: 1;
-	}
-
-	.pip.p1-pip.filled {
-		border-bottom-color: var(--accent-p1);
-	}
-
-	.pip.p2-pip.filled {
-		border-bottom-color: var(--accent-p2);
-	}
-
 	.pvp-vs-bar {
 		display: flex;
 		align-items: center;
@@ -1054,15 +1110,6 @@
 			opacity: 0;
 			transform: translateX(-64px);
 			visibility: hidden;
-		}
-	}
-
-	@keyframes showcaseScrimIn {
-		from {
-			opacity: 0;
-		}
-		to {
-			opacity: 1;
 		}
 	}
 

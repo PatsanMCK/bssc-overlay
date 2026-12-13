@@ -193,9 +193,10 @@
 	.caster-card.speaking {
 		background: var(--bg-elevated);
 		border-color: #ffffff;
-		border-width: 3px;
 		transform: translate(-3px, -3px);
-		box-shadow: 6px 6px 0 #ffffff;
+		box-shadow:
+			inset 0 0 0 1px #ffffff,
+			6px 6px 0 #ffffff;
 	}
 
 	.card-edge {
@@ -222,18 +223,32 @@
 		border-bottom-color: #ffffff;
 	}
 
+	.avatar-box::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		background: rgba(0, 0, 0, 0.56);
+		pointer-events: none;
+		transition: opacity 180ms var(--ease-snap);
+	}
+
 	.avatar-box img {
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
 		display: block;
-		filter: grayscale(100%) brightness(0.42) contrast(0.95);
-		transition: filter 180ms var(--ease-snap);
+		opacity: 0.72;
+		transition: opacity 180ms var(--ease-snap);
+	}
+
+	.caster-card.speaking .avatar-box::after,
+	.caster-card.no-voice .avatar-box::after {
+		opacity: 0;
 	}
 
 	.caster-card.speaking .avatar-box img,
 	.caster-card.no-voice .avatar-box img {
-		filter: grayscale(0%) brightness(1) contrast(1);
+		opacity: 1;
 	}
 
 	.caster-card.no-voice {

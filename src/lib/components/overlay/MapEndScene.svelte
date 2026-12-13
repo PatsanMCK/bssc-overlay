@@ -81,7 +81,9 @@
 	<!-- Map Banner -->
 	<div class="map-banner" class:has-casters={showCasters}>
 		<div class="banner-cover">
-			<img src={res.coverUrl} alt={res.mapName} />
+			{#if res.coverUrl}
+				<img src={res.coverUrl} alt={res.mapName} />
+			{/if}
 		</div>
 		<div class="banner-info">
 			<div class="banner-tags">
@@ -110,7 +112,6 @@
 		slot: 'p1' | 'p2',
 		player: PlayerInfo,
 		stats: MapPlayerResult,
-		otherStats: MapPlayerResult,
 		isWinner: boolean,
 		isLoser: boolean
 	)}
@@ -127,7 +128,7 @@
 						{/if}
 					{/if}
 					<div class="player-id" class:right={isRight}>
-						{#if !isRight}
+						{#if !isRight && player.avatarUrl}
 							<img src={player.avatarUrl} alt={player.name} class="res-avatar" />
 						{/if}
 						<div class:right-text={isRight}>
@@ -136,7 +137,7 @@
 								{isRight ? `${player.country} / Seed #${player.seed}` : `Seed #${player.seed} / ${player.country}`}
 							</div>
 						</div>
-						{#if isRight}
+						{#if isRight && player.avatarUrl}
 							<img src={player.avatarUrl} alt={player.name} class="res-avatar" />
 						{/if}
 					</div>
@@ -205,7 +206,7 @@
 
 	<!-- Head-to-Head Result Arena -->
 	<main class="result-arena">
-		{@render resultCard('p1', overlay.p1, res.p1, res.p2, isP1Winner, isP2Winner)}
+		{@render resultCard('p1', overlay.p1, res.p1, isP1Winner, isP2Winner)}
 
 		<div class="margin-col">
 			<div class="margin-box">
@@ -215,7 +216,7 @@
 			</div>
 		</div>
 
-		{@render resultCard('p2', overlay.p2, res.p2, res.p1, isP2Winner, isP1Winner)}
+		{@render resultCard('p2', overlay.p2, res.p2, isP2Winner, isP1Winner)}
 	</main>
 
 	<!-- Bottom Series Map Strip -->
@@ -229,7 +230,9 @@
 					class:p1-win={item.winner === 'p1'}
 					class:p2-win={item.winner === 'p2'}
 				>
-					<img src={item.cover} alt={item.name} class="strip-cover" />
+					{#if item.cover}
+						<img src={item.cover} alt={item.name} class="strip-cover" />
+					{/if}
 					<div class="strip-info">
 						<div class="strip-name">{item.name}</div>
 						<div class="strip-score tabular">

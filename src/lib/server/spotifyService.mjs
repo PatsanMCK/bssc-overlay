@@ -5,7 +5,7 @@ import {
 	maskSecret,
 	parseRetryAfterSec,
 	readJsonConfigCached,
-	writeJsonConfigAtomic
+	updateJsonConfigAtomic
 } from './jsonConfigStore.mjs';
 
 const SPOTIFY_ACCOUNTS_URL = 'https://accounts.spotify.com';
@@ -22,6 +22,7 @@ function getRuntime() {
 			timer: null,
 			polling: null,
 			refreshPromise: null,
+			refreshPromiseGen: -1,
 			configGen: 0,
 			retryAfterUntilMs: 0,
 			oauthStates: new Map(),
@@ -31,6 +32,7 @@ function getRuntime() {
 			sceneActionTimer: null,
 			lastSceneActive: null,
 			latestAutoResume: true,
+			lastBroadcastLive: null,
 			live: {
 				configured: false,
 				connected: false,
@@ -72,10 +74,17 @@ async function writeSpotifyConfig(cfg, bumpGen = false) {
 }
 
 function broadcastLive(live) {
+	getRuntime().lastBroadcastLive = live;
 	const hub = globalThis.__bsscWsHub;
 	if (hub && typeof hub.broadcastSpotifyLive === 'function') {
 		hub.broadcastSpotifyLive(live);
 	}
+}
+
+function createSpotifyValidationError(message) {
+	const err = new Error(message);
+	err.status = 400;
+	return err;
 }
 
 function buildStatusSnapshot(cfg, overrides = {}) {
@@ -98,33 +107,47 @@ function buildStatusSnapshot(cfg, overrides = {}) {
 }
 
 export function suggestSpotifyRedirectUri(request, url) {
-	const xfProto = String(request?.headers?.get?.('x-forwarded-proto') || '')
-		.split(',')[0]
-		.trim()
-		.toLowerCase();
-	const xfHost = String(request?.headers?.get?.('x-forwarded-host') || '')
-		.split(',')[0]
-		.trim();
+	const xfProtoParts = String(request?.headers?.get?.('x-forwarded-proto') || '')
+		.split(',')
+		.map((s) => s.trim().toLowerCase())
+		.filter(Boolean);
+	const xfProto = xfProtoParts.length > 0 ? xfProtoParts[xfProtoParts.length - 1] : '';
+	const xfHostParts = String(request?.headers?.get?.('x-forwarded-host') || '')
+		.split(',')
+		.map((s) => s.trim())
+		.filter(Boolean);
+	const xfHost = xfHostParts.length > 0 ? xfHostParts[xfHostParts.length - 1] : '';
 	const hostHeader = String(request?.headers?.get?.('host') || '').trim();
 	const rawHost = xfHost || hostHeader || url?.host || '127.0.0.1:3000';
 	const proto = xfProto === 'https' || xfProto === 'http' ? xfProto : url?.protocol?.replace(':', '') || 'http';
 
 	// Spotify prohibits `localhost` redirect URIs and requires explicit loopback HTTP (`127.0.0.1`) or `https://` domains.
-	try {
-		const parsed = new URL(`${proto}://${rawHost}`);
-		const lowerHost = parsed.hostname.toLowerCase();
-		const isLoopback = lowerHost === 'localhost' || lowerHost === '127.0.0.1' || lowerHost === '[::1]' || lowerHost === '::1';
-		if (lowerHost === 'localhost') {
-			parsed.hostname = '127.0.0.1';
+	const buildCandidate = (candidateProto, candidateHost) => {
+		try {
+			const parsed = new URL(`${candidateProto}://${candidateHost}`);
+			const lowerHost = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+			const isLoopback = lowerHost === 'localhost' || lowerHost === '127.0.0.1' || lowerHost === '[::1]' || lowerHost === '::1';
+			if (lowerHost === 'localhost') {
+				parsed.hostname = '127.0.0.1';
+			}
+			parsed.username = '';
+			parsed.password = '';
+			parsed.protocol = isLoopback ? 'http:' : 'https:';
+			parsed.pathname = '/api/spotify/callback';
+			parsed.search = '';
+			parsed.hash = '';
+			const uri = parsed.toString();
+			return validateSpotifyRedirectUri(uri).ok ? uri : null;
+		} catch {
+			return null;
 		}
-		parsed.protocol = isLoopback ? 'http:' : 'https:';
-		parsed.pathname = '/api/spotify/callback';
-		parsed.search = '';
-		parsed.hash = '';
-		return parsed.toString();
-	} catch {
-		return 'http://127.0.0.1:3000/api/spotify/callback';
-	}
+	};
+
+	return (
+		buildCandidate(proto, rawHost) ||
+		(url?.host ? buildCandidate(url.protocol?.replace(':', '') || 'http', url.host) : null) ||
+		'http://127.0.0.1:3000/api/spotify/callback'
+	);
 }
 
 export function validateSpotifyRedirectUri(rawUri) {
@@ -146,7 +169,7 @@ export function validateSpotifyRedirectUri(rawUri) {
 		return { ok: false, error: 'Redirect URI must not contain a #fragment.' };
 	}
 
-	const host = parsed.hostname.toLowerCase();
+	const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
 	if (host === 'localhost') {
 		return {
 			ok: false,
@@ -189,47 +212,52 @@ export async function getSanitizedSpotifyConfig(suggestedRedirectUri = '') {
 }
 
 export async function updateSpotifyConfig(patch = {}) {
-	const { config: current } = await readSpotifyConfig();
 	const runtime = getRuntime();
-
 	const disconnect = Boolean(patch.disconnect);
 	const clearSecret = Boolean(patch.clearSecret);
 	const incomingSecret = typeof patch.clientSecret === 'string' ? patch.clientSecret.trim() : '';
 
-	const resolvedClientSecret = clearSecret
-		? ''
-		: incomingSecret || current.clientSecret;
+	let credentialsChanged = false;
+	const next = await updateJsonConfigAtomic(SPOTIFY_CONFIG_FILE, normalizeSpotifyConfig, (current) => {
+		const resolvedClientSecret = clearSecret
+			? ''
+			: incomingSecret || current.clientSecret;
 
-	const resolvedClientId =
-		typeof patch.clientId === 'string' ? patch.clientId.trim() : current.clientId;
-	let resolvedRedirectUri = current.redirectUri;
-	if (typeof patch.redirectUri === 'string') {
-		const candidate = patch.redirectUri.trim();
-		if (candidate) {
-			const uriCheck = validateSpotifyRedirectUri(candidate);
-			if (!uriCheck.ok) throw new Error(uriCheck.error);
-			resolvedRedirectUri = uriCheck.uri;
-		} else {
-			resolvedRedirectUri = '';
+		const resolvedClientId =
+			typeof patch.clientId === 'string' ? patch.clientId.trim() : current.clientId;
+		let resolvedRedirectUri = current.redirectUri;
+		if (typeof patch.redirectUri === 'string') {
+			const candidate = patch.redirectUri.trim();
+			if (candidate) {
+				const uriCheck = validateSpotifyRedirectUri(candidate);
+				if (!uriCheck.ok) throw createSpotifyValidationError(uriCheck.error);
+				resolvedRedirectUri = uriCheck.uri;
+			} else {
+				resolvedRedirectUri = '';
+			}
 		}
-	}
 
-	const next = {
-		enabled: typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled,
-		clientId: resolvedClientId,
-		clientSecret: resolvedClientSecret,
-		redirectUri: resolvedRedirectUri,
-		accessToken: disconnect || clearSecret ? '' : current.accessToken,
-		refreshToken: disconnect || clearSecret ? '' : current.refreshToken,
-		expiresAtMs: disconnect || clearSecret ? 0 : current.expiresAtMs,
-		accountName: disconnect || clearSecret ? '' : current.accountName,
-		grantedScopes: disconnect || clearSecret ? '' : current.grantedScopes
-	};
+		const appIdentityChanged =
+			(typeof patch.clientId === 'string' && resolvedClientId !== current.clientId) ||
+			(incomingSecret && incomingSecret !== current.clientSecret);
+		credentialsChanged = disconnect || clearSecret || appIdentityChanged;
 
-	await writeSpotifyConfig(next, true);
+		return {
+			enabled: typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled,
+			clientId: resolvedClientId,
+			clientSecret: resolvedClientSecret,
+			redirectUri: resolvedRedirectUri,
+			accessToken: credentialsChanged ? '' : current.accessToken,
+			refreshToken: credentialsChanged ? '' : current.refreshToken,
+			expiresAtMs: credentialsChanged ? 0 : current.expiresAtMs,
+			accountName: credentialsChanged ? '' : current.accountName,
+			grantedScopes: credentialsChanged ? '' : current.grantedScopes
+		};
+	});
+	runtime.configGen += 1;
 	runtime.retryAfterUntilMs = 0;
 
-	if (!next.enabled || disconnect || clearSecret) {
+	if (!next.enabled || credentialsChanged) {
 		runtime.autoPausedByOverlay = false;
 		if (runtime.sceneActionTimer) {
 			clearTimeout(runtime.sceneActionTimer);
@@ -273,11 +301,14 @@ export async function createSpotifyAuthStart(overrideRedirectUri = '') {
 	const candidateUri = String(overrideRedirectUri || config.redirectUri || '').trim();
 	const uriCheck = validateSpotifyRedirectUri(candidateUri);
 	if (!uriCheck.ok) {
-		throw new Error(uriCheck.error);
+		throw createSpotifyValidationError(uriCheck.error);
 	}
 
 	if (uriCheck.uri !== config.redirectUri) {
-		await writeSpotifyConfig({ ...config, redirectUri: uriCheck.uri });
+		await updateJsonConfigAtomic(SPOTIFY_CONFIG_FILE, normalizeSpotifyConfig, (cur) => ({
+			...cur,
+			redirectUri: uriCheck.uri
+		}));
 	}
 
 	const runtime = getRuntime();
@@ -361,24 +392,23 @@ async function completeAuthorizationCodeExchange(code, redirectUri) {
 	);
 
 	const accessToken = String(tokenData.access_token || '').trim();
-	const refreshToken = String(tokenData.refresh_token || config.refreshToken || '').trim();
+	const refreshToken = String(tokenData.refresh_token || '').trim();
 	const expiresInSec = Number(tokenData.expires_in || 3600);
 	const expiresAtMs = Date.now() + Math.max(60, expiresInSec) * 1000;
-	const accountName = (await fetchAccountProfile(accessToken)) || config.accountName || '';
-	const grantedScopes = String(tokenData.scope || config.grantedScopes || SPOTIFY_SCOPES).trim();
+	const accountName = (await fetchAccountProfile(accessToken)) || '';
+	const grantedScopes = String(tokenData.scope || SPOTIFY_SCOPES).trim();
 
-	const next = {
-		...config,
+	const next = await updateJsonConfigAtomic(SPOTIFY_CONFIG_FILE, normalizeSpotifyConfig, (cur) => ({
+		...cur,
 		enabled: true,
 		redirectUri,
 		accessToken,
-		refreshToken,
+		refreshToken: refreshToken || (cur.clientId === config.clientId ? cur.refreshToken : ''),
 		expiresAtMs,
-		accountName,
+		accountName: accountName || cur.accountName || '',
 		grantedScopes
-	};
-
-	await writeSpotifyConfig(next, true);
+	}));
+	getRuntime().configGen += 1;
 	getRuntime().retryAfterUntilMs = 0;
 	await pollSpotifyNow(true);
 	return next;
@@ -438,7 +468,7 @@ export async function exchangeSpotifyManualCode(rawInput, overrideRedirectUri = 
 	const candidateUri = String(overrideRedirectUri || config.redirectUri || '').trim();
 	const uriCheck = validateSpotifyRedirectUri(candidateUri);
 	if (!uriCheck.ok) {
-		throw new Error(uriCheck.error);
+		throw createSpotifyValidationError(uriCheck.error);
 	}
 
 	return completeAuthorizationCodeExchange(code, uriCheck.uri);
@@ -452,11 +482,11 @@ async function ensureFreshAccessToken(config, expectedGen) {
 		throw new Error('Spotify account not connected yet.');
 	}
 	const runtime = getRuntime();
-	if (runtime.refreshPromise) {
+	if (runtime.refreshPromise && runtime.refreshPromiseGen === expectedGen) {
 		return runtime.refreshPromise;
 	}
 
-	runtime.refreshPromise = (async () => {
+	const promise = (async () => {
 		try {
 			const tokenData = await exchangeToken(
 				{
@@ -467,34 +497,49 @@ async function ensureFreshAccessToken(config, expectedGen) {
 				config.clientSecret
 			);
 
-			const updated = {
+			const nextAccess = String(tokenData.access_token || '').trim();
+			const nextRefresh = String(tokenData.refresh_token || config.refreshToken).trim();
+			const nextExpiresAtMs = Date.now() + Math.max(60, Number(tokenData.expires_in || 3600)) * 1000;
+			const nextScopes = String(tokenData.scope || config.grantedScopes || '').trim();
+
+			let updated = {
 				...config,
-				accessToken: String(tokenData.access_token || '').trim(),
-				refreshToken: String(tokenData.refresh_token || config.refreshToken).trim(),
-				expiresAtMs: Date.now() + Math.max(60, Number(tokenData.expires_in || 3600)) * 1000,
-				grantedScopes: String(tokenData.scope || config.grantedScopes || '').trim()
+				accessToken: nextAccess,
+				refreshToken: nextRefresh,
+				expiresAtMs: nextExpiresAtMs,
+				grantedScopes: nextScopes
 			};
 			if (runtime.configGen === expectedGen) {
-				await writeSpotifyConfig(updated);
+				updated = await updateJsonConfigAtomic(SPOTIFY_CONFIG_FILE, normalizeSpotifyConfig, (cur) => ({
+					...cur,
+					accessToken: nextAccess,
+					refreshToken: nextRefresh,
+					expiresAtMs: nextExpiresAtMs,
+					grantedScopes: nextScopes
+				}));
 			}
 			return updated;
 		} catch (err) {
 			if (err?.oauthError === 'invalid_grant' && runtime.configGen === expectedGen) {
-				const cleared = {
-					...config,
+				await updateJsonConfigAtomic(SPOTIFY_CONFIG_FILE, normalizeSpotifyConfig, (cur) => ({
+					...cur,
 					accessToken: '',
 					refreshToken: '',
 					expiresAtMs: 0
-				};
-				await writeSpotifyConfig(cleared);
+				}));
 			}
 			throw err;
 		}
 	})().finally(() => {
-		runtime.refreshPromise = null;
+		if (runtime.refreshPromise === promise) {
+			runtime.refreshPromise = null;
+			runtime.refreshPromiseGen = -1;
+		}
 	});
 
-	return runtime.refreshPromise;
+	runtime.refreshPromise = promise;
+	runtime.refreshPromiseGen = expectedGen;
+	return promise;
 }
 
 function mapCurrentlyPlayingTrack(data) {
@@ -597,7 +642,8 @@ export async function pollSpotifyNow(force = false) {
 			if (runtime.configGen !== gen) return runtime.live;
 			const next = buildStatusSnapshot(cfg, patch);
 			runtime.live = next;
-			if (shouldBroadcast(prev, next, force)) broadcastLive(next);
+			const refLive = runtime.lastBroadcastLive || prev;
+			if (shouldBroadcast(refLive, next, force)) broadcastLive(next);
 			return next;
 		};
 
@@ -609,7 +655,8 @@ export async function pollSpotifyNow(force = false) {
 			if (!force && prev.status === 'unauthenticated' && prev.enabled === config.enabled) return prev;
 			return commit(config, { status: 'unauthenticated', track: null });
 		}
-		if (!force && Date.now() < runtime.retryAfterUntilMs) return runtime.live;
+		if (Date.now() < runtime.retryAfterUntilMs && !force) return runtime.live;
+		if (Date.now() < runtime.retryAfterUntilMs && force && prev.status === 'error') return runtime.live;
 
 		try {
 			const { res, activeCfg } = await spotifyFetchWithRefresh(
@@ -749,7 +796,7 @@ export function handleOverlayStateForSpotify(nextState, prevState) {
 	const runtime = getRuntime();
 	runtime.latestAutoResume = spotifySettings?.autoResumeOnActiveScene !== false;
 
-	if (prevState && prevState.scene === nextState.scene && wasActive === isNowActive) {
+	if (prevState && wasActive === isNowActive) {
 		return;
 	}
 	// On initial server hydration (prevState === null), just record activity without mutating playback
@@ -795,7 +842,13 @@ export function handleOverlayStateForSpotify(nextState, prevState) {
 							if (resumed.ok) {
 								runtime.autoPausedByOverlay = false;
 								setTimeout(() => pollSpotifyNow(true).catch(() => {}), 350);
+							} else {
+								runtime.autoPausedByOverlay = true;
+								runtime.autoPausedAtMs = Date.now();
 							}
+						} else {
+							runtime.autoPausedByOverlay = true;
+							runtime.autoPausedAtMs = Date.now();
 						}
 						return;
 					}

@@ -2,11 +2,10 @@
 	import type {
 		ReplayLightMode,
 		ReplaySaberModel,
-		ReplaySyncKind,
-		ReplayTrailStyle
+		ReplaySyncKind
 	} from '$lib/replayOptions';
 
-	export type { ReplayLightMode, ReplaySaberModel, ReplaySyncKind, ReplayTrailStyle };
+	export type { ReplayLightMode, ReplaySaberModel, ReplaySyncKind };
 	export type ReplayPlayerStatus = "connecting" | "waiting" | "loading" | "buffering" | "watching" | "paused" | "reconnecting" | "error";
 
 	export interface ReplayPosition { x: number; y: number; width: number; height: number; }
@@ -89,6 +88,7 @@
 		waitingColor?: string;
 		waitingText?: string;
 		settings?: ReplayViewerSettings;
+		scoresById?: Partial<Record<string, ReplayScore | null>>;
 		syncScores?: boolean;
 		scoreRateHz?: number;
 		width?: number;
@@ -116,6 +116,7 @@
 		waitingColor = "rgba(255,255,255,.72)",
 		waitingText = "Waiting for replay stream",
 		settings = {},
+		scoresById,
 		syncScores = true,
 		scoreRateHz = 0,
 		width,
@@ -129,6 +130,8 @@
 	const src = `${viewerOrigin}/?multiview=true&hideUI=true&isolatedSettings=true&qualityPreset=broadcast&maxFps=60&renderScale=1`;
 	let frame = $state<HTMLIFrameElement>();
 	let ready = $state(false);
+	let lastSrc = "";
+	let lastReadyAt = 0;
 	let signature = "";
 	let layoutSignature = "";
 	let configTimer: ReturnType<typeof setTimeout> | undefined;
@@ -180,12 +183,20 @@
 		}
 		return out;
 	});
-	const configs = $derived(
-		layoutConfigs.map((cfg) => {
-			const srcPlayer = players.find((p) => (p.id || String(p.playerId ?? "").trim()) === cfg.id);
-			return { ...cfg, score: syncScores ? (srcPlayer?.score ?? null) : null };
-		})
-	);
+	const configs = $derived.by(() => {
+		const inlineById = new Map<string, ReplayScore | null>();
+		if (syncScores) {
+			for (let i = 0; i < players.length; i++) {
+				const p = players[i];
+				const id = p.id || String(p.playerId ?? "").trim();
+				if (id && !inlineById.has(id)) inlineById.set(id, p.score ?? null);
+			}
+		}
+		return layoutConfigs.map((cfg) => ({
+			...cfg,
+			score: syncScores ? (scoresById?.[cfg.id] ?? inlineById.get(cfg.id) ?? null) : null
+		}));
+	});
 	const outputWidth = $derived(Math.max(1, finite(width, Math.max(1, ...layoutConfigs.map((player) => player.x + player.width)))));
 	const outputHeight = $derived(Math.max(1, finite(height, Math.max(1, ...layoutConfigs.map((player) => player.y + player.height)))));
 	const message = $derived({
@@ -226,10 +237,10 @@
 		let layout = `${msg.scores.rateHz}`;
 		let scorePart = "";
 		for (const p of msg.players) {
-			layout += `|${p.id}:${p.playerId}:${p.platformIds.join(",")}:${p.x},${p.y},${p.width},${p.height}:${p.visible ? 1 : 0}:${p.masterVolume}:${p.hitsoundVolume}:${p.disableGameUI ? 1 : 0}:${p.hidePlatform ? 1 : 0}:${p.lights}:${p.settings.saberModel}:${p.settings.compositorSyncType}:${p.settings.compositorWaitSeconds}:${p.settings.renderScale ?? ""}:${p.settings.outputWidth ?? ""}:${p.settings.outputHeight ?? ""}:${p.settings.overrideEnvironment ? 1 : 0}:${p.settings.environmentOverrideId ?? ""}:${p.settings.staticLights ? 1 : 0}`;
+			layout += `|${p.id}:${p.playerId}:${p.platformIds.join(",")}:${p.x},${p.y},${p.width},${p.height}:${p.visible ? 1 : 0}:${p.masterVolume}:${p.hitsoundVolume}:${p.disableGameUI ? 1 : 0}:${p.hidePlatform ? 1 : 0}:${p.lights}:${p.backgroundColor}:${p.waitingColor}:${p.waitingText}:${p.settings.saberModel}:${p.settings.compositorSyncType}:${p.settings.compositorWaitSeconds}:${p.settings.renderScale ?? ""}:${p.settings.outputWidth ?? ""}:${p.settings.outputHeight ?? ""}:${p.settings.useMapEnvironment ? 1 : 0}:${p.settings.preferReplayEnvironment ? 1 : 0}:${p.settings.overrideEnvironment ? 1 : 0}:${p.settings.environmentOverrideId ?? ""}:${p.settings.staticLights ? 1 : 0}`;
 			const sc = p.score;
 			scorePart += sc
-				? `|${sc.songPosition ?? ""},${sc.score ?? ""},${sc.scoreWithModifiers ?? ""},${sc.accuracy ?? ""},${sc.combo ?? ""},${sc.notesMissed ?? ""},${sc.badCuts ?? ""},${sc.wallHits ?? ""},${sc.bombHits ?? ""}`
+				? `|${sc.songPosition ?? ""},${sc.score ?? ""},${sc.scoreWithModifiers ?? ""},${sc.maxScore ?? ""},${sc.maxScoreWithModifiers ?? ""},${sc.accuracy ?? ""},${sc.combo ?? ""},${sc.maxCombo ?? ""},${sc.notesMissed ?? ""},${sc.badCuts ?? ""},${sc.wallHits ?? ""},${sc.bombHits ?? ""},${sc.playerHealth ?? ""}`
 				: "|_";
 		}
 		return { layout, full: `${layout}#${scorePart}` };
@@ -295,6 +306,7 @@
 		if (event.origin !== viewerOrigin || event.source !== frame?.contentWindow || !isRecord(event.data) || event.data.version !== 1) return;
 		const data = event.data;
 		if (data.type === "beatkhana:multiview-ready") {
+			lastReadyAt = performance.now();
 			ready = true;
 			send(true);
 			onready?.(true);
@@ -318,6 +330,15 @@
 	});
 
 	$effect(() => {
+		if (src !== lastSrc) {
+			lastSrc = src;
+			ready = false;
+			signature = "";
+			layoutSignature = "";
+		}
+	});
+
+	$effect(() => {
 		message;
 		ready;
 		untrack(() => send());
@@ -325,7 +346,7 @@
 </script>
 
 <div class="replay-compositor" style:width={`${outputWidth}px`} style:height={`${outputHeight}px`} style:background={backgroundColor}>
-	<iframe bind:this={frame} title="Synchronized replay compositor" {src} onload={() => { ready = false; signature = ""; layoutSignature = ""; }} allow="autoplay; fullscreen"></iframe>
+	<iframe bind:this={frame} title="Synchronized replay compositor" {src} onload={() => { if (!ready || performance.now() - lastReadyAt > 1500) { ready = false; signature = ""; layoutSignature = ""; } }} allow="autoplay; fullscreen"></iframe>
 </div>
 
 <style>

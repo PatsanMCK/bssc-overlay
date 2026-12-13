@@ -75,14 +75,8 @@
 		border: 2px solid rgba(255, 255, 255, 0.34);
 		display: flex;
 		flex-direction: column;
-		overflow: hidden;
-		transition: border-color 160ms var(--ease-snap);
-	}
-
-	.casters-dock.variant-bay,
-	.casters-dock.variant-plate,
-	.casters-dock.variant-compact {
 		overflow: visible;
+		transition: border-color 160ms var(--ease-snap);
 	}
 
 	.winter-dock-snow {
@@ -200,9 +194,9 @@
 		object-fit: cover;
 		display: block;
 		border: 1.5px solid rgba(255, 255, 255, 0.2);
-		filter: grayscale(100%) brightness(0.48) contrast(0.95);
+		opacity: 0.45;
 		transition:
-			filter 160ms var(--ease-snap),
+			opacity 160ms var(--ease-snap),
 			border-color 160ms var(--ease-snap);
 	}
 
@@ -214,7 +208,7 @@
 	.dock-caster.speaking .dock-pfp,
 	.dock-caster.no-voice .dock-pfp {
 		border-color: #ffffff;
-		filter: grayscale(0%) brightness(1) contrast(1);
+		opacity: 1;
 	}
 
 	.dock-meta {

@@ -27,9 +27,35 @@ export async function parseJsonBody(
 		return { ok: false, response: json({ error: 'Request body too large' }, { status: 413 }) };
 	}
 	try {
-		const text = await request.text();
-		if (Buffer.byteLength(text, 'utf8') > maxBytes) {
-			return { ok: false, response: json({ error: 'Request body too large' }, { status: 413 }) };
+		let text: string;
+		if (request.body) {
+			const reader = request.body.getReader();
+			const chunks: Uint8Array[] = [];
+			let totalBytes = 0;
+			while (true) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				if (value) {
+					totalBytes += value.byteLength;
+					if (totalBytes > maxBytes) {
+						await reader.cancel().catch(() => {});
+						return { ok: false, response: json({ error: 'Request body too large' }, { status: 413 }) };
+					}
+					chunks.push(value);
+				}
+			}
+			const combined = new Uint8Array(totalBytes);
+			let offset = 0;
+			for (const c of chunks) {
+				combined.set(c, offset);
+				offset += c.byteLength;
+			}
+			text = new TextDecoder().decode(combined);
+		} else {
+			text = await request.text();
+			if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+				return { ok: false, response: json({ error: 'Request body too large' }, { status: 413 }) };
+			}
 		}
 		const body = JSON.parse(text);
 		if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -112,7 +138,7 @@ function parseIpv6Groups(raw: string): Uint16Array | null {
 }
 
 export function isDisallowedHost(hostname: string): boolean {
-	let h = String(hostname ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+	let h = String(hostname ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
 	if (
 		!h ||
 		h.includes('%') ||
@@ -155,8 +181,15 @@ export function isDisallowedHost(hostname: string): boolean {
 		if (g0 === 0x2001 && (g1 < 0x0200 || g1 === 0x0db8)) return true;
 		// 6to4 2002::/16 embeds IPv4 in g1:g2
 		if (g0 === 0x2002) return isDisallowedWordsV4(g1, g2);
-		// ULA fc00::/7, Link-local fe80::/10, Multicast ff00::/8
-		if ((g0 & 0xfe00) === 0xfc00 || (g0 & 0xffc0) === 0xfe80 || (g0 & 0xff00) === 0xff00) return true;
+		// ULA fc00::/7, Link-local fe80::/10, Deprecated Site-local fec0::/10, Multicast ff00::/8
+		if (
+			(g0 & 0xfe00) === 0xfc00 ||
+			(g0 & 0xffc0) === 0xfe80 ||
+			(g0 & 0xffc0) === 0xfec0 ||
+			(g0 & 0xff00) === 0xff00
+		) {
+			return true;
+		}
 	}
 	return false;
 }
@@ -174,8 +207,8 @@ export function validateBeatKhanaApiUrl(
 		return { ok: false, error: 'Invalid BeatKhana! API URL' };
 	}
 
-	if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-		return { ok: false, error: 'BeatKhana! API URL must use http or https' };
+	if (parsed.protocol !== 'https:') {
+		return { ok: false, error: 'BeatKhana! API URL must use https://' };
 	}
 	if (parsed.username || parsed.password) {
 		return { ok: false, error: 'BeatKhana! API URL must not contain credentials' };
@@ -187,9 +220,6 @@ export function validateBeatKhanaApiUrl(
 	const host = parsed.hostname.toLowerCase();
 	if (isDisallowedHost(host)) {
 		return { ok: false, error: 'Disallowed BeatKhana! API host' };
-	}
-	if (parsed.protocol !== 'https:') {
-		return { ok: false, error: 'BeatKhana! API URL must use https://' };
 	}
 
 	const allowCustom = process.env.ALLOW_CUSTOM_BK_API_HOSTS === '1';

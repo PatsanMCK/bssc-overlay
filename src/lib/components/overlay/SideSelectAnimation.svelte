@@ -1,12 +1,13 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { createEventTrigger } from '$lib/client/eventTrigger.svelte';
 	import { prefersReducedMotion } from '$lib/format';
+	import { buildSideSelectRollSchedule } from '$lib/overlayLogic';
 	import type { PlayerSlot, SideSelectEvent } from '$lib/types';
+	import OverlayEventModal from './OverlayEventModal.svelte';
 	import SabaMark from './SabaMark.svelte';
 
 	let { event, synced = true }: { event: SideSelectEvent | null; synced?: boolean } = $props();
 
-	const ROLL_DELAYS_MS = [70, 75, 85, 95, 110, 130, 155, 185, 225, 275, 330];
 	const LOCK_HOLD_MS = 2600;
 	const EXIT_DURATION_MS = 220;
 
@@ -15,99 +16,59 @@
 	let highlightSlot = $state<PlayerSlot>('p1');
 	let displayP1Roll = $state<number | null>(null);
 	let displayP2Roll = $state<number | null>(null);
-	let lastSeenSeq = untrack(() => event?.seq ?? 0);
-	let baselineSynced = untrack(() => synced);
-	let timers: ReturnType<typeof setTimeout>[] = [];
 
-	function clearAllTimers() {
-		for (const t of timers) clearTimeout(t);
-		timers = [];
-	}
+	createEventTrigger({
+		getEvent: () => event,
+		getSynced: () => synced,
+		onTrigger: (ev, schedule) => {
+			const snapshot: SideSelectEvent = { ...ev };
+			const reducedMotion = prefersReducedMotion();
+			activeEvent = snapshot;
 
-	onMount(() => {
-		return () => clearAllTimers();
-	});
-
-	$effect(() => {
-		const seq = event?.seq ?? 0;
-		if (!baselineSynced) {
-			if (synced) {
-				baselineSynced = true;
-				lastSeenSeq = seq;
-			}
-			return;
-		}
-		if (!event) {
-			lastSeenSeq = 0;
-			return;
-		}
-		if (seq === lastSeenSeq) return;
-		lastSeenSeq = seq;
-		clearAllTimers();
-
-		const snapshot: SideSelectEvent = { ...event };
-		const oppositeSlot: PlayerSlot = snapshot.winnerSlot === 'p1' ? 'p2' : 'p1';
-		const reducedMotion = prefersReducedMotion();
-
-		activeEvent = snapshot;
-
-		if (reducedMotion) {
-			highlightSlot = snapshot.winnerSlot;
-			displayP1Roll = snapshot.p1Roll ?? null;
-			displayP2Roll = snapshot.p2Roll ?? null;
-			phase = 'locked';
-			timers.push(
-				setTimeout(() => {
-					phase = 'exiting';
-				}, LOCK_HOLD_MS + 400)
-			);
-			timers.push(
-				setTimeout(() => {
-					activeEvent = null;
-				}, LOCK_HOLD_MS + 400 + EXIT_DURATION_MS)
-			);
-			return;
-		}
-
-		phase = 'rolling';
-		let elapsed = 0;
-
-		for (let i = 0; i < ROLL_DELAYS_MS.length; i++) {
-			const remaining = ROLL_DELAYS_MS.length - 1 - i;
-			const slotAtStep: PlayerSlot = remaining % 2 === 0 ? snapshot.winnerSlot : oppositeSlot;
-			const stepAtMs = elapsed;
-			const fakeP1 = snapshot.p1Roll != null ? ((i * 23 + 17) % 100) + 1 : null;
-			const fakeP2 = snapshot.p2Roll != null ? ((i * 37 + 41) % 100) + 1 : null;
-			timers.push(
-				setTimeout(() => {
-					highlightSlot = slotAtStep;
-					displayP1Roll = fakeP1;
-					displayP2Roll = fakeP2;
-				}, stepAtMs)
-			);
-			elapsed += ROLL_DELAYS_MS[i];
-		}
-
-		timers.push(
-			setTimeout(() => {
+			if (reducedMotion) {
 				highlightSlot = snapshot.winnerSlot;
 				displayP1Roll = snapshot.p1Roll ?? null;
 				displayP2Roll = snapshot.p2Roll ?? null;
 				phase = 'locked';
-			}, elapsed)
-		);
+				schedule(() => {
+					phase = 'exiting';
+				}, LOCK_HOLD_MS + 400);
+				schedule(() => {
+					activeEvent = null;
+				}, LOCK_HOLD_MS + 400 + EXIT_DURATION_MS);
+				return;
+			}
 
-		timers.push(
-			setTimeout(() => {
+			phase = 'rolling';
+			const hasRolls = snapshot.p1Roll != null || snapshot.p2Roll != null;
+			const rollSchedule = buildSideSelectRollSchedule(snapshot.winnerSlot, hasRolls);
+			let elapsed = 0;
+
+			for (const step of rollSchedule) {
+				const stepAtMs = elapsed;
+				schedule(() => {
+					highlightSlot = step.slot;
+					displayP1Roll = step.fakeP1;
+					displayP2Roll = step.fakeP2;
+				}, stepAtMs);
+				elapsed += step.delayMs;
+			}
+
+			schedule(() => {
+				highlightSlot = snapshot.winnerSlot;
+				displayP1Roll = snapshot.p1Roll ?? null;
+				displayP2Roll = snapshot.p2Roll ?? null;
+				phase = 'locked';
+			}, elapsed);
+
+			schedule(() => {
 				phase = 'exiting';
-			}, elapsed + LOCK_HOLD_MS)
-		);
+			}, elapsed + LOCK_HOLD_MS);
 
-		timers.push(
-			setTimeout(() => {
+			schedule(() => {
 				activeEvent = null;
-			}, elapsed + LOCK_HOLD_MS + EXIT_DURATION_MS)
-		);
+			}, elapsed + LOCK_HOLD_MS + EXIT_DURATION_MS);
+		}
 	});
 </script>
 
@@ -119,7 +80,7 @@
 		rollWin === 'p1' ? activeEvent.p1Roll : rollWin === 'p2' ? activeEvent.p2Roll : null}
 	{@const loseRollVal =
 		rollWin === 'p1' ? activeEvent.p2Roll : rollWin === 'p2' ? activeEvent.p1Roll : null}
-	<div class="ss-backdrop" class:exiting={phase === 'exiting'} aria-hidden="true">
+	<OverlayEventModal zIndex={65} width={980} exiting={phase === 'exiting'} extraClass="ss-backdrop">
 		<div
 			class="ss-card"
 			class:win-p1={phase === 'locked' && winner === 'p1'}
@@ -203,32 +164,11 @@
 				{/if}
 			</div>
 		</div>
-	</div>
+	</OverlayEventModal>
 {/if}
 
 <style>
-	.ss-backdrop {
-		position: absolute;
-		inset: 0;
-		z-index: 60;
-		background: rgba(0, 0, 0, 0.82);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		pointer-events: none;
-		animation: ovFadeIn 180ms var(--ease-snap) both;
-	}
-
-	.ss-backdrop.exiting {
-		animation: ovFadeOut 220ms var(--ease-snap) forwards;
-	}
-
-	.ss-card {
-		width: 980px;
-		background: var(--bg-ground);
-		border: 2px solid var(--line-strong);
-		box-shadow: 14px 14px 0 #ffffff;
-		overflow: hidden;
+	:global(.ss-backdrop .ov-modal-card) {
 		animation: ssPop 300ms var(--ease-snap) both;
 	}
 
@@ -512,8 +452,4 @@
 
 	@keyframes ssPop { from { opacity: 0; transform: scale(0.95) translateY(14px); } to { opacity: 1; transform: scale(1) translateY(0); } }
 	@keyframes ssWinnerPulse { 0% { transform: scale(0.985); } 55% { transform: scale(1.02); } 100% { transform: scale(1); } }
-
-	:global(.stage-root[data-theme='winter']) .ss-card {
-		box-shadow: 14px 14px 0 var(--winter-ice);
-	}
 </style>

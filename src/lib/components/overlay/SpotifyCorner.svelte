@@ -62,7 +62,7 @@
 		nowMs = Date.now();
 		const timer = setInterval(() => {
 			nowMs = Date.now();
-		}, 500);
+		}, 1000);
 		return () => clearInterval(timer);
 	});
 
@@ -131,6 +131,7 @@
 						src={activeTrack.albumArtUrl}
 						alt={activeTrack.title}
 						class="spotify-cover"
+						crossorigin="anonymous"
 						onerror={() => (coverFailed = true)}
 					/>
 				{:else}

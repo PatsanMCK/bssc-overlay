@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { WebSocketServer } from 'ws';
+import { stripBeatKhanaSecrets } from '../shared/runtimeHelpers.mjs';
 import { handleOverlayStateForDiscordAnnouncer } from './discordAnnouncer.mjs';
 import {
 	getDiscordRollsLive,
@@ -30,39 +31,7 @@ const isPlainObject = (v) => Boolean(v && typeof v === 'object' && !Array.isArra
 /** @param {unknown} rawState */
 export function sanitizeIncomingState(rawState) {
 	if (!isPlainObject(rawState)) return null;
-	const stateObj = /** @type {Record<string, any>} */ (rawState);
-	if (!isPlainObject(stateObj.beatkhana)) return stateObj;
-	const bk = stateObj.beatkhana;
-	const hasAuthToken =
-		Boolean(bk.authToken) || (bk.hasAuthToken === false ? false : Boolean(bk.hasAuthToken));
-	const hasRefreshToken =
-		Boolean(bk.refreshToken) ||
-		(bk.hasRefreshToken === false ? false : Boolean(bk.hasRefreshToken));
-	const hasClientSecret =
-		Boolean(bk.oauthClientSecret) ||
-		(bk.hasClientSecret === false ? false : Boolean(bk.hasClientSecret));
-	if (
-		!bk.authToken &&
-		!bk.refreshToken &&
-		!bk.oauthClientSecret &&
-		bk.hasAuthToken === hasAuthToken &&
-		bk.hasRefreshToken === hasRefreshToken &&
-		bk.hasClientSecret === hasClientSecret
-	) {
-		return stateObj;
-	}
-	return {
-		...stateObj,
-		beatkhana: {
-			...bk,
-			hasAuthToken,
-			hasRefreshToken,
-			hasClientSecret,
-			authToken: '',
-			refreshToken: '',
-			oauthClientSecret: ''
-		}
-	};
+	return stripBeatKhanaSecrets(rawState);
 }
 
 const TEL_NUM_KEYS = [
@@ -87,14 +56,16 @@ function sanitizeTelemetry(raw) {
 	const src = /** @type {Record<string, unknown>} */ (raw);
 	/** @type {Record<string, number>} */
 	const out = {};
+	let hasAny = false;
 	for (let i = 0; i < TEL_NUM_KEYS.length; i++) {
 		const k = TEL_NUM_KEYS[i];
 		const v = src[k];
 		if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
 			out[k] = k === 'accuracy' ? Math.min(100, v) : k === 'playerHealth' ? Math.min(1, v) : v;
+			hasAny = true;
 		}
 	}
-	return out;
+	return hasAny ? out : null;
 }
 
 function loadPersistedServerState() {
@@ -218,13 +189,26 @@ export function attachOverlayWebSocket(
 	}, HEARTBEAT_INTERVAL_MS);
 	heartbeatTimer.unref?.();
 
+	function flushStatePersistSync() {
+		if (!enablePersist || !currentState) return;
+		try {
+			const cfgPath = resolveProjectPath(STATE_SNAPSHOT_FILE);
+			const tmpPath = `${cfgPath}.${process.pid}.shutdown.tmp`;
+			fs.writeFileSync(tmpPath, JSON.stringify(currentState, null, 2), { encoding: 'utf8', mode: 0o600 });
+			fs.renameSync(tmpPath, cfgPath);
+		} catch {
+			// Best-effort shutdown flush
+		}
+	}
+
 	wss.on('close', () => {
 		clearInterval(heartbeatTimer);
 		if (persistTimer) {
 			clearTimeout(persistTimer);
 			persistTimer = null;
+			flushStatePersistSync();
 		}
-		if (!enablePollers) {
+		if (enablePollers) {
 			stopSpotifyPoller();
 			stopDiscordRollWatcher();
 		}
@@ -298,23 +282,33 @@ export function attachOverlayWebSocket(
 
 					const p1 = sanitizeTelemetry(msg.p1);
 					const p2 = sanitizeTelemetry(msg.p2);
+					if (!p1 && !p2) return;
 					const gp = /** @type {any} */ (currentState).gameplay;
 					if (isPlainObject(gp)) {
-						if (p1) gp.p1Telemetry = p1;
-						if (p2) gp.p2Telemetry = p2;
+						if (p1) gp.p1Telemetry = isPlainObject(gp.p1Telemetry) ? { ...gp.p1Telemetry, ...p1 } : p1;
+						if (p2) gp.p2Telemetry = isPlainObject(gp.p2Telemetry) ? { ...gp.p2Telemetry, ...p2 } : p2;
 						cachedStateFrame = null;
 					}
-					broadcastRaw(
-						JSON.stringify({
-							type: 'telemetry',
-							seq: curSeq,
-							mapId: typeof msg.mapId === 'string' ? msg.mapId : curMapId ?? null,
-							p1,
-							p2
-						}),
-						ws,
-						true
-					);
+					let hasReceivers = false;
+					for (const client of wss.clients) {
+						if (client !== ws && client.readyState === 1) {
+							hasReceivers = true;
+							break;
+						}
+					}
+					if (hasReceivers) {
+						broadcastRaw(
+							JSON.stringify({
+								type: 'telemetry',
+								seq: curSeq,
+								mapId: typeof msg.mapId === 'string' ? msg.mapId : curMapId ?? null,
+								p1,
+								p2
+							}),
+							ws,
+							true
+						);
+					}
 				} else if (msg.type === 'set_state' || msg.type === 'init_state') {
 					if (msg.type === 'init_state' && currentState) {
 						const authoritative = getStateFrame();

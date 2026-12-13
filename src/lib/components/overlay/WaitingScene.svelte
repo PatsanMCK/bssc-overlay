@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { shouldShowCastersDock } from '$lib/casters';
 	import { formatScore } from '$lib/format';
+	import { computeWaitingCountdownSec, formatWaitingCountdown } from '$lib/overlayLogic';
 	import BroadcastTopBar from './BroadcastTopBar.svelte';
 	import CastersDock from './CastersDock.svelte';
 	import SabaMark from './SabaMark.svelte';
@@ -19,33 +20,22 @@
 		cd.startedAtMs;
 		cd.targetTimeMs;
 		if (!cd.running) return;
-		nowMs = Date.now();
+		const initialNow = Date.now();
+		nowMs = initialNow;
+		if (computeWaitingCountdownSec(cd, initialNow) <= 0) return;
 		const timer = setInterval(() => {
-			nowMs = Date.now();
-		}, 250);
+			const now = Date.now();
+			nowMs = now;
+			if (computeWaitingCountdownSec(cd, now) <= 0) {
+				clearInterval(timer);
+			}
+		}, 1000);
 		return () => clearInterval(timer);
 	});
 
-	const effectiveSeconds = $derived.by(() => {
-		const cd = overlay.waiting.countdown;
-		if (cd.running && cd.targetTimeMs) {
-			return Math.max(0, Math.ceil((cd.targetTimeMs - nowMs) / 1000));
-		}
-		if (!cd.running || !cd.startedAtMs) {
-			return Math.max(0, Math.floor(cd.remainingSeconds));
-		}
-		const elapsed = Math.max(0, Math.floor((nowMs - cd.startedAtMs) / 1000));
-		return Math.max(0, Math.floor(cd.remainingSeconds - elapsed));
-	});
+	const effectiveSeconds = $derived(computeWaitingCountdownSec(overlay.waiting.countdown, nowMs));
 
-	const formattedCountdown = $derived.by(() => {
-		const total = effectiveSeconds;
-		const h = Math.floor(total / 3600);
-		const m = Math.floor((total % 3600) / 60);
-		const s = total % 60;
-		const pad = (n: number) => String(n).padStart(2, '0');
-		return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
-	});
+	const countdownDisplay = $derived(formatWaitingCountdown(effectiveSeconds));
 </script>
 
 <section class="waiting-scene">
@@ -65,7 +55,9 @@
 				{:else}<span class="country-chip">{player.country}</span><span>Seed #{player.seed}</span><span class="side-dot p2-dot"></span>{/if}
 			</div>
 			<div class="portrait-wrap {slot}-portrait">
-				<img src={player.avatarUrl} alt={player.name} />
+				{#if player.avatarUrl}
+					<img src={player.avatarUrl} alt={player.name} />
+				{/if}
 				<div class="portrait-corner" class:right={isRight}></div>
 			</div>
 			<h1 class="player-title display" class:right={isRight}>{player.name}</h1>
@@ -121,7 +113,13 @@
 				<span class="live-square" class:running={overlay.waiting.countdown.running}></span>
 				<span class="countdown-label">{overlay.waiting.countdown.label}</span>
 			</div>
-			<div class="countdown-digits display tabular" class:has-hours={effectiveSeconds >= 3600}>{formattedCountdown}</div>
+			<div
+				class="countdown-digits display tabular"
+				class:has-hours={countdownDisplay.hasHours}
+				class:is-long={countdownDisplay.isLong}
+			>
+				{countdownDisplay.text}
+			</div>
 		</div>
 
 		<div class="pool-preview-strip">
@@ -132,7 +130,9 @@
 			<div class="strip-covers">
 				{#each overlay.maps.slice(0, 6) as map (map.id)}
 					<div class="mini-map">
-						<img src={map.coverUrl} alt={map.songName} />
+						{#if map.coverUrl}
+							<img src={map.coverUrl} alt={map.songName} />
+						{/if}
 						<span class="mini-key">{map.key}</span>
 					</div>
 				{/each}
@@ -448,8 +448,16 @@
 		font-size: 56px;
 	}
 
+	.countdown-digits.is-long {
+		font-size: 46px;
+	}
+
 	.bottom-dock.has-casters .countdown-digits.has-hours {
 		font-size: 52px;
+	}
+
+	.bottom-dock.has-casters .countdown-digits.is-long {
+		font-size: 42px;
 	}
 
 	.pool-preview-strip {
@@ -568,9 +576,17 @@
 		width: 270px;
 	}
 
+	.bottom-dock.has-casters .winter-dock-drift.drift-mid {
+		left: 530px;
+	}
+
 	.winter-dock-drift.drift-right {
 		right: 90px;
 		width: 185px;
+	}
+
+	.bottom-dock.has-casters .winter-dock-drift.drift-right {
+		right: 120px;
 	}
 
 	:global(.stage-root[data-theme='winter']) .winter-seal-snow,

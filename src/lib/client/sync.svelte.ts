@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { browser } from '$app/environment';
 import { createEmptyCastersLive } from '$lib/casters';
 import { createDefaultState } from '$lib/defaultState';
@@ -62,7 +63,66 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	let persistTimer: ReturnType<typeof setTimeout> | null = null;
 	let pendingPersist: OverlayState | null = null;
 	let dirtyWhileDisconnected = false;
+	let wsSyncedOnce = false;
 	let disposed = false;
+	let syncWaiters: Array<() => void> = [];
+
+	function resolveSyncWaiters() {
+		if (syncWaiters.length === 0) return;
+		const waiters = syncWaiters;
+		syncWaiters = [];
+		for (const fn of waiters) fn();
+	}
+
+	function whenSynced(timeoutMs = 2500): Promise<void> {
+		if (synced) return Promise.resolve();
+		return new Promise((resolve) => {
+			let settled = false;
+			const finish = () => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				resolve();
+			};
+			const timer = setTimeout(finish, timeoutMs);
+			syncWaiters.push(finish);
+		});
+	}
+
+	function deepEqual(a: unknown, b: unknown): boolean {
+		if (Object.is(a, b)) return true;
+		if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+		if (Array.isArray(a) || Array.isArray(b)) {
+			if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+			for (let i = 0; i < a.length; i++) {
+				if (!deepEqual(a[i], b[i])) return false;
+			}
+			return true;
+		}
+		const ka = Object.keys(a as Record<string, unknown>);
+		const kb = Object.keys(b as Record<string, unknown>);
+		if (ka.length !== kb.length) return false;
+		for (let i = 0; i < ka.length; i++) {
+			const k = ka[i];
+			if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+			if (!deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])) return false;
+		}
+		return true;
+	}
+
+	function patchStateSlices(next: OverlayState): boolean {
+		let changed = false;
+		const keys = Object.keys(next) as Array<keyof OverlayState>;
+		for (let i = 0; i < keys.length; i++) {
+			const k = keys[i];
+			const cur = untrack(() => (state as unknown as Record<string, unknown>)[k]);
+			if (!deepEqual(cur, next[k])) {
+				(state as unknown as Record<string, unknown>)[k] = next[k];
+				changed = true;
+			}
+		}
+		return changed;
+	}
 
 	function flushPersist() {
 		if (!pendingPersist || !browser || role !== 'control') return;
@@ -85,35 +145,39 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		}, 250);
 	}
 
-	function applyIncoming(next: OverlayState) {
+	function applyIncoming(next: OverlayState, fromSocket = true) {
 		if (!next || next.version !== 1 || !next.p1 || !next.p2 || !Array.isArray(next.maps)) {
 			return;
 		}
 		const normalized = normalizeState(next);
 		if (role === 'control') {
-			const tokenCleared = next.beatkhana?.hasAuthToken === false;
-			const secretCleared = next.beatkhana?.hasClientSecret === false;
+			const tokenCleared = next.beatkhana?.hasAuthToken === false && (fromSocket || !next.beatkhana?.enabled);
+			const refreshCleared = next.beatkhana?.hasRefreshToken === false && (fromSocket || !next.beatkhana?.enabled);
+			const secretCleared = next.beatkhana?.hasClientSecret === false && (fromSocket || !next.beatkhana?.enabled);
 			// Preserve control-desk secrets that are intentionally stripped from wire broadcasts
 			normalized.beatkhana = {
 				...normalized.beatkhana,
 				authToken: tokenCleared
 					? ''
 					: normalized.beatkhana.authToken || state.beatkhana.authToken,
-				refreshToken: tokenCleared
+				refreshToken: tokenCleared || refreshCleared
 					? ''
 					: normalized.beatkhana.refreshToken || state.beatkhana.refreshToken,
 				oauthClientSecret: secretCleared
 					? ''
 					: normalized.beatkhana.oauthClientSecret || state.beatkhana.oauthClientSecret,
-				hasRefreshToken: tokenCleared
+				hasAuthToken: tokenCleared
 					? false
-					: normalized.beatkhana.hasRefreshToken ?? state.beatkhana.hasRefreshToken,
+					: Boolean(normalized.beatkhana.authToken || state.beatkhana.authToken) || normalized.beatkhana.hasAuthToken,
+				hasRefreshToken: tokenCleared || refreshCleared
+					? false
+					: Boolean(normalized.beatkhana.refreshToken || state.beatkhana.refreshToken) || normalized.beatkhana.hasRefreshToken,
 				hasClientSecret: secretCleared
 					? false
-					: normalized.beatkhana.hasClientSecret ?? state.beatkhana.hasClientSecret
+					: Boolean(normalized.beatkhana.oauthClientSecret || state.beatkhana.oauthClientSecret) || normalized.beatkhana.hasClientSecret
 			};
 		}
-		state = normalized;
+		patchStateSlices(normalized);
 		if (role === 'control') {
 			persistState(stripSecrets(normalized));
 		}
@@ -126,7 +190,9 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 			dirtyWhileDisconnected = false;
 			socket.send(JSON.stringify({ type: 'set_state', state: wireState }));
 		} else {
-			if (role === 'control' && synced) {
+			// Only mark dirty if this tab has already synced from the authoritative WS server;
+			// prevents a fresh tab during a server restart from clobbering live state on reconnect.
+			if (role === 'control' && wsSyncedOnce) {
 				dirtyWhileDisconnected = true;
 			}
 			if (channel) {
@@ -150,16 +216,20 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 			if (msg.p2) state.gameplay.p2Telemetry = msg.p2;
 		} else if (msg.type === 'state' && msg.state) {
 			if (fromSocket && role === 'control' && dirtyWhileDisconnected) {
-				// Local operator edits were made during a WS drop; push authoritative state instead of reverting
+				// Local operator edits were made during a WS drop after initial sync; push authoritative state instead of reverting
 				dirtyWhileDisconnected = false;
 				broadcastState($state.snapshot(state));
+				wsSyncedOnce = true;
 				synced = true;
+				resolveSyncWaiters();
 				return;
 			}
-			applyIncoming(msg.state);
+			applyIncoming(msg.state, fromSocket);
 			if (fromSocket) {
+				wsSyncedOnce = true;
 				synced = true;
-			} else if (role === 'control' && !connected && synced) {
+				resolveSyncWaiters();
+			} else if (role === 'control' && !connected && wsSyncedOnce) {
 				dirtyWhileDisconnected = true;
 			}
 		} else if (msg.type === 'casters_live' && msg.live) {
@@ -175,7 +245,9 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 				const initial = stripSecrets($state.snapshot(state));
 				socket?.send(JSON.stringify({ type: 'init_state', state: initial }));
 			}
+			wsSyncedOnce = true;
 			synced = true;
+			resolveSyncWaiters();
 		}
 	}
 
@@ -194,7 +266,10 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		try {
 			socket = new WebSocket(wsUrl);
 		} catch {
-			if (role === 'control') synced = true;
+			if (role === 'control') {
+				synced = true;
+				resolveSyncWaiters();
+			}
 			scheduleReconnect();
 			return;
 		}
@@ -213,14 +288,20 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 
 		socket.onclose = () => {
 			connected = false;
-			if (role === 'control') synced = true;
+			if (role === 'control') {
+				synced = true;
+				resolveSyncWaiters();
+			}
 			socket = null;
 			scheduleReconnect();
 		};
 
 		socket.onerror = () => {
 			connected = false;
-			if (role === 'control') synced = true;
+			if (role === 'control') {
+				synced = true;
+				resolveSyncWaiters();
+			}
 		};
 	}
 
@@ -233,10 +314,10 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	}
 
 	function update(mutator: (draft: OverlayState) => void) {
-		// $state.snapshot(state) already returns a fresh detached deep clone — no second structuredClone needed
+		// $state.snapshot(state) already returns a fresh detached deep clone — no second clone needed
 		const clone = $state.snapshot(state) as OverlayState;
 		mutator(clone);
-		state = clone;
+		if (!patchStateSlices(clone)) return;
 		broadcastState(clone);
 	}
 
@@ -316,6 +397,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 
 	function destroy() {
 		disposed = true;
+		resolveSyncWaiters();
 		if (reconnectTimer) clearTimeout(reconnectTimer);
 		if (persistTimer) {
 			clearTimeout(persistTimer);
@@ -346,6 +428,7 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 			return synced;
 		},
 		connect,
+		whenSynced,
 		update,
 		updateTelemetry,
 		setScene,

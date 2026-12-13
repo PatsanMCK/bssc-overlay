@@ -3,16 +3,17 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { PREVIEW_VIDEO_EXTENSIONS } from '$lib/previewMedia';
 import { resolveProjectPath } from '$lib/server/security';
+import { etagMatches } from '$lib/shared/runtimeHelpers.mjs';
 import type { PreviewFileInfo } from '$lib/types';
 import type { RequestHandler } from './$types';
 
 let dirCache: { dir: string; mtimeMs: number; atMs: number; etag: string; files: PreviewFileInfo[] } | null = null;
-const DIR_CACHE_TTL_MS = 2000;
+const DIR_CACHE_TTL_MS = 10_000;
 
 export const GET: RequestHandler = async ({ request }) => {
 	const dir = resolveProjectPath('static', 'previews');
 	const now = Date.now();
-	const inm = request.headers.get('if-none-match')?.trim() ?? '';
+	const inm = request.headers.get('if-none-match');
 
 	try {
 		const dirStat = await fs.stat(dir);
@@ -22,7 +23,7 @@ export const GET: RequestHandler = async ({ request }) => {
 			dirCache.mtimeMs === dirStat.mtimeMs &&
 			now - dirCache.atMs < DIR_CACHE_TTL_MS
 		) {
-			if (inm && inm === dirCache.etag) {
+			if (etagMatches(inm, dirCache.etag)) {
 				return new Response(null, { status: 304, headers: { ETag: dirCache.etag, 'Cache-Control': 'no-cache' } });
 			}
 			return json({ files: dirCache.files }, { headers: { ETag: dirCache.etag, 'Cache-Control': 'no-cache' } });
@@ -58,7 +59,7 @@ export const GET: RequestHandler = async ({ request }) => {
 		}
 		const etag = `"pv-${files.length}-${(hash >>> 0).toString(16)}"`;
 		dirCache = { dir, mtimeMs: dirStat.mtimeMs, atMs: now, etag, files };
-		if (inm && inm === etag) {
+		if (etagMatches(inm, etag)) {
 			return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'no-cache' } });
 		}
 		return json({ files }, { headers: { ETag: etag, 'Cache-Control': 'no-cache' } });

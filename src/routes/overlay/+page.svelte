@@ -168,10 +168,15 @@
 			return;
 		}
 
-		// Run live transition whenever sceneSeq increments/changes after baseline
-		if (nextSeq !== lastHandledSeq) {
+		// Run live transition when sceneSeq increments; snap on backward reset without stale transition
+		if (nextSeq > lastHandledSeq) {
 			lastHandledSeq = nextSeq;
 			runTransition(nextScene, nextTransition);
+		} else if (nextSeq < lastHandledSeq) {
+			lastHandledSeq = nextSeq;
+			if (!queryScene && !transitionActive) {
+				displayedScene = nextScene;
+			}
 		} else if (!queryScene && displayedScene !== nextScene && !transitionActive) {
 			displayedScene = nextScene;
 		}
@@ -182,7 +187,11 @@
 		updateScale();
 		window.addEventListener('resize', updateScale);
 		refreshPreviews();
-		const pollPreviews = isMonitor ? null : setInterval(refreshPreviews, 8000);
+		const pollPreviews = isMonitor
+			? null
+			: setInterval(() => {
+					if (displayedScene !== 'gameplay') refreshPreviews();
+				}, 8000);
 
 		return () => {
 			if (pollPreviews) clearInterval(pollPreviews);
@@ -252,7 +261,7 @@
 	.overlay-viewport {
 		width: 100vw;
 		height: 100vh;
-		background: #000000;
+		background: var(--bg-ground);
 		overflow: hidden;
 		display: flex;
 		align-items: center;

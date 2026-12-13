@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { PlayerInfo } from '$lib/types';
 	import SabaMark from './SabaMark.svelte';
+	import ScorePips from './ScorePips.svelte';
 	import WinterCrystalIcon from './WinterCrystalIcon.svelte';
 
 	let {
@@ -20,35 +21,44 @@
 	} = $props();
 
 	const winsNeeded = $derived(Math.ceil(bestOf / 2));
-	const pips = $derived(Array.from({ length: winsNeeded }, (_, i) => i));
 </script>
+
+{#snippet scoreBlock(slot: 'p1' | 'p2', player: PlayerInfo)}
+	{@const isRight = slot === 'p2'}
+	{@const hasReplay = (player.replaysRemaining ?? 1) > 0}
+	<div class="score-block" class:reverse={isRight}>
+		<div class="score-stack" class:p1-stack={!isRight} class:p2-stack={isRight}>
+			<ScorePips {slot} score={player.score} {winsNeeded} playerName={player.name} />
+			<div
+				class="replay-mark"
+				class:spent={!hasReplay}
+				aria-label="{player.name} replay {hasReplay ? 'available' : 'used'}"
+			>
+				<svg class="replay-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+					<path
+						d="M4.5 11.5A7.5 7.5 0 1 1 6.7 17.5"
+						stroke="currentColor"
+						stroke-width="2.6"
+						stroke-linecap="square"
+					/>
+					<path d="M2 8.2L4.6 12.8L8.6 9.8" fill="currentColor" />
+				</svg>
+			</div>
+		</div>
+		<div class="score-num display tabular">{player.score}</div>
+	</div>
+{/snippet}
 
 {#snippet playerSide(slot: 'p1' | 'p2', player: PlayerInfo)}
 	{@const isRight = slot === 'p2'}
-	{@const hasReplay = (player.replaysRemaining ?? 1) > 0}
 	<div class="player-side" class:p2={isRight}>
 		{#if !isRight}<div class="edge-bar p1-bar"></div>{/if}
 		{#if isRight}
-			<div class="score-block">
-				<div class="score-num display tabular">{player.score}</div>
-				<div class="score-stack p2-stack">
-					<div class="pip-row" aria-label="{player.name} wins">
-						{#each pips as idx}
-							<span class="pip p2-pip" class:filled={winsNeeded - 1 - idx < player.score}>
-								<img src="/saba-mark-white.png" alt="" class="pip-mark" />
-							</span>
-						{/each}
-					</div>
-					<div class="replay-mark" class:spent={!hasReplay} aria-label="{player.name} replay {hasReplay ? 'available' : 'used'}">
-						<svg class="replay-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-							<path d="M4.5 11.5A7.5 7.5 0 1 1 6.7 17.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="square" />
-							<path d="M2 8.2L4.6 12.8L8.6 9.8" fill="currentColor" />
-						</svg>
-					</div>
-				</div>
-			</div>
+			{@render scoreBlock(slot, player)}
 		{:else}
-			<div class="avatar-frame"><img src={player.avatarUrl} alt={player.name} /></div>
+			<div class="avatar-frame">
+				{#if player.avatarUrl}<img src={player.avatarUrl} alt={player.name} />{/if}
+			</div>
 		{/if}
 		<div class="player-meta" class:right={isRight}>
 			<div class="name-row" class:right={isRight}>
@@ -59,27 +69,12 @@
 			<div class="stat-line tabular" class:right={isRight}><span>Seed #{player.seed}</span></div>
 		</div>
 		{#if isRight}
-			<div class="avatar-frame"><img src={player.avatarUrl} alt={player.name} /></div>
+			<div class="avatar-frame">
+				{#if player.avatarUrl}<img src={player.avatarUrl} alt={player.name} />{/if}
+			</div>
 			<div class="edge-bar p2-bar"></div>
 		{:else}
-			<div class="score-block">
-				<div class="score-stack p1-stack">
-					<div class="pip-row" aria-label="{player.name} wins">
-						{#each pips as idx}
-							<span class="pip p1-pip" class:filled={idx < player.score}>
-								<img src="/saba-mark-white.png" alt="" class="pip-mark" />
-							</span>
-						{/each}
-					</div>
-					<div class="replay-mark" class:spent={!hasReplay} aria-label="{player.name} replay {hasReplay ? 'available' : 'used'}">
-						<svg class="replay-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-							<path d="M4.5 11.5A7.5 7.5 0 1 1 6.7 17.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="square" />
-							<path d="M2 8.2L4.6 12.8L8.6 9.8" fill="currentColor" />
-						</svg>
-					</div>
-				</div>
-				<div class="score-num display tabular">{player.score}</div>
-			</div>
+			{@render scoreBlock(slot, player)}
 		{/if}
 	</div>
 {/snippet}
@@ -237,6 +232,10 @@
 		text-align: center;
 	}
 
+	.score-block.reverse {
+		flex-direction: row-reverse;
+	}
+
 	.score-stack {
 		display: flex;
 		flex-direction: column;
@@ -249,41 +248,6 @@
 
 	.score-stack.p2-stack {
 		align-items: flex-start;
-	}
-
-	.pip-row {
-		display: flex;
-		align-items: flex-end;
-		gap: 8px;
-	}
-
-	.pip {
-		width: 26px;
-		height: 30px;
-		padding-bottom: 4px;
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		border-bottom: 3px solid rgba(255, 255, 255, 0.18);
-		transition:
-			border-color 260ms var(--ease-snap),
-			transform 260ms var(--ease-snap);
-	}
-
-	.pip-mark {
-		width: 22px;
-		height: 22px;
-		object-fit: contain;
-		display: block;
-		opacity: 0.18;
-		transition:
-			opacity 260ms var(--ease-snap),
-			transform 260ms var(--ease-snap);
-	}
-
-	.pip.filled .pip-mark {
-		opacity: 1;
-		transform: scale(1.06);
 	}
 
 	.replay-mark {
@@ -306,14 +270,6 @@
 		width: 22px;
 		height: 22px;
 		display: block;
-	}
-
-	.pip.p1-pip.filled {
-		border-bottom-color: var(--accent-p1);
-	}
-
-	.pip.p2-pip.filled {
-		border-bottom-color: var(--accent-p2);
 	}
 
 	.center-plate {

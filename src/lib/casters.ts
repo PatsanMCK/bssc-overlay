@@ -80,7 +80,8 @@ export function getVisibleCasters(
 	live: DiscordCastersLive | undefined,
 	settings: CastersOverlaySettings
 ): DiscordCasterMember[] {
-	const source = settings.mockEnabled ? MOCK_CASTERS_MEMBERS : (live?.members ?? []);
+	if (settings.mockEnabled) return [...MOCK_CASTERS_MEMBERS];
+	const source = live?.members ?? [];
 	const excluded = new Set(settings.excludedUserIds ?? []);
 	const seen = new Set<string>();
 	const out: DiscordCasterMember[] = [];
@@ -96,6 +97,7 @@ export function getCornerCasters(
 	live: DiscordCastersLive | undefined,
 	settings: CastersOverlaySettings
 ): DiscordCasterMember[] {
+	if (settings.mockEnabled) return MOCK_CASTERS_MEMBERS.slice(0, 2);
 	const visible = getVisibleCasters(live, settings);
 	if (visible.length === 0) return [];
 

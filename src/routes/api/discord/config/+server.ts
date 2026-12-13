@@ -5,6 +5,7 @@ import {
 	updateDiscordConfig,
 	verifyDiscordChannel
 } from '$lib/server/discordAnnouncer.mjs';
+import { pollDiscordRollsNow } from '$lib/server/discordRollWatcher.mjs';
 import { parseJsonBody } from '$lib/server/security';
 
 export const GET: RequestHandler = async ({ url }) => {
@@ -39,6 +40,8 @@ export const POST: RequestHandler = async ({ request }) => {
 				typeof body.announceChannelId === 'string' ? body.announceChannelId : undefined,
 			clearToken: Boolean(body.clearToken)
 		});
+
+		pollDiscordRollsNow().catch(() => {});
 
 		const channelCheck =
 			config.enabled && config.hasToken && config.announceChannelId

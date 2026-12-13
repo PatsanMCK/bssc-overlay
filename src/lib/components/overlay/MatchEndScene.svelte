@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { shouldShowCastersDock } from '$lib/casters';
 	import { formatAcc, formatDifficulty, formatScore } from '$lib/format';
+	import { computeMatchAggregates } from '$lib/overlayLogic';
 	import type {
 		DiscordCastersLive,
 		MapPlayerResult,
@@ -10,6 +11,7 @@
 	} from '$lib/types';
 	import CastersDock from './CastersDock.svelte';
 	import SabaMark from './SabaMark.svelte';
+	import ScorePips from './ScorePips.svelte';
 
 	let { state: overlay, castersLive }: { state: OverlayState; castersLive?: DiscordCastersLive } =
 		$props();
@@ -17,7 +19,6 @@
 	const showCasters = $derived(shouldShowCastersDock(castersLive, overlay.casters, 'matchend'));
 
 	const winsNeeded = $derived(Math.ceil(overlay.bestOf / 2));
-	const pips = $derived(Array.from({ length: winsNeeded }, (_, i) => i));
 
 	const seriesWinner = $derived.by((): 'p1' | 'p2' | 'tie' => {
 		if (overlay.p1.score > overlay.p2.score) return 'p1';
@@ -29,25 +30,11 @@
 		overlay.mapEnd.history.length > 0 ? overlay.mapEnd.history : [overlay.mapEnd.currentResult]
 	);
 
-	const aggregates = $derived.by(() => {
-		const list = overviewMaps;
-		let p1Acc = 0, p2Acc = 0, p1TotalMisses = 0, p2TotalMisses = 0, p1Fcs = 0, p2Fcs = 0;
-		for (const m of list) {
-			p1Acc += Number(m.p1.accuracy) || 0;
-			p2Acc += Number(m.p2.accuracy) || 0;
-			p1TotalMisses += Number(m.p1.misses) || 0;
-			p2TotalMisses += Number(m.p2.misses) || 0;
-			if (m.p1.fullCombo) p1Fcs += 1;
-			if (m.p2.fullCombo) p2Fcs += 1;
-		}
-		const n = list.length || 1;
-		return {
-			p1: { avgAcc: list.length ? p1Acc / n : 0, misses: p1TotalMisses, fcs: p1Fcs },
-			p2: { avgAcc: list.length ? p2Acc / n : 0, misses: p2TotalMisses, fcs: p2Fcs }
-		};
-	});
+	const displayedMaps = $derived(overviewMaps.slice(0, 7));
 
-	const compactRows = $derived(overviewMaps.length >= 5);
+	const aggregates = $derived(computeMatchAggregates(overviewMaps));
+
+	const compactRows = $derived(displayedMaps.length >= 5);
 
 	function pickedTag(item: PlayedMapResult): string | null {
 		if (item.pickedBy === 'tb') return 'Tiebreaker';
@@ -64,10 +51,12 @@
 	<div class="hero-player" class:p2={isRight} class:winner={isWinner} class:runner-up={isRunnerUp}>
 		{#if !isRight}
 			<div class="hero-edge p1-edge"></div>
-			<div class="hero-avatar"><img src={player.avatarUrl} alt={player.name} /></div>
+			<div class="hero-avatar">
+				{#if player.avatarUrl}<img src={player.avatarUrl} alt={player.name} />{/if}
+			</div>
 		{:else}
 			<div class="hero-pips">
-				{#each pips as idx}<span class="pip p2-pip" class:filled={winsNeeded - 1 - idx < player.score}><img src="/saba-mark-white.png" alt="" class="pip-mark" /></span>{/each}
+				<ScorePips {slot} score={player.score} {winsNeeded} playerName={player.name} />
 			</div>
 		{/if}
 		<div class="hero-info" class:right={isRight}>
@@ -81,10 +70,12 @@
 		</div>
 		{#if !isRight}
 			<div class="hero-pips">
-				{#each pips as idx}<span class="pip p1-pip" class:filled={idx < player.score}><img src="/saba-mark-white.png" alt="" class="pip-mark" /></span>{/each}
+				<ScorePips {slot} score={player.score} {winsNeeded} playerName={player.name} />
 			</div>
 		{:else}
-			<div class="hero-avatar"><img src={player.avatarUrl} alt={player.name} /></div>
+			<div class="hero-avatar">
+				{#if player.avatarUrl}<img src={player.avatarUrl} alt={player.name} />{/if}
+			</div>
 			<div class="hero-edge p2-edge"></div>
 		{/if}
 	</div>
@@ -149,17 +140,21 @@
 	</header>
 
 	<main class="overview-body" class:compact={compactRows}>
-		<div class="overview-columns-head">Played Maps ({overviewMaps.length})</div>
+		<div class="overview-columns-head">
+			Played Maps ({overviewMaps.length > 7 ? `7 of ${overviewMaps.length}` : overviewMaps.length})
+		</div>
 
 		<div class="maps-table">
-			{#each overviewMaps.slice(0, 7) as item, idx (`${item.mapId}-${idx}`)}
+			{#each displayedMaps as item, idx (`${item.mapId}-${idx}`)}
 				{@const p1Won = item.winner === 'p1'}
 				{@const p2Won = item.winner === 'p2'}
 				{@const pickLabel = pickedTag(item)}
 				<article class="overview-row">
 					{@render rowPlayer('p1', item.p1, p1Won, p2Won)}
 					<div class="row-map">
-						<img src={item.coverUrl} alt={item.mapName} class="map-thumb" />
+						{#if item.coverUrl}
+							<img src={item.coverUrl} alt={item.mapName} class="map-thumb" />
+						{/if}
 						<div class="map-meta">
 							<div class="map-title display">{item.mapName}</div>
 							<div class="map-sub">
@@ -356,48 +351,18 @@
 		flex-shrink: 0;
 	}
 
-	.pip {
-		width: 30px;
-		height: 32px;
-		padding-bottom: 4px;
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		border-bottom: 3px solid rgba(255, 255, 255, 0.18);
-	}
-
-	.pip-mark {
-		width: 24px;
-		height: 24px;
-		object-fit: contain;
-		display: block;
-		opacity: 0.18;
-	}
-
-	.pip.filled .pip-mark {
-		opacity: 1;
-	}
-
-	.pip.p1-pip.filled {
-		border-bottom-color: var(--accent-p1);
-	}
-
-	.pip.p2-pip.filled {
-		border-bottom-color: var(--accent-p2);
-	}
-
 	/* Center Score Plate */
 	.score-center {
-		background: #ffffff;
-		color: #000000;
+		background: var(--bg-invert);
+		color: var(--ink-on-invert);
 		display: flex;
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
 		gap: 10px;
 		padding: 18px 24px;
-		border-left: 2px solid #ffffff;
-		border-right: 2px solid #ffffff;
+		border-left: 2px solid var(--line-strong);
+		border-right: 2px solid var(--line-strong);
 	}
 
 	.center-brand {
@@ -417,14 +382,14 @@
 		font-size: 13px;
 		font-weight: 700;
 		padding: 2px 8px;
-		border: 1.5px solid #000000;
+		border: 1.5px solid var(--ink-on-invert);
 	}
 
 	.bo-chip {
 		font-size: 12px;
 		font-weight: 700;
-		background: #000000;
-		color: #ffffff;
+		background: var(--bg-ground);
+		color: var(--ink-primary);
 		padding: 3px 8px;
 	}
 
