@@ -198,6 +198,7 @@ describe('Prototype Waiting Lightshow Config', () => {
 		assert.equal(parsed.searchParams.get('lights'), 'full-lightshow');
 		assert.equal(parsed.searchParams.get('hideUI'), 'true');
 		assert.equal(parsed.searchParams.get('disableGameUI'), 'true');
+		assert.equal(parsed.searchParams.get('hidePlatform'), 'true');
 		assert.equal(parsed.searchParams.get('isolatedSettings'), 'true');
 		assert.equal(parsed.searchParams.get('qualityPreset'), 'broadcast');
 		assert.equal(parsed.searchParams.get('hitsounds'), 'false');

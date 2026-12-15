@@ -218,6 +218,7 @@ export function buildChroViewerLightshowUrl(
 		lights: 'full-lightshow',
 		hideUI: 'true',
 		disableGameUI: 'true',
+		hidePlatform: 'true',
 		isolatedSettings: 'true',
 		qualityPreset: 'broadcast',
 		maxFps: '60',
