@@ -85,6 +85,77 @@
 
 	const effectiveSeconds = $derived(computeWaitingCountdownSec(overlay.waiting.countdown, nowMs));
 	const countdownDisplay = $derived(formatWaitingCountdown(effectiveSeconds));
+
+	function fitPlayerName(node: HTMLElement, currentName: string) {
+		const MAX_PX = 28;
+		const MIN_SINGLE_PX = 15;
+		const MIN_EXTREME_SINGLE_PX = 13.5;
+
+		let textValue = currentName ?? '';
+		let rafId = 0;
+
+		function measureAndFit() {
+			const inner = node.firstElementChild as HTMLElement | null;
+			const avail = node.clientWidth;
+			if (!inner || avail <= 0) return;
+
+			// 1. Try single unbroken line first (28px down to 15px)
+			node.dataset.multiline = '0';
+			node.style.fontSize = `${MAX_PX}px`;
+
+			const fullW = inner.offsetWidth;
+			if (fullW <= avail) return;
+
+			let size = Math.max(MIN_SINGLE_PX, Math.floor(((avail / fullW) * MAX_PX) * 2) / 2);
+			node.style.fontSize = `${size}px`;
+			while (size > MIN_SINGLE_PX && inner.offsetWidth > avail) {
+				size = Math.max(MIN_SINGLE_PX, size - 0.5);
+				node.style.fontSize = `${size}px`;
+			}
+			if (inner.offsetWidth <= avail) return;
+
+			// 2. Very long names (18+ chars): wrap at spaces if multi-word, else shrink single-line to 13.5px + ellipsis
+			if (/\s/.test(textValue.trim())) {
+				node.dataset.multiline = '1';
+				let multiSize = 18;
+				node.style.fontSize = `${multiSize}px`;
+				while (multiSize > 14.5 && (node.scrollWidth > avail + 1 || node.scrollHeight > multiSize * 2.5)) {
+					multiSize -= 0.5;
+					node.style.fontSize = `${multiSize}px`;
+				}
+			} else {
+				while (size > MIN_EXTREME_SINGLE_PX && inner.offsetWidth > avail) {
+					size = Math.max(MIN_EXTREME_SINGLE_PX, size - 0.5);
+					node.style.fontSize = `${size}px`;
+				}
+			}
+		}
+
+		function scheduleFit() {
+			cancelAnimationFrame(rafId);
+			rafId = requestAnimationFrame(measureAndFit);
+		}
+
+		measureAndFit();
+		const ro = new ResizeObserver(scheduleFit);
+		ro.observe(node);
+
+		const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
+		fonts?.ready.then(scheduleFit).catch(() => {});
+		fonts?.addEventListener?.('loadingdone', scheduleFit);
+
+		return {
+			update(nextName: string) {
+				textValue = nextName ?? '';
+				scheduleFit();
+			},
+			destroy() {
+				cancelAnimationFrame(rafId);
+				ro.disconnect();
+				fonts?.removeEventListener?.('loadingdone', scheduleFit);
+			}
+		};
+	}
 </script>
 
 <section class="waiting-scene">
@@ -113,7 +184,9 @@
 				</div>
 
 				<div class="player-meta">
-					<h2 class="player-name display">{player.name}</h2>
+					<h2 class="player-name display" use:fitPlayerName={player.name}>
+						<span class="player-name-inner">{player.name}</span>
+					</h2>
 					<div class="pp-block tabular">
 						<span class="pp-val display">{formatScore(Math.round(Number(player.pp) || 0))}</span>
 						<span class="pp-label">
@@ -276,12 +349,12 @@
 		top: 0;
 		bottom: 0;
 		left: 0;
-		width: 440px;
+		width: 464px;
 		z-index: 4;
 		pointer-events: none;
 		display: grid;
 		grid-template-rows: 1fr auto 1fr;
-		padding: 20px 26px;
+		padding: 20px 24px;
 		gap: 14px;
 		min-height: 0;
 	}
@@ -293,7 +366,7 @@
 		-webkit-backdrop-filter: blur(20px) saturate(1.15);
 		border: 1.5px solid var(--line-bold);
 		box-shadow: 8px 8px 0 rgba(0, 0, 0, 0.52);
-		padding: 20px 22px 20px 26px;
+		padding: 20px 20px 20px 24px;
 		display: flex;
 		flex-direction: column;
 		justify-content: center;
@@ -357,13 +430,13 @@
 	.player-body {
 		display: flex;
 		align-items: center;
-		gap: 20px;
+		gap: 18px;
 		min-width: 0;
 	}
 
 	.portrait-wrap {
-		width: 118px;
-		height: 118px;
+		width: 112px;
+		height: 112px;
 		flex-shrink: 0;
 		border: 2.5px solid var(--line-strong);
 		background: var(--bg-elevated);
@@ -405,15 +478,31 @@
 	.player-name {
 		font-size: 28px;
 		font-weight: 900;
-		line-height: 1.1;
+		line-height: 1.12;
 		letter-spacing: -0.02em;
 		color: var(--ink-primary);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		min-width: 0;
+	}
+
+	.player-name-inner {
+		display: inline-block;
+	}
+
+	.player-name[data-multiline='1'] {
+		white-space: normal;
 		display: -webkit-box;
 		line-clamp: 2;
 		-webkit-line-clamp: 2;
 		-webkit-box-orient: vertical;
-		overflow: hidden;
-		word-break: break-word;
+		word-break: normal;
+		overflow-wrap: break-word;
+	}
+
+	.player-name[data-multiline='1'] .player-name-inner {
+		display: inline;
 	}
 
 	.pp-block {
@@ -522,12 +611,12 @@
 		border-top: 2px solid var(--line-strong);
 		background: var(--bg-ground);
 		display: grid;
-		grid-template-columns: 440px 1fr;
+		grid-template-columns: 464px 1fr;
 		min-height: 0;
 	}
 
 	.bottom-dock.has-casters {
-		grid-template-columns: 440px 1fr 440px;
+		grid-template-columns: 464px 1fr 440px;
 	}
 
 	.countdown-zone {
