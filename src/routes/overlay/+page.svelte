@@ -207,7 +207,7 @@
 <div class="overlay-viewport">
 	<div class="stage-root" data-theme={activeTheme} style={stageScaleStyle}>
 		{#if displayedScene === 'waiting'}
-			<WaitingScene state={sync.state} castersLive={sync.castersLive} />
+			<WaitingScene state={sync.state} castersLive={sync.castersLive} monitorMode={isMonitor} />
 		{:else if displayedScene === 'picksbans'}
 			<PicksBansScene state={sync.state} castersLive={sync.castersLive} synced={sync.synced} />
 		{:else if displayedScene === 'gameplay'}

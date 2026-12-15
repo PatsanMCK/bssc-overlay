@@ -8,16 +8,16 @@ const {
 	CHROVIEWER_ORIGIN,
 	buildChroViewerLightshowUrl,
 	buildShowcaseConfig,
-	createDefaultProtoConfig,
+	createDefaultWaitingLightshowConfig,
 	mapPoolToLightshowEntries,
 	normalizeBeatSaverMapToEntry,
-	normalizeProtoConfig,
+	normalizeWaitingLightshowConfig,
 	parseLightshowSongMessage,
 	resolveActiveLightshowQueue
-} = await import('../src/lib/proto/waiting/lightshowConfig.ts');
+} = await import('../src/lib/waiting/lightshowConfig.ts');
 const { createDefaultState } = await import('../src/lib/defaultState.ts');
 
-describe('Prototype Waiting Lightshow Config', () => {
+describe('Waiting Lightshow Config', () => {
 	it('mapPoolToLightshowEntries converts pool maps and skips entries without hash or key', () => {
 		const baseMap = createDefaultState().maps[0];
 		const entries = mapPoolToLightshowEntries([
@@ -120,20 +120,20 @@ describe('Prototype Waiting Lightshow Config', () => {
 			mapper: 'Mapper',
 			coverUrl: '',
 			characteristic: 'Lightshow',
-			difficulty: 'ExpertPlus',
-			durationSeconds: 190
+			difficulty: 'Expert',
+			durationSeconds: 180
 		};
-		const customOnly = {
+		const customExtra = {
 			...customEntry,
 			reference: '333',
 			key: '333',
 			hash: '3'.repeat(40),
-			name: 'Custom Three'
+			name: 'Custom Extra'
 		};
 
 		const cfg = {
-			...createDefaultProtoConfig(),
-			customMaps: [customEntry, customOnly]
+			...createDefaultWaitingLightshowConfig(),
+			customMaps: [customEntry, customExtra]
 		};
 
 		assert.equal(resolveActiveLightshowQueue({ ...cfg, source: 'custom' }, poolMaps).length, 2);
@@ -259,10 +259,10 @@ describe('Prototype Waiting Lightshow Config', () => {
 		assert.equal(nowPlaying.progressPercent, 25);
 	});
 
-	it('normalizeProtoConfig validates fields, clamps volume, and caps/sanitizes customMaps', () => {
-		const defaults = createDefaultProtoConfig();
-		assert.deepEqual(normalizeProtoConfig(null), defaults);
-		assert.deepEqual(normalizeProtoConfig('bad'), defaults);
+	it('normalizeWaitingLightshowConfig validates fields, clamps volume, and caps/sanitizes customMaps', () => {
+		const defaults = createDefaultWaitingLightshowConfig();
+		assert.deepEqual(normalizeWaitingLightshowConfig(null), defaults);
+		assert.deepEqual(normalizeWaitingLightshowConfig('bad'), defaults);
 
 		const overlong = Array.from({ length: 205 }, (_, i) => ({
 			reference: `k${i}`,
@@ -274,7 +274,7 @@ describe('Prototype Waiting Lightshow Config', () => {
 			durationSeconds: 120
 		}));
 
-		const normalized = normalizeProtoConfig({
+		const normalized = normalizeWaitingLightshowConfig({
 			source: 'both',
 			playbackMode: 'random',
 			loop: false,
@@ -295,7 +295,7 @@ describe('Prototype Waiting Lightshow Config', () => {
 		assert.equal(normalized.customMaps.length, 200);
 		assert.equal(normalized.customMaps[0].key, 'k0');
 
-		const fallbackFields = normalizeProtoConfig({
+		const fallbackFields = normalizeWaitingLightshowConfig({
 			source: 'invalid',
 			playbackMode: 'invalid',
 			masterVolume: -0.4,

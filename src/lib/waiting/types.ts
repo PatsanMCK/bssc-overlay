@@ -22,7 +22,7 @@ export interface LightshowNowPlaying extends LightshowMapEntry {
 	progressPercent: number;
 }
 
-export interface LightshowProtoConfig {
+export interface WaitingLightshowConfig {
 	source: LightshowPlaylistSource;
 	customMaps: LightshowMapEntry[];
 	playbackMode: LightshowPlaybackMode;

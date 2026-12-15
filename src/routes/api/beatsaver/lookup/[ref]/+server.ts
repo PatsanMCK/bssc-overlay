@@ -6,10 +6,9 @@ import type { RequestHandler } from './$types';
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const NEGATIVE_CACHE_TTL_MS = 60 * 1000;
 const CACHE_MAX = 300;
-const mapCache = createTtlLruCache<{ ok: true; data: unknown } | { ok: false; status: number; error: string }>(
-	CACHE_MAX,
-	CACHE_TTL_MS
-);
+const mapCache = createTtlLruCache<
+	{ ok: true; data: unknown } | { ok: false; status: number; error: string }
+>(CACHE_MAX, CACHE_TTL_MS);
 
 export const GET: RequestHandler = async ({ params, fetch }) => {
 	const ref = (params.ref ?? '').trim().toLowerCase();
@@ -35,7 +34,7 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 		const outcome = await mapCache.coalesce(ref, async () => {
 			const res = await fetchWithTimeout(
 				upstreamUrl,
-				{ headers: { 'User-Agent': 'BSSC-Overlay-Proto/1.0' } },
+				{ headers: { 'User-Agent': 'BSSC-Overlay/1.0' } },
 				8_000,
 				fetch
 			);

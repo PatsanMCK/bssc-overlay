@@ -1,8 +1,8 @@
 import {
-	getProtoWaitingConfig,
-	subscribeProtoWaitingConfig
-} from '$lib/proto/waiting/serverStore';
-import type { LightshowProtoConfig } from '$lib/proto/waiting/types';
+	getWaitingLightshowConfig,
+	subscribeWaitingLightshowConfig
+} from '$lib/server/waitingLightshowStore';
+import type { WaitingLightshowConfig } from '$lib/waiting/types';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ request }) => {
@@ -13,7 +13,7 @@ export const GET: RequestHandler = async ({ request }) => {
 		async start(controller) {
 			let closed = false;
 
-			const sendConfig = (cfg: LightshowProtoConfig) => {
+			const sendConfig = (cfg: WaitingLightshowConfig) => {
 				if (closed) return;
 				try {
 					controller.enqueue(
@@ -24,7 +24,7 @@ export const GET: RequestHandler = async ({ request }) => {
 				}
 			};
 
-			const unsubscribe = subscribeProtoWaitingConfig(sendConfig);
+			const unsubscribe = subscribeWaitingLightshowConfig(sendConfig);
 			const keepalive = setInterval(() => {
 				if (closed) return;
 				try {
@@ -44,7 +44,7 @@ export const GET: RequestHandler = async ({ request }) => {
 			request.signal.addEventListener('abort', cleanup, { once: true });
 
 			try {
-				const initial = await getProtoWaitingConfig();
+				const initial = await getWaitingLightshowConfig();
 				sendConfig(initial);
 			} catch {
 				cleanup();

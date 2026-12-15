@@ -7,6 +7,7 @@ build/
 beatkhana.config.json
 discord.config.json
 spotify.config.json
+waiting-lightshow.config.json
 proto-waiting.config.json
 overlay.state.json
 *.log

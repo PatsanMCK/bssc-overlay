@@ -1,22 +1,40 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { shouldShowCastersDock } from '$lib/casters';
-	import { formatScore } from '$lib/format';
+	import { formatDifficulty, formatDuration, formatScore } from '$lib/format';
 	import { computeWaitingCountdownSec, formatWaitingCountdown } from '$lib/overlayLogic';
+	import {
+		createDefaultWaitingLightshowConfig,
+		normalizeWaitingLightshowConfig,
+		resolveActiveLightshowQueue
+	} from '$lib/waiting/lightshowConfig';
+	import type { LightshowNowPlaying, WaitingLightshowConfig } from '$lib/waiting/types';
 	import BroadcastTopBar from './BroadcastTopBar.svelte';
 	import CastersDock from './CastersDock.svelte';
+	import LightshowStage from './LightshowStage.svelte';
 	import SabaMark from './SabaMark.svelte';
 	import type { DiscordCastersLive, OverlayState, PlayerInfo } from '$lib/types';
 
-	let { state: overlay, castersLive }: { state: OverlayState; castersLive?: DiscordCastersLive } =
-		$props();
+	let {
+		state: overlay,
+		castersLive,
+		monitorMode = false
+	}: {
+		state: OverlayState;
+		castersLive?: DiscordCastersLive;
+		monitorMode?: boolean;
+	} = $props();
 
 	const showCasters = $derived(shouldShowCastersDock(castersLive, overlay.casters, 'waiting'));
 
+	let lightshowConfig = $state<WaitingLightshowConfig>(createDefaultWaitingLightshowConfig());
 	let nowMs = $state(Date.now());
+	let nowPlaying = $state<LightshowNowPlaying | null>(null);
+
+	const activeQueue = $derived(resolveActiveLightshowQueue(lightshowConfig, overlay.maps));
 
 	$effect(() => {
 		const cd = overlay.waiting.countdown;
-		// Track startedAtMs & targetTimeMs so nowMs refreshes immediately when a running timer resets
 		cd.startedAtMs;
 		cd.targetTimeMs;
 		if (!cd.running) return;
@@ -33,81 +51,118 @@
 		return () => clearInterval(timer);
 	});
 
-	const effectiveSeconds = $derived(computeWaitingCountdownSec(overlay.waiting.countdown, nowMs));
+	onMount(() => {
+		let disposed = false;
 
+		void (async () => {
+			try {
+				const res = await fetch('/api/waiting/config', { cache: 'no-store' });
+				if (res.ok && !disposed) {
+					lightshowConfig = normalizeWaitingLightshowConfig(await res.json());
+				}
+			} catch {
+				// Fall back to default config until SSE connects
+			}
+		})();
+
+		const eventSource = new EventSource('/api/waiting/events');
+		const onServerConfig = (event: MessageEvent) => {
+			if (disposed) return;
+			try {
+				lightshowConfig = normalizeWaitingLightshowConfig(JSON.parse(event.data));
+			} catch {
+				// Ignore malformed SSE payload
+			}
+		};
+		eventSource.addEventListener('config', onServerConfig);
+
+		return () => {
+			disposed = true;
+			eventSource.removeEventListener('config', onServerConfig);
+			eventSource.close();
+		};
+	});
+
+	const effectiveSeconds = $derived(computeWaitingCountdownSec(overlay.waiting.countdown, nowMs));
 	const countdownDisplay = $derived(formatWaitingCountdown(effectiveSeconds));
 </script>
 
 <section class="waiting-scene">
-	<div class="ov-grid-frame" aria-hidden="true"><div class="v-seam"></div></div>
-
 	<BroadcastTopBar
 		tournamentName={overlay.tournamentName}
 		roundName={overlay.roundName}
 		bestOf={overlay.bestOf}
 	/>
 
-	{#snippet playerPanel(slot: 'p1' | 'p2', player: PlayerInfo)}
-		{@const isRight = slot === 'p2'}
-		<article class="player-panel {slot}">
-			<div class="side-tag" class:right={isRight}>
-				{#if !isRight}<span class="side-dot p1-dot"></span><span>Seed #{player.seed}</span><span class="country-chip">{player.country}</span>
-				{:else}<span class="country-chip">{player.country}</span><span>Seed #{player.seed}</span><span class="side-dot p2-dot"></span>{/if}
+	{#snippet playerCard(slot: 'p1' | 'p2', player: PlayerInfo)}
+		<article class="player-card {slot}">
+			<div class="player-accent {slot}-accent" aria-hidden="true"></div>
+
+			<div class="player-head">
+				<span class="side-dot {slot}-dot"></span>
+				<span class="seed-label tabular">Seed #{player.seed}</span>
+				<span class="country-chip">{player.country}</span>
 			</div>
-			<div class="portrait-wrap {slot}-portrait">
-				{#if player.avatarUrl}
-					<img src={player.avatarUrl} alt={player.name} />
-				{/if}
-				<div class="portrait-corner" class:right={isRight}></div>
-			</div>
-			<h1 class="player-title display" class:right={isRight}>{player.name}</h1>
-			<div class="metrics-row tabular" class:right={isRight}>
-				<div class="metric" class:right={isRight}>
-					<span class="metric-val display">{formatScore(Math.round(Number(player.pp) || 0))}</span>
-					<span class="metric-name">{player.source === 'beatleader' ? 'BeatLeader PP' : 'ScoreSaber PP'}</span>
+
+			<div class="player-body">
+				<div class="portrait-wrap {slot}-portrait">
+					{#if player.avatarUrl}
+						<img src={player.avatarUrl} alt={player.name} />
+					{/if}
+					<div class="portrait-corner"></div>
+				</div>
+
+				<div class="player-meta">
+					<h2 class="player-name display">{player.name}</h2>
+					<div class="pp-block tabular">
+						<span class="pp-val display">{formatScore(Math.round(Number(player.pp) || 0))}</span>
+						<span class="pp-label">
+							{player.source === 'beatleader' ? 'BeatLeader PP' : 'ScoreSaber PP'}
+						</span>
+					</div>
 				</div>
 			</div>
 		</article>
 	{/snippet}
 
-	<main class="matchup-stage">
-		{@render playerPanel('p1', overlay.p1)}
-		<div class="center-seal">
-			<div class="seal-card">
-				<svg class="winter-seal-snow" viewBox="0 0 198 20" aria-hidden="true">
-					<path
-						d="M0 11 L198 11 L198 14 C180 14.5 160 16.8 136 16 C112 15.2 90 17.2 64 16.4 C40 15.6 18 14.5 0 14 Z"
-						fill="#9cd6ff"
-					/>
-					<path
-						d="M0 11 C12 6.8 32 2.5 56 2.5 C80 2.5 96 5.5 118 5.5 C140 5.5 156 2.8 176 3.5 C186 3.9 193 7 198 10.8 L198 12.6 C178 13.2 158 15 134 14.2 C110 13.5 88 15.4 62 14.6 C38 14 18 13 0 12.6 Z"
-						fill="#f0f7ff"
-					/>
-				</svg>
-				<span class="seal-heading">{overlay.waiting.headline}</span>
-				<div class="seal-vs display">VS</div>
-				<div class="seal-frog-wrap">
-					<SabaMark class="seal-frog" />
-				</div>
-			</div>
+	<main class="stage-grid">
+		<div class="viewer-column">
+			<LightshowStage
+				entries={activeQueue}
+				loop={lightshowConfig.loop}
+				playbackMode={lightshowConfig.playbackMode}
+				masterVolume={lightshowConfig.masterVolume}
+				useMapEnvironment={lightshowConfig.useMapEnvironment}
+				reloadNonce={lightshowConfig.reloadNonce}
+				{monitorMode}
+				onnowplaying={(song) => {
+					nowPlaying = song;
+				}}
+			/>
 		</div>
-		{@render playerPanel('p2', overlay.p2)}
+
+		<aside class="matchup-rail" aria-label="Matchup">
+			{@render playerCard('p1', overlay.p1)}
+
+			<div class="vs-divider">
+				<span class="vs-rule"></span>
+				<div class="vs-seal">
+					<span class="vs-headline">{overlay.waiting.headline}</span>
+					<div class="vs-center-row">
+						<span class="vs-stamp display">VS</span>
+						<div class="vs-frog-wrap">
+							<SabaMark class="vs-frog" />
+						</div>
+					</div>
+				</div>
+				<span class="vs-rule"></span>
+			</div>
+
+			{@render playerCard('p2', overlay.p2)}
+		</aside>
 	</main>
 
-	<!-- Bottom Countdown, Map Pool & Dedicated Commentary Bay -->
 	<footer class="bottom-dock" class:has-casters={showCasters}>
-		<svg class="winter-dock-drift drift-left" viewBox="0 0 220 15" preserveAspectRatio="none" aria-hidden="true">
-			<path d="M0 10 C18 11.8 46 13.4 82 13 C118 12.6 156 13.6 188 12.6 C204 12.1 214 11.2 220 10 L220 10.6 C192 10.6 154 11.2 114 11 C74 10.8 36 10.6 0 10 Z" fill="#9cd6ff" />
-			<path d="M0 10 C22 5.2 52 2.4 88 2.8 C126 3.2 156 6.2 184 5.4 C200 5 212 7.2 220 10 C196 10.9 156 11.8 114 11.4 C72 11 32 11.2 0 10 Z" fill="#f0f7ff" />
-		</svg>
-		<svg class="winter-dock-drift drift-mid" viewBox="0 0 270 15" preserveAspectRatio="none" aria-hidden="true">
-			<path d="M0 10 C24 12 58 13.4 98 12.8 C140 12.2 182 13.8 222 12.6 C244 12 260 11.2 270 10 L270 10.6 C236 10.6 188 11.2 138 11 C88 10.8 38 10.6 0 10 Z" fill="#9cd6ff" />
-			<path d="M0 10 C28 6.4 58 4 94 4.4 C132 4.8 164 2 204 2.4 C236 2.8 256 6 270 10 C236 11 188 11.8 138 11.4 C88 11 36 11.4 0 10 Z" fill="#f0f7ff" />
-		</svg>
-		<svg class="winter-dock-drift drift-right" viewBox="0 0 185 15" preserveAspectRatio="none" aria-hidden="true">
-			<path d="M0 10 C18 11.8 46 13.2 82 12.6 C118 12.1 148 13.2 172 11.8 C178 11.4 182 10.8 185 10 L185 10.5 C154 10.6 118 11 82 10.8 C46 10.6 18 10.5 0 10 Z" fill="#9cd6ff" />
-			<path d="M0 10 C24 5.6 52 3 86 3.4 C118 3.8 146 5.8 185 10 C156 11 118 11.8 82 11.4 C46 11 18 11.2 0 10 Z" fill="#f0f7ff" />
-		</svg>
 		<div class="countdown-zone">
 			<div class="countdown-meta">
 				<span class="live-square" class:running={overlay.waiting.countdown.running}></span>
@@ -122,29 +177,75 @@
 			</div>
 		</div>
 
-		<div class="pool-preview-strip">
-			<div class="strip-head">
-				<span class="strip-title display">{overlay.poolName}</span>
-				<span class="strip-count tabular">{overlay.maps.length} maps in pool</span>
-			</div>
-			<div class="strip-covers">
-				{#each overlay.maps.slice(0, 6) as map (map.id)}
-					<div class="mini-map">
-						{#if map.coverUrl}
-							<img src={map.coverUrl} alt={map.songName} />
+		<div class="now-playing-strip">
+			{#if nowPlaying}
+				<div class="np-cover">
+					{#if nowPlaying.coverUrl}
+						<img src={nowPlaying.coverUrl} alt={nowPlaying.name} />
+					{:else}
+						<span class="np-cover-fallback display">LS</span>
+					{/if}
+				</div>
+
+				<div class="np-details">
+					<div class="np-top-row">
+						<span class="np-kicker">Now Playing</span>
+						{#if nowPlaying.key}
+							<span class="np-key tabular">!bsr {nowPlaying.key}</span>
 						{/if}
-						<span class="mini-key">{map.key}</span>
+						<span class="np-diff display">{formatDifficulty(nowPlaying.difficulty)}</span>
+						{#if nowPlaying.characteristic && nowPlaying.characteristic !== 'Standard'}
+							<span class="np-char">{nowPlaying.characteristic}</span>
+						{/if}
 					</div>
-				{/each}
-				{#if overlay.maps.length > 6}
-					<div class="mini-map mini-more display tabular">+{overlay.maps.length - 6}</div>
-				{/if}
-			</div>
+
+					<div class="np-title-row">
+						<span class="np-title display">{nowPlaying.name}</span>
+						{#if nowPlaying.artist || nowPlaying.mapper}
+							<span class="np-sub">
+								{#if nowPlaying.artist}{nowPlaying.artist}{/if}
+								{#if nowPlaying.artist && nowPlaying.mapper} · {/if}
+								{#if nowPlaying.mapper}Mapped by {nowPlaying.mapper}{/if}
+							</span>
+						{/if}
+					</div>
+
+					<div class="np-progress-row">
+						<div class="np-bar-track">
+							<div class="np-bar-fill" style:width="{nowPlaying.progressPercent}%"></div>
+						</div>
+						<span class="np-time tabular">
+							{formatDuration(nowPlaying.currentSeconds)} / {formatDuration(nowPlaying.durationSeconds)}
+						</span>
+					</div>
+				</div>
+			{:else}
+				<div class="np-idle">
+					<div class="np-idle-head">
+						<span class="np-pool-name display">{overlay.poolName}</span>
+						<span class="np-pool-count tabular">
+							{activeQueue.length > 0
+								? `${activeQueue.length} maps queued`
+								: `${overlay.maps.length} maps in pool`}
+						</span>
+					</div>
+					<span class="np-idle-sub">
+						{activeQueue.length > 0
+							? 'Syncing lightshow preview and audio stream...'
+							: 'Waiting for lightshow queue selection'}
+					</span>
+				</div>
+			{/if}
 		</div>
 
 		{#if showCasters}
 			<div class="casters-zone">
-				<CastersDock settings={overlay.casters} live={castersLive} scene="waiting" variant="bay" />
+				<CastersDock
+					settings={overlay.casters}
+					live={castersLive}
+					scene="waiting"
+					variant="compact"
+				/>
 			</div>
 		{/if}
 	</footer>
@@ -157,64 +258,79 @@
 		background: var(--bg-ground);
 		color: var(--ink-primary);
 		display: grid;
-		grid-template-rows: 112px 1fr 212px;
+		grid-template-rows: 112px 1fr 128px;
 		position: relative;
 		overflow: hidden;
 	}
 
-	.v-seam {
-		position: absolute;
-		top: 112px;
-		bottom: 212px;
-		left: 50%;
-		width: 2px;
-		background: rgba(255, 255, 255, 0.14);
-		transform: translateX(-50%);
-	}
-
-	/* === MATCHUP STAGE === */
-	.matchup-stage {
+	/* === MAIN STAGE: FULL-BLEED CHROVIEWER WITH FLOATING MATCHUP OVERLAY === */
+	.stage-grid {
+		min-height: 0;
 		position: relative;
-		display: grid;
-		grid-template-columns: 1fr 220px 1fr;
-		align-items: center;
-		padding: 0 56px;
+		overflow: hidden;
 		z-index: 4;
 	}
 
-	.player-panel {
+	.matchup-rail {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: 0;
+		width: 440px;
+		z-index: 4;
+		pointer-events: none;
+		display: grid;
+		grid-template-rows: 1fr auto 1fr;
+		padding: 20px 26px;
+		gap: 14px;
+		min-height: 0;
+	}
+
+	.player-card {
+		position: relative;
+		background: color-mix(in srgb, var(--bg-plate) 62%, transparent);
+		backdrop-filter: blur(20px) saturate(1.15);
+		-webkit-backdrop-filter: blur(20px) saturate(1.15);
+		border: 1.5px solid var(--line-bold);
+		box-shadow: 8px 8px 0 rgba(0, 0, 0, 0.52);
+		padding: 20px 22px 20px 26px;
 		display: flex;
 		flex-direction: column;
-		gap: 22px;
-		padding: 28px 36px;
-		z-index: 2;
+		justify-content: center;
+		gap: 16px;
+		min-height: 0;
 	}
 
-	.player-panel.p1 {
-		align-items: flex-start;
+	.player-accent {
+		position: absolute;
+		top: -1px;
+		bottom: -1px;
+		left: -1px;
+		width: 6px;
 	}
 
-	.player-panel.p2 {
-		align-items: flex-end;
+	.p1-accent {
+		background: var(--accent-p1);
 	}
 
-	.side-tag {
+	.p2-accent {
+		background: var(--accent-p2);
+	}
+
+	.player-head {
 		display: flex;
 		align-items: center;
-		gap: 12px;
-		font-size: 18px;
+		gap: 10px;
+		font-size: 15px;
 		font-weight: 600;
 		color: var(--ink-secondary);
 	}
 
-	.side-tag.right {
-		justify-content: flex-end;
-	}
-
 	.side-dot {
-		width: 14px;
-		height: 14px;
+		width: 11px;
+		height: 11px;
 		display: inline-block;
+		flex-shrink: 0;
 	}
 
 	.p1-dot {
@@ -225,20 +341,33 @@
 		background: var(--accent-p2);
 	}
 
+	.seed-label {
+		color: var(--ink-secondary);
+	}
+
 	.country-chip {
-		padding: 3px 10px;
-		border: 1.5px solid rgba(255, 255, 255, 0.45);
-		color: #ffffff;
-		font-size: 15px;
+		margin-left: auto;
+		padding: 2px 8px;
+		border: 1.5px solid var(--line-bold);
+		color: var(--ink-primary);
+		font-size: 13px;
 		font-weight: 700;
 	}
 
+	.player-body {
+		display: flex;
+		align-items: center;
+		gap: 20px;
+		min-width: 0;
+	}
+
 	.portrait-wrap {
-		width: 268px;
-		height: 268px;
-		border: 3px solid #ffffff;
-		position: relative;
+		width: 118px;
+		height: 118px;
+		flex-shrink: 0;
+		border: 2.5px solid var(--line-strong);
 		background: var(--bg-elevated);
+		position: relative;
 	}
 
 	.portrait-wrap img {
@@ -249,374 +378,380 @@
 	}
 
 	.p1-portrait {
-		box-shadow: -12px 12px 0 var(--accent-p1);
+		box-shadow: -8px 8px 0 var(--accent-p1);
 	}
 
 	.p2-portrait {
-		box-shadow: 12px 12px 0 var(--accent-p2);
+		box-shadow: -8px 8px 0 var(--accent-p2);
 	}
 
 	.portrait-corner {
 		position: absolute;
-		bottom: -3px;
-		right: -3px;
-		width: 24px;
-		height: 24px;
-		background: #ffffff;
+		bottom: -2.5px;
+		right: -2.5px;
+		width: 14px;
+		height: 14px;
+		background: var(--line-strong);
 	}
 
-	.portrait-corner.right {
-		right: auto;
-		left: -3px;
-	}
-
-	.player-title {
-		font-size: 54px;
-		font-weight: 900;
-		line-height: 1.05;
-		letter-spacing: -0.02em;
-		color: #ffffff;
-		margin-top: 4px;
-	}
-
-	.player-title.right {
-		text-align: right;
-	}
-
-	.metrics-row {
-		display: flex;
-		gap: 32px;
-		padding-top: 16px;
-		border-top: 2px solid rgba(255, 255, 255, 0.24);
-	}
-
-	.metrics-row.right {
-		justify-content: flex-end;
-	}
-
-	.metric {
+	.player-meta {
+		flex: 1;
+		min-width: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
+		gap: 12px;
 	}
 
-	.metric.right {
-		align-items: flex-end;
-	}
-
-	.metric-val {
+	.player-name {
 		font-size: 28px;
-		font-weight: 700;
-		color: #ffffff;
-		line-height: 1;
+		font-weight: 900;
+		line-height: 1.1;
+		letter-spacing: -0.02em;
+		color: var(--ink-primary);
+		display: -webkit-box;
+		line-clamp: 2;
+		-webkit-line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+		word-break: break-word;
 	}
 
-	.metric-name {
-		font-size: 14px;
+	.pp-block {
+		padding-top: 10px;
+		border-top: 1.5px solid var(--line-subtle);
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+
+	.pp-val {
+		font-size: 22px;
+		font-weight: 700;
+		color: var(--ink-primary);
+		line-height: 1.05;
+	}
+
+	.pp-label {
+		font-size: 13px;
 		font-weight: 500;
 		color: var(--ink-muted);
 	}
 
-	/* === CENTER SEAL === */
-	.center-seal {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		z-index: 3;
-	}
-
-	.seal-card {
-		width: 192px;
-		position: relative;
-		background: var(--bg-invert);
-		color: var(--ink-on-invert);
-		padding: 26px 18px;
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 14px;
-		border: 3px solid var(--line-strong);
-		box-shadow: 0 0 0 10px var(--bg-ground), 0 0 0 12px rgba(255, 255, 255, 0.3);
-	}
-
-	.seal-heading {
-		font-size: 15px;
-		font-weight: 700;
-		color: #000000;
-		text-align: center;
-	}
-
-	.seal-vs {
-		font-size: 56px;
-		font-weight: 900;
-		line-height: 1;
-		color: #000000;
-		letter-spacing: -0.04em;
-	}
-
-	.seal-frog-wrap {
-		position: relative;
-		width: 68px;
-		height: 61px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		flex-shrink: 0;
-		contain: layout style;
-	}
-
-	.seal-frog-wrap :global(.seal-frog) {
-		position: absolute;
-		width: 272px;
-		height: auto;
-		max-width: none;
-		display: block;
-		transform-origin: 50% 50%;
-		will-change: transform;
-		backface-visibility: hidden;
-		transform: translate3d(0, 0, 0) scale3d(0.25, 0.25, 1) rotateZ(0.02deg);
-		animation: frogBreathe 3.8s cubic-bezier(0.37, 0, 0.63, 1) infinite;
-	}
-
-	/* === BOTTOM DOCK === */
-	.bottom-dock {
-		position: relative;
-		border-top: 2px solid var(--line-strong);
-		display: grid;
-		grid-template-columns: 560px 1fr;
-		background: var(--bg-ground);
-		z-index: 5;
-	}
-
-	.bottom-dock.has-casters {
-		grid-template-columns: 470px 1fr 450px;
-	}
-
-	.bottom-dock.has-casters .countdown-zone,
-	.bottom-dock.has-casters .pool-preview-strip {
-		padding: 22px 36px;
-	}
-
-	.casters-zone {
-		padding: 22px 36px;
-		border-left: 2px solid var(--line-strong);
-		display: flex;
-		align-items: center;
-	}
-
-	.countdown-zone {
-		padding: 22px 56px;
-		border-right: 2px solid var(--line-strong);
-		display: flex;
-		flex-direction: column;
-		justify-content: center;
-		gap: 8px;
-	}
-
-	.countdown-meta {
+	/* === VS DIVIDER === */
+	.vs-divider {
 		display: flex;
 		align-items: center;
 		gap: 12px;
 	}
 
-	.live-square {
-		width: 12px;
-		height: 12px;
-		background: rgba(255, 255, 255, 0.3);
+	.vs-rule {
+		flex: 1;
+		height: 2px;
+		background: var(--line-bold);
 	}
 
-	.live-square.running {
-		background: #ffffff;
-		animation: tallyPulse 1.1s steps(2, start) infinite;
-	}
-
-	.countdown-label {
-		font-size: 18px;
-		font-weight: 600;
-		color: var(--ink-secondary);
-	}
-
-	.countdown-digits {
-		font-size: 84px;
-		font-weight: 900;
-		line-height: 1;
-		letter-spacing: -0.03em;
-		color: #ffffff;
-	}
-
-	.countdown-digits.has-hours {
-		font-size: 56px;
-	}
-
-	.countdown-digits.is-long {
-		font-size: 46px;
-	}
-
-	.bottom-dock.has-casters .countdown-digits.has-hours {
-		font-size: 52px;
-	}
-
-	.bottom-dock.has-casters .countdown-digits.is-long {
-		font-size: 42px;
-	}
-
-	.pool-preview-strip {
-		padding: 22px 56px;
+	.vs-seal {
+		background: var(--bg-invert);
+		color: var(--ink-on-invert);
+		border: 2px solid var(--line-strong);
+		padding: 10px 18px;
 		display: flex;
 		flex-direction: column;
-		justify-content: center;
-		gap: 14px;
+		align-items: center;
+		gap: 4px;
+		box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.58);
 	}
 
-	.strip-head {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-	}
-
-	.strip-title {
-		font-size: 20px;
+	.vs-headline {
+		font-size: 11px;
 		font-weight: 700;
-		color: #ffffff;
-	}
-
-	.strip-count {
-		font-size: 16px;
-		font-weight: 500;
-		color: var(--ink-secondary);
-	}
-
-	.strip-covers {
-		display: flex;
-		gap: 14px;
-	}
-
-	.mini-map {
-		width: 92px;
-		height: 92px;
-		border: 2px solid rgba(255, 255, 255, 0.4);
-		position: relative;
+		color: var(--ink-on-invert);
+		text-align: center;
+		max-width: 190px;
+		white-space: nowrap;
 		overflow: hidden;
-		background: var(--bg-elevated);
+		text-overflow: ellipsis;
 	}
 
-	.mini-more {
-		background: var(--bg-plate);
-		border-color: var(--line-mid);
-		color: var(--ink-secondary);
-		font-size: 20px;
-		font-weight: 700;
+	.vs-center-row {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+
+	.vs-stamp {
+		font-size: 32px;
+		font-weight: 900;
+		line-height: 1;
+		letter-spacing: -0.04em;
+		color: var(--ink-on-invert);
+	}
+
+	.vs-frog-wrap {
+		width: 34px;
+		height: 30px;
+		position: relative;
 		display: flex;
 		align-items: center;
 		justify-content: center;
+		overflow: hidden;
 	}
 
-	.mini-map img {
+	.vs-frog-wrap :global(.vs-frog) {
+		width: 34px;
+		height: auto;
+		display: block;
+	}
+
+	/* === CHROVIEWER STAGE === */
+	.viewer-column {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		z-index: 1;
+		min-width: 0;
+		min-height: 0;
+		background: #000000;
+	}
+
+	/* === COMPACT BOTTOM DOCK (128px) === */
+	.bottom-dock {
+		position: relative;
+		z-index: 5;
+		border-top: 2px solid var(--line-strong);
+		background: var(--bg-ground);
+		display: grid;
+		grid-template-columns: 440px 1fr;
+		min-height: 0;
+	}
+
+	.bottom-dock.has-casters {
+		grid-template-columns: 440px 1fr 440px;
+	}
+
+	.countdown-zone {
+		padding: 16px 28px;
+		border-right: 2px solid var(--line-strong);
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		gap: 6px;
+		min-width: 0;
+	}
+
+	.countdown-meta {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+
+	.live-square {
+		width: 10px;
+		height: 10px;
+		background: var(--ink-muted);
+		flex-shrink: 0;
+	}
+
+	.live-square.running {
+		background: var(--accent-p1);
+	}
+
+	.countdown-label {
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--ink-secondary);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.countdown-digits {
+		font-size: 52px;
+		font-weight: 900;
+		line-height: 0.96;
+		letter-spacing: -0.03em;
+		color: var(--ink-primary);
+	}
+
+	.countdown-digits.has-hours {
+		font-size: 40px;
+	}
+
+	.countdown-digits.is-long {
+		font-size: 32px;
+	}
+
+	/* === NOW PLAYING STRIP === */
+	.now-playing-strip {
+		padding: 16px 32px;
+		display: flex;
+		align-items: center;
+		gap: 20px;
+		min-width: 0;
+	}
+
+	.np-cover {
+		width: 84px;
+		height: 84px;
+		flex-shrink: 0;
+		border: 2px solid var(--line-strong);
+		background: var(--bg-elevated);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		overflow: hidden;
+	}
+
+	.np-cover img {
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
 		display: block;
-		filter: grayscale(35%) contrast(1.08);
 	}
 
-	.mini-key {
-		position: absolute;
-		bottom: 0;
-		left: 0;
-		right: 0;
-		background: rgba(0, 0, 0, 0.85);
-		color: #ffffff;
+	.np-cover-fallback {
+		font-size: 20px;
+		font-weight: 900;
+		color: var(--ink-muted);
+	}
+
+	.np-details {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	.np-top-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+	}
+
+	.np-kicker {
 		font-size: 12px;
 		font-weight: 700;
-		padding: 2px 6px;
-		text-align: center;
+		color: var(--ink-secondary);
+		margin-right: 4px;
 	}
 
-	/* === AMBIENT ANIMATIONS === */
-	@keyframes frogBreathe {
-		0%, 100% { transform: translate3d(0, 0, 0) scale3d(0.25, 0.25, 1) rotateZ(0.02deg); }
-		50% { transform: translate3d(0, -0.75px, 0) scale3d(0.259, 0.262, 1) rotateZ(0.02deg); }
-	}
-	@keyframes tallyPulse { 0% { opacity: 1; } 100% { opacity: 0.2; } }
-
-	@media (prefers-reduced-motion: reduce) {
-		.seal-frog-wrap :global(.seal-frog),
-		.live-square.running {
-			animation: none;
-		}
+	.np-key {
+		padding: 2px 7px;
+		border: 1.5px solid var(--line-bold);
+		color: var(--ink-primary);
+		font-size: 11px;
+		font-weight: 700;
 	}
 
-	.winter-seal-snow {
-		display: none;
-		position: absolute;
-		top: -14px;
-		left: -3px;
-		width: calc(100% + 6px);
-		height: 20px;
-		pointer-events: none;
-		z-index: 4;
+	.np-diff {
+		padding: 2px 8px;
+		background: var(--bg-invert);
+		color: var(--ink-on-invert);
+		font-size: 11px;
+		font-weight: 900;
 	}
 
-	.winter-dock-drift {
-		display: none;
-		position: absolute;
-		top: -12px;
-		height: 15px;
-		pointer-events: none;
-		z-index: 6;
+	.np-char {
+		padding: 2px 7px;
+		border: 1.5px solid var(--line-strong);
+		color: var(--ink-primary);
+		font-size: 11px;
+		font-weight: 700;
 	}
 
-	.winter-dock-drift.drift-left {
-		left: 44px;
-		width: 220px;
+	.np-title-row {
+		display: flex;
+		align-items: baseline;
+		gap: 12px;
+		min-width: 0;
 	}
 
-	.winter-dock-drift.drift-mid {
-		left: 615px;
-		width: 270px;
+	.np-title {
+		font-size: 22px;
+		font-weight: 700;
+		color: var(--ink-primary);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		flex-shrink: 1;
+		min-width: 0;
 	}
 
-	.bottom-dock.has-casters .winter-dock-drift.drift-mid {
-		left: 530px;
+	.np-sub {
+		font-size: 14px;
+		font-weight: 500;
+		color: var(--ink-secondary);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		flex-shrink: 1;
+		min-width: 0;
 	}
 
-	.winter-dock-drift.drift-right {
-		right: 90px;
-		width: 185px;
+	.np-progress-row {
+		display: flex;
+		align-items: center;
+		gap: 14px;
 	}
 
-	.bottom-dock.has-casters .winter-dock-drift.drift-right {
-		right: 120px;
+	.np-bar-track {
+		flex: 1;
+		height: 4px;
+		background: var(--line-subtle);
+		overflow: hidden;
 	}
 
-	:global(.stage-root[data-theme='winter']) .winter-seal-snow,
-	:global(.stage-root[data-theme='winter']) .winter-dock-drift {
-		display: block;
+	.np-bar-fill {
+		height: 100%;
+		background: var(--line-strong);
+		transition: width 240ms linear;
 	}
 
-	:global(.stage-root[data-theme='winter']) .v-seam {
-		background: rgba(156, 214, 255, 0.24);
+	.np-time {
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ink-secondary);
+		flex-shrink: 0;
 	}
 
-	:global(.stage-root[data-theme='winter']) .seal-frog-wrap {
-		height: 72px;
+	.np-idle {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		min-width: 0;
 	}
 
-	:global(.stage-root[data-theme='winter']) .seal-frog-wrap :global(.saba-mark-winter) {
-		width: 240px;
+	.np-idle-head {
+		display: flex;
+		align-items: baseline;
+		gap: 14px;
 	}
 
-	:global(.stage-root[data-theme='winter']) .seal-card {
-		background: linear-gradient(
-			135deg,
-			var(--bg-invert) 0 38%,
-			#dceeff 38% 44%,
-			var(--bg-invert) 44% 100%
-		);
-		border-color: var(--line-strong);
-		box-shadow:
-			0 0 0 10px var(--bg-ground),
-			0 0 0 12px rgba(156, 214, 255, 0.45),
-			16px 16px 0 var(--winter-ice);
+	.np-pool-name {
+		font-size: 20px;
+		font-weight: 700;
+		color: var(--ink-primary);
+	}
+
+	.np-pool-count {
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ink-secondary);
+	}
+
+	.np-idle-sub {
+		font-size: 14px;
+		color: var(--ink-muted);
+	}
+
+	.casters-zone {
+		padding: 0 24px;
+		border-left: 2px solid var(--line-strong);
+		display: flex;
+		align-items: center;
+		min-width: 0;
 	}
 </style>

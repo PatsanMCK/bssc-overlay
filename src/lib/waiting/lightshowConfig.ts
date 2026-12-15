@@ -4,11 +4,10 @@ import type {
 	LightshowMapEntry,
 	LightshowNowPlaying,
 	LightshowPlaybackMode,
-	LightshowProtoConfig
+	WaitingLightshowConfig
 } from './types';
 
 export const CHROVIEWER_ORIGIN = 'https://chroviewer.artemis.shyyluna.dev';
-export const PROTO_STORAGE_KEY = 'bssc:proto:waiting-lightshow:v1';
 
 const DIFFICULTY_RANK: Record<LightshowDifficulty, number> = {
 	Easy: 1,
@@ -18,7 +17,7 @@ const DIFFICULTY_RANK: Record<LightshowDifficulty, number> = {
 	ExpertPlus: 5
 };
 
-export function createDefaultProtoConfig(): LightshowProtoConfig {
+export function createDefaultWaitingLightshowConfig(): WaitingLightshowConfig {
 	return {
 		source: 'pool',
 		customMaps: [],
@@ -144,7 +143,7 @@ export function normalizeBeatSaverMapToEntry(raw: unknown): LightshowMapEntry | 
 }
 
 export function resolveActiveLightshowQueue(
-	config: LightshowProtoConfig,
+	config: WaitingLightshowConfig,
 	poolMaps: readonly PoolMap[]
 ): LightshowMapEntry[] {
 	if (config.source === 'custom') {
@@ -285,7 +284,8 @@ export function parseLightshowSongMessage(
 		artist: matched?.artist ?? '',
 		mapper: matched?.mapper ?? '',
 		coverUrl: matched?.coverUrl ?? '',
-		characteristic: String(song.characteristic ?? matched?.characteristic ?? 'Standard').trim() || 'Standard',
+		characteristic:
+			String(song.characteristic ?? matched?.characteristic ?? 'Standard').trim() || 'Standard',
 		difficulty: normalizeLightshowDifficulty(song.difficulty ?? matched?.difficulty),
 		durationSeconds,
 		currentSeconds,
@@ -314,8 +314,8 @@ function sanitizeSavedEntry(raw: unknown): LightshowMapEntry | null {
 	};
 }
 
-export function normalizeProtoConfig(raw: unknown): LightshowProtoConfig {
-	const defaults = createDefaultProtoConfig();
+export function normalizeWaitingLightshowConfig(raw: unknown): WaitingLightshowConfig {
+	const defaults = createDefaultWaitingLightshowConfig();
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaults;
 	const parsed = raw as Record<string, unknown>;
 	const source =
@@ -346,25 +346,4 @@ export function normalizeProtoConfig(raw: unknown): LightshowProtoConfig {
 		reloadNonce,
 		updatedAtMs
 	};
-}
-
-export function loadProtoConfig(): LightshowProtoConfig {
-	const defaults = createDefaultProtoConfig();
-	if (typeof localStorage === 'undefined') return defaults;
-	try {
-		const raw = localStorage.getItem(PROTO_STORAGE_KEY);
-		if (!raw) return defaults;
-		return normalizeProtoConfig(JSON.parse(raw));
-	} catch {
-		return defaults;
-	}
-}
-
-export function saveProtoConfig(cfg: LightshowProtoConfig): void {
-	if (typeof localStorage === 'undefined') return;
-	try {
-		localStorage.setItem(PROTO_STORAGE_KEY, JSON.stringify(cfg));
-	} catch {
-		// Ignore storage quota or private-mode failures in prototype
-	}
 }

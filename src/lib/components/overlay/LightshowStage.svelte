@@ -4,12 +4,12 @@
 		CHROVIEWER_ORIGIN,
 		buildChroViewerLightshowUrl,
 		parseLightshowSongMessage
-	} from './lightshowConfig';
+	} from '$lib/waiting/lightshowConfig';
 	import type {
 		LightshowMapEntry,
 		LightshowNowPlaying,
 		LightshowPlaybackMode
-	} from './types';
+	} from '$lib/waiting/types';
 
 	let {
 		entries,
@@ -18,6 +18,7 @@
 		masterVolume = 0.75,
 		useMapEnvironment = true,
 		reloadNonce = 0,
+		monitorMode = false,
 		onnowplaying
 	}: {
 		entries: readonly LightshowMapEntry[];
@@ -26,12 +27,17 @@
 		masterVolume?: number;
 		useMapEnvironment?: boolean;
 		reloadNonce?: number;
+		monitorMode?: boolean;
 		onnowplaying?: (song: LightshowNowPlaying | null) => void;
 	} = $props();
 
 	let iframeEl = $state<HTMLIFrameElement>();
 	let iframeLoaded = $state(false);
 	let nowPlaying = $state<LightshowNowPlaying | null>(null);
+
+	const effectiveVolume = $derived(
+		monitorMode ? 0 : Number.isFinite(masterVolume) ? Math.max(0, Math.min(1, masterVolume)) : 0.75
+	);
 
 	const structuralSignature = $derived.by(() => {
 		const mapPart = entries
@@ -40,7 +46,7 @@
 					`${e.reference}:${e.key}:${e.hash}:${e.characteristic}:${e.difficulty}:${e.durationSeconds}`
 			)
 			.join('|');
-		return `${loop ? 1 : 0}:${playbackMode}:${reloadNonce}#${mapPart}`;
+		return `${loop ? 1 : 0}:${playbackMode}:${reloadNonce}:${monitorMode ? 1 : 0}#${mapPart}`;
 	});
 
 	const viewerUrl = $derived.by(() => {
@@ -49,7 +55,7 @@
 			buildChroViewerLightshowUrl(entries, {
 				loop,
 				playbackMode,
-				masterVolume,
+				masterVolume: effectiveVolume,
 				useMapEnvironment,
 				reloadNonce
 			})
@@ -59,12 +65,11 @@
 	function pushViewerSettings() {
 		const win = iframeEl?.contentWindow;
 		if (!win || !iframeLoaded) return;
-		const safeVol = Number.isFinite(masterVolume) ? Math.max(0, Math.min(1, masterVolume)) : 0.75;
 		win.postMessage(
 			{
 				type: 'beatkhana:viewer-settings',
-				masterVolume: safeVol,
-				songVolume: safeVol,
+				masterVolume: effectiveVolume,
+				songVolume: effectiveVolume,
 				hitsoundVolume: 0,
 				lights: 'full-lightshow',
 				settings: {
@@ -85,7 +90,7 @@
 
 	$effect(() => {
 		// Push smooth live volume / environment adjustments without reloading iframe
-		masterVolume;
+		effectiveVolume;
 		useMapEnvironment;
 		if (iframeLoaded) {
 			pushViewerSettings();
@@ -142,8 +147,8 @@
 				<span class="empty-kicker display">Zen Lightshow</span>
 				<h2 class="empty-title display">No maps queued</h2>
 				<p class="empty-copy">
-					Open <strong>Lightshow Queue</strong> in the corner to add BeatSaver map keys, or switch
-					the source to <strong>Current Map Pool</strong>.
+					Add BeatSaver map keys in <strong>Control Desk → Waiting Screen</strong>, or switch the
+					queue source to <strong>Current Map Pool</strong>.
 				</p>
 			</div>
 		</div>
