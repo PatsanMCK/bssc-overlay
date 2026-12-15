@@ -99,6 +99,20 @@
 	{/snippet}
 
 	<main class="stage-grid">
+		<div class="viewer-column">
+			<LightshowStage
+				entries={queue}
+				{loop}
+				{playbackMode}
+				{masterVolume}
+				{useMapEnvironment}
+				{reloadNonce}
+				onnowplaying={(song) => {
+					nowPlaying = song;
+				}}
+			/>
+		</div>
+
 		<aside class="matchup-rail" aria-label="Matchup">
 			{@render playerCard('p1', overlay.p1)}
 
@@ -118,20 +132,6 @@
 
 			{@render playerCard('p2', overlay.p2)}
 		</aside>
-
-		<div class="viewer-column">
-			<LightshowStage
-				entries={queue}
-				{loop}
-				{playbackMode}
-				{masterVolume}
-				{useMapEnvironment}
-				{reloadNonce}
-				onnowplaying={(song) => {
-					nowPlaying = song;
-				}}
-			/>
-		</div>
 	</main>
 
 	<footer class="bottom-dock" class:has-casters={showCasters}>
@@ -233,18 +233,22 @@
 		overflow: hidden;
 	}
 
-	/* === MAIN STAGE: LEFT MATCHUP RAIL + CENTER/RIGHT CHROVIEWER === */
+	/* === MAIN STAGE: FULL-BLEED CHROVIEWER WITH FLOATING MATCHUP OVERLAY === */
 	.stage-grid {
 		min-height: 0;
-		display: grid;
-		grid-template-columns: 440px 1fr;
 		position: relative;
+		overflow: hidden;
 		z-index: 4;
 	}
 
 	.matchup-rail {
-		background: var(--bg-ground);
-		border-right: 2px solid var(--line-strong);
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: 0;
+		width: 440px;
+		z-index: 4;
+		pointer-events: none;
 		display: grid;
 		grid-template-rows: 1fr auto 1fr;
 		padding: 20px 26px;
@@ -254,8 +258,11 @@
 
 	.player-card {
 		position: relative;
-		background: var(--bg-plate);
-		border: 1.5px solid var(--line-mid);
+		background: color-mix(in srgb, var(--bg-plate) 62%, transparent);
+		backdrop-filter: blur(20px) saturate(1.15);
+		-webkit-backdrop-filter: blur(20px) saturate(1.15);
+		border: 1.5px solid var(--line-bold);
+		box-shadow: 8px 8px 0 rgba(0, 0, 0, 0.52);
 		padding: 20px 22px 20px 26px;
 		display: flex;
 		flex-direction: column;
@@ -410,7 +417,7 @@
 	.vs-rule {
 		flex: 1;
 		height: 2px;
-		background: var(--line-mid);
+		background: var(--line-bold);
 	}
 
 	.vs-seal {
@@ -422,7 +429,7 @@
 		flex-direction: column;
 		align-items: center;
 		gap: 4px;
-		box-shadow: 0 0 0 6px var(--bg-ground);
+		box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.58);
 	}
 
 	.vs-headline {
@@ -468,7 +475,11 @@
 
 	/* === CHROVIEWER STAGE === */
 	.viewer-column {
-		position: relative;
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		z-index: 1;
 		min-width: 0;
 		min-height: 0;
 		background: #000000;
