@@ -293,22 +293,34 @@ export function parseLightshowSongMessage(
 	};
 }
 
+function sanitizeCoverUrl(raw: unknown): string {
+	const val = String(raw ?? '').trim().slice(0, 512);
+	if (!val) return '';
+	if (val.startsWith('/') && !val.startsWith('//')) return val;
+	try {
+		const parsed = new URL(val);
+		return parsed.protocol === 'https:' ? parsed.toString() : '';
+	} catch {
+		return '';
+	}
+}
+
 function sanitizeSavedEntry(raw: unknown): LightshowMapEntry | null {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
 	const item = raw as Record<string, unknown>;
-	const key = String(item.key ?? '').trim();
-	const hash = String(item.hash ?? '').trim();
-	const reference = String(item.reference ?? (key || hash)).trim();
+	const key = String(item.key ?? '').trim().slice(0, 32);
+	const hash = String(item.hash ?? '').trim().slice(0, 64);
+	const reference = String(item.reference ?? (key || hash)).trim().slice(0, 64);
 	if (!reference) return null;
 	return {
 		reference,
 		key,
 		hash,
-		name: String(item.name ?? '').trim() || reference,
-		artist: String(item.artist ?? '').trim(),
-		mapper: String(item.mapper ?? '').trim(),
-		coverUrl: String(item.coverUrl ?? '').trim(),
-		characteristic: String(item.characteristic ?? '').trim() || 'Standard',
+		name: String(item.name ?? '').trim().slice(0, 240) || reference,
+		artist: String(item.artist ?? '').trim().slice(0, 160),
+		mapper: String(item.mapper ?? '').trim().slice(0, 160),
+		coverUrl: sanitizeCoverUrl(item.coverUrl),
+		characteristic: String(item.characteristic ?? '').trim().slice(0, 48) || 'Standard',
 		difficulty: normalizeLightshowDifficulty(item.difficulty),
 		durationSeconds: sanitizeDuration(item.durationSeconds, 180)
 	};

@@ -307,5 +307,21 @@ describe('Waiting Lightshow Config', () => {
 		assert.equal(fallbackFields.masterVolume, 0);
 		assert.equal(fallbackFields.reloadNonce, 0);
 		assert.equal(fallbackFields.updatedAtMs, 0);
+
+		const coverSanitized = normalizeWaitingLightshowConfig({
+			customMaps: [
+				{ reference: 'a1', name: 'X'.repeat(400), coverUrl: 'http://192.168.1.1/track.png' },
+				{ reference: 'a2', name: 'Ok', coverUrl: 'javascript:alert(1)' },
+				{ reference: 'a3', name: 'ProtoRel', coverUrl: '//evil.example/x.png' },
+				{ reference: 'a4', name: 'ValidHttps', coverUrl: 'https://cdn.beatsaver.com/abc.jpg' },
+				{ reference: 'a5', name: 'ValidLocal', coverUrl: '/pools/cover.png' }
+			]
+		});
+		assert.equal(coverSanitized.customMaps[0].name.length, 240);
+		assert.equal(coverSanitized.customMaps[0].coverUrl, '');
+		assert.equal(coverSanitized.customMaps[1].coverUrl, '');
+		assert.equal(coverSanitized.customMaps[2].coverUrl, '');
+		assert.equal(coverSanitized.customMaps[3].coverUrl, 'https://cdn.beatsaver.com/abc.jpg');
+		assert.equal(coverSanitized.customMaps[4].coverUrl, '/pools/cover.png');
 	});
 });
