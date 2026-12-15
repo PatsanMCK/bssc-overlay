@@ -131,16 +131,6 @@
 					nowPlaying = song;
 				}}
 			/>
-
-			{#if queue.length > 0}
-				<div class="zen-badge">
-					<span class="zen-pill display">Zen Lightshow</span>
-					<span class="zen-meta tabular">
-						{queue.length} {queue.length === 1 ? 'map' : 'maps'} ·
-						{playbackMode === 'random' ? 'Shuffle' : 'Order'}
-					</span>
-				</div>
-			{/if}
 		</div>
 	</main>
 
@@ -482,35 +472,6 @@
 		min-width: 0;
 		min-height: 0;
 		background: #000000;
-	}
-
-	.zen-badge {
-		position: absolute;
-		top: 18px;
-		left: 20px;
-		z-index: 4;
-		display: inline-flex;
-		align-items: center;
-		background: var(--bg-ground);
-		border: 1.5px solid var(--line-strong);
-		box-shadow: 5px 5px 0 rgba(0, 0, 0, 0.72);
-		pointer-events: none;
-	}
-
-	.zen-pill {
-		padding: 6px 12px;
-		background: var(--bg-invert);
-		color: var(--ink-on-invert);
-		font-size: 12px;
-		font-weight: 900;
-		letter-spacing: 0.02em;
-	}
-
-	.zen-meta {
-		padding: 6px 12px;
-		font-size: 12px;
-		font-weight: 600;
-		color: var(--ink-secondary);
 	}
 
 	/* === COMPACT BOTTOM DOCK (128px) === */
