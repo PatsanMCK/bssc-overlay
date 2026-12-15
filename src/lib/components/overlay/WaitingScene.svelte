@@ -184,7 +184,7 @@
 				</div>
 
 				<div class="player-meta">
-					<h2 class="player-name display" use:fitPlayerName={player.name}>
+					<h2 class="player-name display" data-multiline="0" use:fitPlayerName={player.name}>
 						<span class="player-name-inner">{player.name}</span>
 					</h2>
 					<div class="pp-block tabular">
@@ -491,7 +491,7 @@
 		display: inline-block;
 	}
 
-	.player-name[data-multiline='1'] {
+	.player-name:global([data-multiline='1']) {
 		white-space: normal;
 		display: -webkit-box;
 		line-clamp: 2;
@@ -501,7 +501,7 @@
 		overflow-wrap: break-word;
 	}
 
-	.player-name[data-multiline='1'] .player-name-inner {
+	.player-name:global([data-multiline='1']) .player-name-inner {
 		display: inline;
 	}
 
