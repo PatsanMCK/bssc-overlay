@@ -536,20 +536,21 @@
 		background: var(--bg-invert);
 		color: var(--ink-on-invert);
 		border: 2px solid var(--line-strong);
-		padding: 10px 18px;
+		padding: 16px 28px;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: 4px;
-		box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.58);
+		gap: 8px;
+		box-shadow: 8px 8px 0 rgba(0, 0, 0, 0.58);
 	}
 
 	.vs-headline {
-		font-size: 11px;
+		font-size: 14px;
 		font-weight: 700;
+		letter-spacing: 0.02em;
 		color: var(--ink-on-invert);
 		text-align: center;
-		max-width: 190px;
+		max-width: 260px;
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -558,11 +559,11 @@
 	.vs-center-row {
 		display: flex;
 		align-items: center;
-		gap: 10px;
+		gap: 14px;
 	}
 
 	.vs-stamp {
-		font-size: 32px;
+		font-size: 42px;
 		font-weight: 900;
 		line-height: 1;
 		letter-spacing: -0.04em;
@@ -570,7 +571,7 @@
 	}
 
 	.vs-frog-wrap {
-		height: 40px;
+		height: 52px;
 		position: relative;
 		display: flex;
 		align-items: center;
@@ -578,8 +579,8 @@
 	}
 
 	.vs-frog-wrap :global(.vs-frog) {
-		max-width: 40px;
-		max-height: 40px;
+		max-width: 52px;
+		max-height: 52px;
 		width: auto;
 		height: auto;
 		object-fit: contain;
