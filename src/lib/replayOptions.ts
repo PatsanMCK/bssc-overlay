@@ -10,8 +10,10 @@ export const saberOptions = [
 	{ value: 'cube-community-new', label: 'Cube Community' },
 	{ value: 'cube-community-v1', label: 'Cube Community V1' },
 	{ value: 'euc', label: 'European Championship' },
+	{ value: 'saba-cup', label: 'SABA Cup Saber' },
 	{ value: 'sc-saber', label: 'SC Saber' },
 	{ value: 'sc-saber-cc', label: 'SC Saber CC' },
+	{ value: 'speed-cup', label: 'Speed Cup Saber' },
 	{ value: 'spider-slider-sticks', label: 'Spider Slider Sticks' }
 ] as const;
 
