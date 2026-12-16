@@ -192,10 +192,6 @@
 	{/snippet}
 
 	<main class="stage-grid">
-		<div class="floating-logo">
-			<SabaMark alt="BSSC Logo" />
-		</div>
-
 		<div class="viewer-column">
 			<LightshowStage
 				entries={activeQueue}
@@ -341,39 +337,9 @@
 		z-index: 4;
 	}
 
-	.floating-logo {
-		position: absolute;
-		top: 22px;
-		left: 24px;
-		z-index: 5;
-		width: 68px;
-		height: 68px;
-		background: var(--bg-invert);
-		box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.52);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		pointer-events: none;
-	}
-
-	.floating-logo :global(img) {
-		width: 50px;
-		height: auto;
-		display: block;
-	}
-
-	:global(.stage-root[data-theme='winter']) .floating-logo {
-		background: linear-gradient(
-			135deg,
-			var(--bg-invert) 0 36%,
-			#d6ecff 36% 45%,
-			var(--bg-invert) 45% 100%
-		);
-	}
-
 	.matchup-rail {
 		position: absolute;
-		top: 90px;
+		top: 0;
 		bottom: 0;
 		left: 0;
 		width: 464px;
@@ -604,18 +570,19 @@
 	}
 
 	.vs-frog-wrap {
-		width: 34px;
-		height: 30px;
+		height: 40px;
 		position: relative;
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		overflow: hidden;
 	}
 
 	.vs-frog-wrap :global(.vs-frog) {
-		width: 34px;
+		max-width: 40px;
+		max-height: 40px;
+		width: auto;
 		height: auto;
+		object-fit: contain;
 		display: block;
 	}
 
