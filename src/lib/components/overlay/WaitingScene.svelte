@@ -9,7 +9,6 @@
 		resolveActiveLightshowQueue
 	} from '$lib/waiting/lightshowConfig';
 	import type { LightshowNowPlaying, WaitingLightshowConfig } from '$lib/waiting/types';
-	import BroadcastTopBar from './BroadcastTopBar.svelte';
 	import CastersDock from './CastersDock.svelte';
 	import LightshowStage from './LightshowStage.svelte';
 	import SabaMark from './SabaMark.svelte';
@@ -159,12 +158,6 @@
 </script>
 
 <section class="waiting-scene">
-	<BroadcastTopBar
-		tournamentName={overlay.tournamentName}
-		roundName={overlay.roundName}
-		bestOf={overlay.bestOf}
-	/>
-
 	{#snippet playerCard(slot: 'p1' | 'p2', player: PlayerInfo)}
 		<article class="player-card {slot}">
 			<div class="player-accent {slot}-accent" aria-hidden="true"></div>
@@ -199,6 +192,10 @@
 	{/snippet}
 
 	<main class="stage-grid">
+		<div class="floating-logo">
+			<SabaMark alt="BSSC Logo" />
+		</div>
+
 		<div class="viewer-column">
 			<LightshowStage
 				entries={activeQueue}
@@ -331,7 +328,7 @@
 		background: var(--bg-ground);
 		color: var(--ink-primary);
 		display: grid;
-		grid-template-rows: 112px 1fr 128px;
+		grid-template-rows: 1fr 128px;
 		position: relative;
 		overflow: hidden;
 	}
@@ -344,9 +341,39 @@
 		z-index: 4;
 	}
 
+	.floating-logo {
+		position: absolute;
+		top: 22px;
+		left: 24px;
+		z-index: 5;
+		width: 68px;
+		height: 68px;
+		background: var(--bg-invert);
+		box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.52);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		pointer-events: none;
+	}
+
+	.floating-logo :global(img) {
+		width: 50px;
+		height: auto;
+		display: block;
+	}
+
+	:global(.stage-root[data-theme='winter']) .floating-logo {
+		background: linear-gradient(
+			135deg,
+			var(--bg-invert) 0 36%,
+			#d6ecff 36% 45%,
+			var(--bg-invert) 45% 100%
+		);
+	}
+
 	.matchup-rail {
 		position: absolute;
-		top: 0;
+		top: 90px;
 		bottom: 0;
 		left: 0;
 		width: 464px;
