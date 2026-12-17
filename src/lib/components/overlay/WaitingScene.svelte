@@ -17,11 +17,15 @@
 	let {
 		state: overlay,
 		castersLive,
-		monitorMode = false
+		monitorMode = false,
+		fadeOutMs = 0,
+		audioTail = false
 	}: {
 		state: OverlayState;
 		castersLive?: DiscordCastersLive;
 		monitorMode?: boolean;
+		fadeOutMs?: number;
+		audioTail?: boolean;
 	} = $props();
 
 	const showCasters = $derived(shouldShowCastersDock(castersLive, overlay.casters, 'waiting'));
@@ -157,7 +161,7 @@
 	}
 </script>
 
-<section class="waiting-scene">
+<section class="waiting-scene" class:audio-tail={audioTail} aria-hidden={audioTail || undefined}>
 	{#snippet playerCard(slot: 'p1' | 'p2', player: PlayerInfo)}
 		<article class="player-card {slot}">
 			<div class="player-accent {slot}-accent" aria-hidden="true"></div>
@@ -201,6 +205,7 @@
 				useMapEnvironment={lightshowConfig.useMapEnvironment}
 				reloadNonce={lightshowConfig.reloadNonce}
 				{monitorMode}
+				{fadeOutMs}
 				onnowplaying={(song) => {
 					nowPlaying = song;
 				}}
@@ -327,6 +332,14 @@
 		grid-template-rows: 1fr 128px;
 		position: relative;
 		overflow: hidden;
+	}
+
+	.waiting-scene.audio-tail {
+		position: absolute;
+		inset: 0;
+		opacity: 0;
+		pointer-events: none;
+		z-index: -1;
 	}
 
 	/* === MAIN STAGE: FULL-BLEED CHROVIEWER WITH FLOATING MATCHUP OVERLAY === */

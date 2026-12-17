@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
+	import { computeFadeGain } from '$lib/overlayLogic';
 	import {
 		CHROVIEWER_ORIGIN,
 		buildChroViewerLightshowUrl,
@@ -19,6 +20,7 @@
 		useMapEnvironment = true,
 		reloadNonce = 0,
 		monitorMode = false,
+		fadeOutMs = 0,
 		onnowplaying
 	}: {
 		entries: readonly LightshowMapEntry[];
@@ -28,12 +30,14 @@
 		useMapEnvironment?: boolean;
 		reloadNonce?: number;
 		monitorMode?: boolean;
+		fadeOutMs?: number;
 		onnowplaying?: (song: LightshowNowPlaying | null) => void;
 	} = $props();
 
 	let iframeEl = $state<HTMLIFrameElement>();
 	let iframeLoaded = $state(false);
 	let nowPlaying = $state<LightshowNowPlaying | null>(null);
+	let lastPostedVolume = -1;
 
 	const effectiveVolume = $derived(
 		monitorMode ? 0 : Number.isFinite(masterVolume) ? Math.max(0, Math.min(1, masterVolume)) : 0.75
@@ -62,14 +66,19 @@
 		);
 	});
 
-	function pushViewerSettings() {
+	function pushViewerSettings(volumeOverride?: number) {
 		const win = iframeEl?.contentWindow;
 		if (!win || !iframeLoaded) return;
+		const vol =
+			volumeOverride !== undefined
+				? Math.max(0, Math.min(1, volumeOverride))
+				: effectiveVolume;
+		lastPostedVolume = vol;
 		win.postMessage(
 			{
 				type: 'beatkhana:viewer-settings',
-				masterVolume: effectiveVolume,
-				songVolume: effectiveVolume,
+				masterVolume: vol,
+				songVolume: vol,
 				hitsoundVolume: 0,
 				lights: 'full-lightshow',
 				settings: {
@@ -84,17 +93,52 @@
 		// Reset loaded state & clear stale song info whenever viewerUrl changes
 		viewerUrl;
 		iframeLoaded = false;
+		lastPostedVolume = -1;
 		nowPlaying = null;
 		onnowplaying?.(null);
 	});
 
 	$effect(() => {
-		// Push smooth live volume / environment adjustments without reloading iframe
+		// Push smooth live volume / environment adjustments without reloading iframe;
+		// the transition fade-out below takes priority while leaving Waiting.
 		effectiveVolume;
 		useMapEnvironment;
+		if (fadeOutMs > 0) return;
 		if (iframeLoaded) {
 			pushViewerSettings();
 		}
+	});
+
+	// Smooth perceptual (quadratic ease-out) audio fade-out when transitioning away from Waiting
+	$effect(() => {
+		const durationMs = fadeOutMs;
+		const loaded = iframeLoaded;
+		const startVol = untrack(() => (lastPostedVolume >= 0 ? lastPostedVolume : effectiveVolume));
+		if (durationMs <= 0 || !loaded || monitorMode || startVol <= 0) return;
+
+		const startedAt = performance.now();
+		let rafId = 0;
+		let lastSent = startVol;
+
+		const step = (now: number) => {
+			const gain = computeFadeGain(now - startedAt, durationMs);
+			const nextVol = Math.max(0, Math.min(1, startVol * gain));
+			if (nextVol === 0 || Math.abs(nextVol - lastSent) >= 0.005) {
+				lastSent = nextVol;
+				pushViewerSettings(nextVol);
+			}
+			if (gain > 0) {
+				rafId = requestAnimationFrame(step);
+			} else if (lastSent !== 0) {
+				lastSent = 0;
+				pushViewerSettings(0);
+			}
+		};
+
+		rafId = requestAnimationFrame(step);
+		return () => {
+			if (rafId) cancelAnimationFrame(rafId);
+		};
 	});
 
 	onMount(() => {
@@ -116,7 +160,9 @@
 
 	function handleIframeLoad() {
 		iframeLoaded = true;
-		pushViewerSettings();
+		if (fadeOutMs <= 0) {
+			pushViewerSettings();
+		}
 	}
 </script>
 

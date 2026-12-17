@@ -40,10 +40,13 @@
 	let transitionKey = $state(0);
 	let previewFadeOutMs = $state(0);
 	let previewAudioTail = $state(false);
+	let waitingFadeOutMs = $state(0);
+	let waitingAudioTail = $state(false);
 
 	let swapTimer: ReturnType<typeof setTimeout> | null = null;
 	let endTimer: ReturnType<typeof setTimeout> | null = null;
 	let audioTailTimer: ReturnType<typeof setTimeout> | null = null;
+	let waitingAudioTailTimer: ReturnType<typeof setTimeout> | null = null;
 
 	// Hoisted preview file list so PreviewScene has zero fetch delay on switch
 	// and the upcoming map preview can warm in browser cache ahead of time
@@ -98,13 +101,26 @@
 		previewAudioTail = false;
 	}
 
+	function clearWaitingFade() {
+		if (waitingAudioTailTimer) {
+			clearTimeout(waitingAudioTailTimer);
+			waitingAudioTailTimer = null;
+		}
+		waitingFadeOutMs = 0;
+		waitingAudioTail = false;
+	}
+
 	function runTransition(targetScene: SceneId, style: TransitionStyle) {
 		if (swapTimer) clearTimeout(swapTimer);
 		if (endTimer) clearTimeout(endTimer);
 
 		const leavingPreview = displayedScene === 'preview' && targetScene !== 'preview';
+		const leavingWaiting = displayedScene === 'waiting' && targetScene !== 'waiting';
 		if (targetScene === 'preview') {
 			clearPreviewFade();
+		}
+		if (targetScene === 'waiting') {
+			clearWaitingFade();
 		}
 
 		if (style === 'cut' || prefersReducedMotion()) {
@@ -118,6 +134,17 @@
 					previewAudioTail = false;
 					previewFadeOutMs = 0;
 					audioTailTimer = null;
+				}, tailMs + 40);
+			}
+			if (leavingWaiting && !isMonitor) {
+				const tailMs = 450;
+				waitingFadeOutMs = tailMs;
+				waitingAudioTail = true;
+				if (waitingAudioTailTimer) clearTimeout(waitingAudioTailTimer);
+				waitingAudioTailTimer = setTimeout(() => {
+					waitingAudioTail = false;
+					waitingFadeOutMs = 0;
+					waitingAudioTailTimer = null;
 				}, tailMs + 40);
 			}
 			displayedScene = targetScene;
@@ -135,11 +162,18 @@
 			previewFadeOutMs = Math.max(120, swapAtMs - 30);
 			previewAudioTail = false;
 		}
+		if (leavingWaiting && !isMonitor) {
+			waitingFadeOutMs = Math.max(120, swapAtMs - 30);
+			waitingAudioTail = false;
+		}
 
 		swapTimer = setTimeout(() => {
 			displayedScene = targetScene;
 			if (leavingPreview) {
 				previewFadeOutMs = 0;
+			}
+			if (leavingWaiting) {
+				waitingFadeOutMs = 0;
 			}
 		}, swapAtMs);
 
@@ -199,6 +233,7 @@
 			if (swapTimer) clearTimeout(swapTimer);
 			if (endTimer) clearTimeout(endTimer);
 			if (audioTailTimer) clearTimeout(audioTailTimer);
+			if (waitingAudioTailTimer) clearTimeout(waitingAudioTailTimer);
 			sync.destroy();
 		};
 	});
@@ -206,9 +241,7 @@
 
 <div class="overlay-viewport">
 	<div class="stage-root" data-theme={activeTheme} style={stageScaleStyle}>
-		{#if displayedScene === 'waiting'}
-			<WaitingScene state={sync.state} castersLive={sync.castersLive} monitorMode={isMonitor} />
-		{:else if displayedScene === 'picksbans'}
+		{#if displayedScene === 'picksbans'}
 			<PicksBansScene state={sync.state} castersLive={sync.castersLive} synced={sync.synced} />
 		{:else if displayedScene === 'gameplay'}
 			<GameplayScene state={sync.state} castersLive={sync.castersLive} monitorMode={isMonitor} />
@@ -218,6 +251,16 @@
 			<MatchEndScene state={sync.state} castersLive={sync.castersLive} />
 		{:else if displayedScene === 'casters'}
 			<CastersScene state={sync.state} live={sync.castersLive} />
+		{/if}
+
+		{#if displayedScene === 'waiting' || waitingAudioTail}
+			<WaitingScene
+				state={sync.state}
+				castersLive={sync.castersLive}
+				monitorMode={isMonitor}
+				fadeOutMs={waitingFadeOutMs}
+				audioTail={displayedScene !== 'waiting' && waitingAudioTail}
+			/>
 		{/if}
 
 		{#if displayedScene === 'preview' || previewAudioTail}
