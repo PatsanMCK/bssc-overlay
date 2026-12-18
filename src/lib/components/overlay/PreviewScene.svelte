@@ -34,10 +34,8 @@
 	const showCasters = $derived(shouldShowCastersDock(castersLive, overlay.casters, 'preview'));
 
 	let videoEl = $state<HTMLVideoElement | null>(null);
-	let blurCanvasEl = $state<HTMLCanvasElement | null>(null);
 	let videoFailed = $state(false);
 	let videoEnded = $state(false);
-	let videoFrameReady = $state(false);
 	let autoplayMutedFallback = $state(false);
 	let pendingRestart = false;
 	let elapsedPlaybackSec = $state(0);
@@ -89,7 +87,6 @@
 			lastSig = sig;
 			videoFailed = false;
 			videoEnded = false;
-			videoFrameReady = false;
 			autoplayMutedFallback = false;
 			elapsedPlaybackSec = 0;
 		}
@@ -252,37 +249,6 @@
 		})
 	);
 
-	// Downscaled 480x270 canvas blur (~2fps) avoids running a 60fps 1080p GPU Gaussian blur on <video>
-	$effect(() => {
-		const active = isBlurredShowcase;
-		const frameReady = videoFrameReady;
-		const canvas = blurCanvasEl;
-		const el = untrack(() => videoEl);
-		if (!active || !frameReady || !canvas || !el || audioTail) return;
-
-		const ctx = canvas.getContext('2d');
-		if (!ctx) return;
-
-		const paint = () => {
-			if (el.readyState < 2) return;
-			try {
-				ctx.save();
-				ctx.filter = 'blur(6px) brightness(0.4) contrast(1.06)';
-				ctx.drawImage(el, -14, -8, 508, 286);
-				ctx.restore();
-			} catch {
-				// Ignore transient decode/draw errors
-			}
-		};
-
-		paint();
-		if (monitorMode) return;
-		const tick = setInterval(() => {
-			if (!el.paused && !el.ended) paint();
-		}, 500);
-		return () => clearInterval(tick);
-	});
-
 	const pickedByName = $derived.by(() => {
 		if (!selectedMap) return null;
 		if (selectedMap.status === 'tiebreaker') return 'Tiebreaker';
@@ -311,19 +277,13 @@
 			loop={overlay.preview.loop}
 			muted={monitorMode || overlay.preview.muted || autoplayMutedFallback}
 			onloadedmetadata={handleLoadedMetadata}
-			onloadeddata={() => (videoFrameReady = true)}
 			onplay={() => (videoEnded = false)}
 			onended={() => (videoEnded = true)}
 			onerror={() => (videoFailed = true)}
 		></video>
-		<canvas
-			bind:this={blurCanvasEl}
-			width="480"
-			height="270"
-			class="preview-blur-canvas"
-			class:active={isBlurredShowcase && !audioTail}
-			aria-hidden="true"
-		></canvas>
+		{#if isBlurredShowcase && !audioTail}
+			<div class="preview-blur-overlay" aria-hidden="true"></div>
+		{/if}
 
 		{#if !audioTail}
 		<!-- Initial 0–20s Clean Preview Lower-Third, Bug & Commentary Plate -->
@@ -525,20 +485,16 @@
 		background: var(--bg-ground);
 	}
 
-	.preview-blur-canvas {
+	.preview-blur-overlay {
 		position: absolute;
 		inset: 0;
-		width: 1920px;
-		height: 1080px;
-		opacity: 0;
 		pointer-events: none;
 		z-index: 1;
-		background: var(--bg-ground);
-		transition: opacity 900ms cubic-bezier(0.22, 1, 0.36, 1);
-	}
-
-	.preview-blur-canvas.active {
-		opacity: 1;
+		background: rgba(0, 0, 0, 0.28);
+		backdrop-filter: blur(22px) brightness(0.55) contrast(1.06);
+		-webkit-backdrop-filter: blur(22px) brightness(0.55) contrast(1.06);
+		will-change: opacity;
+		animation: ovFadeIn 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
 	}
 
 	/* === INITIAL LOWER-THIRD === */
