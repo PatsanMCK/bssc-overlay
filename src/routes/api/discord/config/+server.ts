@@ -50,7 +50,11 @@ export const POST: RequestHandler = async ({ request }) => {
 
 		return json({ saved: true, config, channelCheck });
 	} catch (err) {
-		const msg = err instanceof Error ? err.message : 'Failed to update discord.config.json';
-		return json({ error: msg }, { status: msg.includes('snowflake') ? 400 : 500 });
+		const msg = err instanceof Error ? err.message : '';
+		if (msg.includes('snowflake')) {
+			return json({ error: msg }, { status: 400 });
+		}
+		console.error('[BSSC Discord] Failed to update config:', err);
+		return json({ error: 'Failed to update discord.config.json' }, { status: 500 });
 	}
 };

@@ -29,9 +29,16 @@ const {
 	moveCustomStep,
 	removeCustomStep,
 	selectFlowPreset,
+	setMapStatus,
 	toggleProtect,
 	undoLastFlowStep
 } = await import('../src/lib/control/draftActions.ts');
+const {
+	applyBeatKhanaOverlayToState,
+	getTeamDisplayName,
+	resolveSideSelectRolls
+} = await import('../src/lib/services/beatkhanaProcessor.ts');
+const { finiteNonNeg } = await import('../src/lib/format.ts');
 const {
 	buildPlayedResult,
 	buildResetOverlay,
@@ -299,5 +306,133 @@ describe('Control Desk action modules & Casters mock isolation', () => {
 		assert.deepEqual(getVisibleCasters(undefined, casterCfg), MOCK_CASTERS_MEMBERS);
 		assert.deepEqual(getCornerCasters(undefined, casterCfg), MOCK_CASTERS_MEMBERS.slice(0, 2));
 		assert.equal(shouldShowCastersDock(undefined, casterCfg, 'waiting'), true);
+	});
+
+	it('regression: manual selectFlowPreset clears bkMapActionCount, setMapStatus guards null slot, loadUpcoming clears discordIds & clamps bestOf, and BeatKhana edge cases hold', () => {
+		// 1. Manual selectFlowPreset clears stale bkMapActionCount so first step advances to 1 (not 4+)
+		const st = createDefaultState();
+		st.beatkhana.enabled = false;
+		st.draftFlow.bkMatchGuid = 'old-match';
+		st.draftFlow.bkMapActionCount = 4;
+		selectFlowPreset(st, 'bo5-7maps');
+		assert.equal(st.draftFlow.bkMapActionCount, 0);
+		assert.equal(st.draftFlow.bkMatchGuid, null);
+		applyCurrentFlowStep(st, st.maps[0].id);
+		assert.equal(st.draftFlow.currentStepIndex, 1);
+
+		// 2. setMapStatus with null slot on pick/ban is a no-op; ban clears winner
+		const beforeMap = structuredClone(st.maps[1]);
+		setMapStatus(st, st.maps[1].id, 'pick', null);
+		assert.deepEqual(st.maps[1], beforeMap);
+		st.maps[1].winner = 'p1';
+		setMapStatus(st, st.maps[1].id, 'ban', 'p2');
+		assert.equal(st.maps[1].status, 'banned');
+		assert.equal(st.maps[1].winner, null);
+
+		// 3. loadUpcomingMatchIntoWaiting clears stale discordIds/discordNames & clamps maxScore
+		st.p1.discordIds = ['old-111'];
+		st.p1.discordNames = ['old_p1'];
+		st.p2.discordIds = ['old-222'];
+		loadUpcomingMatchIntoWaiting(st, {
+			maxScore: 50,
+			matchType: 'Finals',
+			teams: [
+				{ teamGuid: 't1', teamIndex: 0, points: -10, team: { guid: 't1', name: 'NewP1', seed: -5 } },
+				{ teamGuid: 't2', teamIndex: 1, points: 500, team: { guid: 't2', name: 'NewP2', seed: 2 } }
+			]
+		});
+		assert.equal(st.bestOf, 15);
+		assert.deepEqual(st.p1.discordIds, []);
+		assert.deepEqual(st.p1.discordNames, []);
+		assert.deepEqual(st.p2.discordIds, []);
+		assert.equal(st.p1.seed, 1);
+		assert.equal(st.p1.score, 0);
+		assert.equal(st.p2.score, 99);
+
+		// 4. resolveSideSelectRolls does not default unassigned slot to p1
+		st.p1.name = 'CurrentP1';
+		st.p2.name = 'CurrentP2';
+		const rollRes = resolveSideSelectRolls(st.p1, st.p2, 'p1', {
+			enabled: true,
+			configured: true,
+			status: 'listening',
+			error: null,
+			channelId: '123',
+			p1Roll: null,
+			p2Roll: null,
+			unmatched: [
+				{
+					messageId: 'm1',
+					userId: 'u-stranger',
+					username: 'stranger',
+					displayName: 'Stranger',
+					value: 99,
+					timestampMs: 1000,
+					assignedSlot: null,
+					assignedPlayerName: 'PreviousMatchPlayer'
+				}
+			],
+			missingContentIntent: false,
+			updatedAtMs: 1000
+		});
+		assert.equal(rollRes.p1Roll, null);
+		assert.equal(rollRes.p2Roll, null);
+
+		// 5. getTeamDisplayName rejects non-strings, finiteNonNeg rejects null/empty/bool
+		assert.equal(getTeamDisplayName({ name: 12345 }, 'TBD'), 'TBD');
+		assert.equal(finiteNonNeg(null, 7), 7);
+		assert.equal(finiteNonNeg('', 7), 7);
+		assert.equal(finiteNonNeg(true, 7), 7);
+
+		// 6. BeatKhana: numeric Unix timeout timestamps sync, banned map clears protectedBy, and Map 2 replay notice is not cleared by Map 1 scores
+		const bkSt = createDefaultState();
+		bkSt.draftFlow.bkMatchGuid = 'match-reg';
+		const nowSec = Math.floor(Date.now() / 1000);
+		const map1 = { guid: 'm-1', map: { guid: 'm-1', hash: 'A'.repeat(40), name: 'Map 1', difficulty: 'ExpertPlus' } };
+		const map2 = { guid: 'm-2', map: { guid: 'm-2', hash: 'B'.repeat(40), name: 'Map 2', difficulty: 'ExpertPlus' } };
+		bkSt.maps = [
+			{ ...bkSt.maps[0], id: 'm-1', hash: 'A'.repeat(40), protectedBy: 'p1' },
+			{ ...bkSt.maps[0], id: 'm-2', hash: 'B'.repeat(40), protectedBy: null }
+		];
+		const baseBkMatch = {
+			guid: 'match-reg',
+			maxScore: 3,
+			side1TeamGuid: 't1',
+			teams: [
+				{ teamGuid: 't1', teamIndex: 0, points: 1, replaysRemaining: 1, team: { guid: 't1', name: 'P1', isSolo: true, captain: { guid: 'u1', username: 'P1' } } },
+				{ teamGuid: 't2', teamIndex: 1, points: 0, replaysRemaining: 1, team: { guid: 't2', name: 'P2', isSolo: true, captain: { guid: 'u2', username: 'P2' } } }
+			],
+			mapPool: { name: 'Pool', maps: [map1, map2] },
+			picksBans: [{ mapGuid: 'm-1', actionType: 'mapBan', actionerGuid: 't2', flowOrder: 1 }],
+			scores: [
+				{ mapGuid: 'm-1', teamGuid: 't1', userGuid: 'u1', score: 500_000, accuracy: 96, isCounted: true, createdAt: 1_750_000_001_000 },
+				{ mapGuid: 'm-1', teamGuid: 't2', userGuid: 'u2', score: 450_000, accuracy: 94, isCounted: true, createdAt: 1_750_000_001_500 }
+			]
+		};
+		// Replay notice for Map 2 arrives while Map 1 already has scores + numeric Unix timeout
+		applyBeatKhanaOverlayToState(bkSt, {
+			match: baseBkMatch,
+			notice: { kind: 'replay', teamGuid: 't1', mapGuid: 'm-2' },
+			detail: {
+				operations: {
+					serverTime: nowSec,
+					timeout: { guid: 'to-num', kind: 'team', teamGuid: 't1', durationSeconds: 180, startedAt: nowSec, endsAt: nowSec + 180 }
+				}
+			}
+		});
+		assert.equal(bkSt.maps[0].protectedBy, null, 'banned map must clear protectedBy');
+		assert.equal(bkSt.breakTimeout.active, true, 'numeric Unix timeout timestamps must activate break');
+		assert.equal(bkSt.lastReplayCallEvent?.seq, 1);
+
+		// Intermediate update without notice (Map 2 scores not arrived yet) must NOT clear Map 2 pending notice signature
+		applyBeatKhanaOverlayToState(bkSt, { match: baseBkMatch, notice: null });
+		// Map 2 replay score arrives -> must enrich without double-firing seq
+		const withMap2Replay = structuredClone(baseBkMatch);
+		withMap2Replay.scores.push(
+			{ mapGuid: 'm-2', teamGuid: 't1', userGuid: 'u1', score: 300_000, accuracy: 90, isCallingReplay: true, createdAt: 1_750_000_020_000 },
+			{ mapGuid: 'm-2', teamGuid: 't2', userGuid: 'u2', score: 350_000, accuracy: 93, isCallingReplay: false, createdAt: 1_750_000_020_500 }
+		);
+		applyBeatKhanaOverlayToState(bkSt, { match: withMap2Replay, notice: null });
+		assert.equal(bkSt.lastReplayCallEvent?.seq, 1, 'Map 2 replay must not double-fire after Map 1 scores');
 	});
 });

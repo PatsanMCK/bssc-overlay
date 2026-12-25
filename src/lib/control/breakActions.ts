@@ -30,7 +30,7 @@ export function buildManualTeamBreak(
 		kind: 'team',
 		callerSlot: slot,
 		callerName: label,
-		callerAvatar: (slot ? d[slot].avatarUrl : null) ?? fallbackAvatar,
+		callerAvatar: (slot ? d[slot].avatarUrl : '') || fallbackAvatar,
 		durationSeconds: dur,
 		startedAtMs: nowMs,
 		endsAtMs: nowMs + dur * 1000,
@@ -52,9 +52,12 @@ export function extendManualBreakTimeout(
 			reason: 'BeatKhana! manages this break timer — cannot extend locally'
 		};
 	}
-	const safeExtra = Math.max(1, Math.round(extraSec));
+	if (typeof extraSec !== 'number' || !Number.isFinite(extraSec)) {
+		return { ok: false, reason: 'Invalid extension duration' };
+	}
+	const safeExtra = Math.max(1, Math.min(3600, Math.round(extraSec)));
 	d.breakTimeout.endsAtMs = Math.max(nowMs, d.breakTimeout.endsAtMs) + safeExtra * 1000;
-	d.breakTimeout.durationSeconds = (d.breakTimeout.durationSeconds || 300) + safeExtra;
+	d.breakTimeout.durationSeconds = Math.min(86400, (d.breakTimeout.durationSeconds || 300) + safeExtra);
 	return { ok: true, appliedSec: safeExtra };
 }
 

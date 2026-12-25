@@ -9,14 +9,9 @@ export function stripBeatKhanaSecrets(rawState) {
 	const bk = rawState.beatkhana;
 	if (!bk || typeof bk !== 'object' || Array.isArray(bk)) return rawState;
 
-	const hasAuthToken =
-		Boolean(bk.authToken) || (bk.hasAuthToken === false ? false : Boolean(bk.hasAuthToken));
-	const hasRefreshToken =
-		Boolean(bk.refreshToken) ||
-		(bk.hasRefreshToken === false ? false : Boolean(bk.hasRefreshToken));
-	const hasClientSecret =
-		Boolean(bk.oauthClientSecret) ||
-		(bk.hasClientSecret === false ? false : Boolean(bk.hasClientSecret));
+	const hasAuthToken = Boolean(bk.authToken) || bk.hasAuthToken === true;
+	const hasRefreshToken = Boolean(bk.refreshToken) || bk.hasRefreshToken === true;
+	const hasClientSecret = Boolean(bk.oauthClientSecret) || bk.hasClientSecret === true;
 
 	if (
 		!bk.authToken &&

@@ -5,7 +5,11 @@ import {
 	sanitizeBeatKhanaConfigForClient,
 	updateBeatKhanaConfig
 } from '$lib/server/beatkhanaConfig';
-import { parseJsonBody, validateBeatKhanaApiUrl } from '$lib/server/security';
+import {
+	parseJsonBody,
+	validateBeatKhanaApiUrl,
+	validateBeatKhanaWsUrl
+} from '$lib/server/security';
 import type { BeatKhanaRuntimeConfig } from '$lib/types';
 
 export const GET: RequestHandler = async () => {
@@ -33,6 +37,13 @@ export const POST: RequestHandler = async ({ request }) => {
 			}
 			cfg.apiUrl = urlCheck.apiUrl;
 		}
+		if (cfg.wsUrl !== undefined && String(cfg.wsUrl).trim()) {
+			const wsCheck = validateBeatKhanaWsUrl(cfg.wsUrl);
+			if (!wsCheck.ok) {
+				return json({ error: wsCheck.error }, { status: 400 });
+			}
+			cfg.wsUrl = wsCheck.wsUrl;
+		}
 
 		const saved = await updateBeatKhanaConfig(cfg, {
 			clearToken: Boolean(body.clearToken),
@@ -43,10 +54,11 @@ export const POST: RequestHandler = async ({ request }) => {
 			saved: true,
 			config: sanitizeBeatKhanaConfigForClient(saved)
 		});
-	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : 'Failed to save beatkhana.config.json' },
-			{ status: 500 }
-		);
+	} catch (err: any) {
+		if (typeof err?.status === 'number' && err.status === 400 && err instanceof Error) {
+			return json({ error: err.message }, { status: 400 });
+		}
+		console.error('[BSSC BeatKhana] Failed to save config:', err);
+		return json({ error: 'Failed to save beatkhana.config.json' }, { status: 500 });
 	}
 };

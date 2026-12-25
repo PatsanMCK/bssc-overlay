@@ -1190,15 +1190,29 @@ describe('Property tests: Security, SSRF, Same-Origin, Retry-After & Spotify URI
 				assert.equal(validateSpotifyRedirectUri(`http://127.0.0.1:${port}/api/spotify/callback`).ok, true);
 				assert.equal(validateSpotifyRedirectUri(`http://[::1]:${port}/api/spotify/callback`).ok, true);
 
-				// Rightmost forwarded host wins & localhost converts to loopback 127.0.0.1
+				// Rightmost forwarded host wins ONLY when TRUST_PROXY=1; untrusted headers are ignored by default
 				const mkReq = (hdrs) => ({
 					headers: { get: (k) => hdrs[k.toLowerCase()] ?? null }
 				});
-				const suggestedFromProxy = suggestSpotifyRedirectUri(
-					mkReq({ 'x-forwarded-host': `${evil}, ${host}`, 'x-forwarded-proto': 'http, https' }),
-					new URL(`http://127.0.0.1:${port}/control`)
-				);
-				assert.equal(suggestedFromProxy, `https://${host}/api/spotify/callback`);
+				const prevTrust = process.env.TRUST_PROXY;
+				try {
+					delete process.env.TRUST_PROXY;
+					const suggestedUntrusted = suggestSpotifyRedirectUri(
+						mkReq({ 'x-forwarded-host': `${evil}, ${host}`, 'x-forwarded-proto': 'http, https' }),
+						new URL(`http://127.0.0.1:${port}/control`)
+					);
+					assert.equal(suggestedUntrusted, `http://127.0.0.1:${port}/api/spotify/callback`);
+
+					process.env.TRUST_PROXY = '1';
+					const suggestedFromProxy = suggestSpotifyRedirectUri(
+						mkReq({ 'x-forwarded-host': `${evil}, ${host}`, 'x-forwarded-proto': 'http, https' }),
+						new URL(`http://127.0.0.1:${port}/control`)
+					);
+					assert.equal(suggestedFromProxy, `https://${host}/api/spotify/callback`);
+				} finally {
+					if (prevTrust === undefined) delete process.env.TRUST_PROXY;
+					else process.env.TRUST_PROXY = prevTrust;
+				}
 
 				const suggestedLocal = suggestSpotifyRedirectUri(
 					mkReq({ host: `localhost${trailingDots}:${port}` }),
@@ -1217,7 +1231,7 @@ describe('Property tests: Discord Roll Watcher regex invariants (c5178e7, aa5c40
 		forAll(
 			300,
 			0x7001,
-			(r) => ({ n: r.int(1, 100), bad: r.pick([0, 101, 1000, 9999]), tpl: r.int(0, 5) }),
+			(r) => ({ n: r.int(1, 100), bad: r.pick([0, 101, 1000, 9999]), tpl: r.int(0, 9) }),
 			({ n, bad, tpl }) => {
 				const templates = [
 					`<@123456789012345678> You rolled **${n}**`,
@@ -1227,11 +1241,12 @@ describe('Property tests: Discord Roll Watcher regex invariants (c5178e7, aa5c40
 					`🎲 **Player** rolled **${n}**`,
 					`<@999> rolled 100 sided die: ${n}`,
 					`You rolled ${n}.`,
-					`Dice roll ${n}`,
+					`Dice roll **${n}**`,
 					`**12** rolled **${n}**`,
 					`You rolled... ${n}`
 				];
 				assert.equal(extractRollValue({ content: templates[tpl] }), n, `failed template: ${templates[tpl]}`);
+				assert.equal(extractRollValue({ interaction_metadata: { name: 'roll' }, content: `Dice roll ${n}` }), n);
 				assert.equal(extractRollValue({ content: `You rolled ${bad}` }), null);
 				assert.equal(extractRollValue({ content: `You rolled -${n}` }), null);
 				assert.equal(extractRollValue({ content: `You rolled ${n}.5` }), null);
@@ -1334,8 +1349,11 @@ describe('Integration invariants: WebSocket bridge (/ws vs /control/ws)', () => 
 			assert.equal(received.state.beatkhana.oauthClientSecret, '');
 			assert.equal(received.state.beatkhana.hasAuthToken, true);
 
-			// Read-only /ws cannot overwrite state
-			overlayWs.send(JSON.stringify({ type: 'set_state', state: { ...st, roundName: 'HACKED' } }));
+			// Read-only /ws closes with code 1008 upon receiving any client message and cannot overwrite state
+			const rogueOverlayWs = await connectWs(`ws://127.0.0.1:${port}/ws`);
+			const rogueClosed = new Promise((resolve) => rogueOverlayWs.once('close', (code) => resolve(code)));
+			rogueOverlayWs.send(JSON.stringify({ type: 'set_state', state: { ...st, roundName: 'HACKED' } }));
+			assert.equal(await rogueClosed, 1008);
 
 			// Telemetry seq & mapId gating: wrong mapId ignored, stale seq ignored, valid seq forwarded
 			const telPromise = nextMsg(overlayWs, (m) => m.type === 'telemetry');
@@ -1348,8 +1366,14 @@ describe('Integration invariants: WebSocket bridge (/ws vs /control/ws)', () => 
 			assert.equal(telMsg.p1.accuracy, 100);
 			assert.equal(telMsg.p1.extra, undefined);
 
-			// Racing second control client sending init_state gets authoritative state back
-			const control2 = await connectWs(`ws://127.0.0.1:${port}/control/ws`, { Origin: origin });
+			// Racing second control client sending init_state gets authoritative state back (attach listener before open to avoid missing welcome frame)
+			const control2 = new WebSocket(`ws://127.0.0.1:${port}/control/ws`, { headers: { Origin: origin } });
+			const welcomeStatePromise = nextMsg(control2, (m) => m.type === 'state');
+			await new Promise((resolve, reject) => {
+				control2.once('open', resolve);
+				control2.once('error', reject);
+			});
+			await welcomeStatePromise;
 			const authStatePromise = nextMsg(control2, (m) => m.type === 'state');
 			control2.send(JSON.stringify({ type: 'init_state', state: { ...st, roundName: 'STALE_TAB' } }));
 			const authState = await authStatePromise;

@@ -55,16 +55,45 @@ All credentials you enter in **`/control` → BeatKhana!** are saved permanently
 
 ## Optional — Hosting on Your VPS + Domain Later
 
-1. Copy the repo to your VPS and run:
+1. Copy the repo to your VPS, bind the Node server to loopback (`HOST=127.0.0.1`, the default), and configure proxy trust:
    ```bash
    npm install
    npm run build
-   PORT=3000 node server.js
+   HOST=127.0.0.1 PORT=3001 \
+   ORIGIN=https://overlay.yourdomain.com \
+   TRUST_PROXY=1 \
+   PROTOCOL_HEADER=x-forwarded-proto \
+   HOST_HEADER=x-forwarded-host \
+   BSSC_PROXY_SECRET="<optional-random-32-byte-hex>" \
+   node server.js
    ```
-2. Point your domain's `A` record (`overlay.yourdomain.com`) to your VPS IP and put **Caddy** in front for automatic HTTPS + WebSockets:
+   - `TRUST_PROXY=1` tells same-origin checks and Spotify redirect URI suggestions to trust `X-Forwarded-Host` / `X-Forwarded-Proto` from your reverse proxy.
+   - `BSSC_PROXY_SECRET` (optional, recommended on shared hosts) requires Caddy's `X-BSSC-Proxy-Secret` header on all non-public routes (`/control*`, `/control/ws`, admin `/api/*`) so local/loopback callers cannot bypass Caddy auth.
+2. Put **Caddy** in front with **default-deny `basicauth`** protecting `/control`, `/control/ws`, and admin `/api/*` while leaving only the read-only OBS overlay endpoints public (generate the bcrypt hash with `caddy hash-password` and `chmod 640 /etc/caddy/Caddyfile`):
    ```caddy
+   {
+       admin off
+   }
+
    overlay.yourdomain.com {
-       reverse_proxy localhost:3000
+       @protected {
+           not path /overlay /overlay/* /ws /_app/* /api/previews /previews/* /saba-mark-white.png /saba-mark-black.png /logo.png /favicon.ico /favicon.png /pools/*
+           not {
+               method GET HEAD
+               path /api/waiting/config /api/waiting/events
+           }
+       }
+
+       basicauth @protected {
+           operator <bcrypt-hash-from-caddy-hash-password>
+       }
+
+       reverse_proxy 127.0.0.1:3001 {
+           header_up X-Forwarded-Proto https
+           header_up -X-BSSC-Proxy-Secret
+           # Uncomment if BSSC_PROXY_SECRET is set in systemd/env:
+           # header_up X-BSSC-Proxy-Secret <same-random-32-byte-hex>
+       }
    }
    ```
 3. Add `https://overlay.yourdomain.com/control` to your BeatKhana! OAuth app Redirect URIs (or simply use a `bk_...` API Key!).

@@ -120,8 +120,8 @@ const ROLL_NOISE_RE =
 	/<(?:@!?|@&|#)\d+>|<a?:\w+:\d+>|\b\d*d\d+\b|\b\d+[\s-]+sided\b|(?:\*{1,2})?\b\d+\b(?:\*{1,2})?\s+(?:die|dice)\b|\b\d+\s*(?:-|to)\s*\d+\b|\b(?:round|map|game|match|roll|attempt|try)\s*#\s*\d+\b|\b(?:round|map|game|match|attempt|try)\s+\d+\b|#\d+\b|\b\d+(?:st|nd|rd|th|x)\b/gi;
 
 const ROLL_VALUE_PATTERNS = [
-	/(?:result|total|outcome|got)(?:[^\d-]|(?<!\d)\.(?!\d)){0,20}(?<![\d.-])(\d{1,3})(?![\da-z]|\.\d)/gi,
-	/(?:you\s+)?rolled(?:\s+a)?(?!\s+(?:out|back|over|up|in|into|through)\b)(?:[^\d-]|(?<!\d)\.(?!\d)){0,24}(?<![\d.-])(\d{1,3})(?![\da-z]|\.\d)/gi,
+	/(?:result|total|outcome|got)(?:[^\d.-]|(?<!\d)\.(?!\d)){0,20}(?<![\d.-])(\d{1,3})(?![\da-z]|\.\d)/gi,
+	/(?:you\s+)?rolled(?:\s+a)?(?!\s+(?:out|back|over|up|in|into|through)\b)(?:[^\d.-]|(?<!\d)\.(?!\d)){0,24}(?<![\d.-])(\d{1,3})(?![\da-z]|\.\d)/gi,
 	/\*\*(?<![\d.-])(\d{1,3})(?![\da-z]|\.\d)\*\*/gi
 ];
 const ROLL_FALLBACK_PATTERN = /(?<![\d.-])(\d{1,3})(?![\da-z]|\.\d)/gi;

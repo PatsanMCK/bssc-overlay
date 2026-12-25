@@ -9,6 +9,13 @@ export const VALID_CORNER_POSITIONS: CornerPosition[] = [
 	'bottom-right'
 ];
 const VALID_CORNER_SET = new Set<string>(VALID_CORNER_POSITIONS);
+const MIN_CORNER_OFFSET = -1920;
+const MAX_CORNER_OFFSET = 1920;
+
+function clampCornerOffset(value: unknown, fallback: number): number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+	return Math.max(MIN_CORNER_OFFSET, Math.min(MAX_CORNER_OFFSET, Math.round(value)));
+}
 
 export function getDefaultCornerLayoutForScene(
 	scene: SceneId,
@@ -59,8 +66,8 @@ export function normalizeCornerLayouts(
 		layouts[sc] = raw && VALID_CORNER_SET.has(raw.position)
 			? {
 					position: pos,
-					offsetX: Number.isFinite(raw.offsetX) ? Math.round(raw.offsetX) : def.offsetX,
-					offsetY: Number.isFinite(raw.offsetY) ? Math.round(raw.offsetY) : def.offsetY
+					offsetX: clampCornerOffset(raw.offsetX, def.offsetX),
+					offsetY: clampCornerOffset(raw.offsetY, def.offsetY)
 				}
 			: def;
 	}
@@ -81,8 +88,8 @@ export function resolveCornerLayoutForScene(
 		const def = getDefaultCornerLayoutForScene(scene, raw.position, castersTopOffset);
 		return {
 			position: raw.position,
-			offsetX: Number.isFinite(raw.offsetX) ? Math.round(raw.offsetX) : def.offsetX,
-			offsetY: Number.isFinite(raw.offsetY) ? Math.round(raw.offsetY) : def.offsetY
+			offsetX: clampCornerOffset(raw.offsetX, def.offsetX),
+			offsetY: clampCornerOffset(raw.offsetY, def.offsetY)
 		};
 	}
 	const fallbackPos = VALID_CORNER_SET.has(settings.cornerPosition)
@@ -100,8 +107,8 @@ export function getCornerAlignMode(position: CornerPosition): 'left' | 'center' 
 }
 
 export function getCornerPositionStyle(layout: CornerSceneLayout): string {
-	const x = Number.isFinite(layout.offsetX) ? Math.round(layout.offsetX) : 0;
-	const y = Number.isFinite(layout.offsetY) ? Math.round(layout.offsetY) : 0;
+	const x = clampCornerOffset(layout.offsetX, 0);
+	const y = clampCornerOffset(layout.offsetY, 0);
 	const vProp = layout.position.startsWith('top-') ? `top: ${y}px;` : `bottom: ${y}px;`;
 	const align = getCornerAlignMode(layout.position);
 	const hProp =

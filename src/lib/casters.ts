@@ -81,8 +81,8 @@ export function getVisibleCasters(
 	settings: CastersOverlaySettings
 ): DiscordCasterMember[] {
 	if (settings.mockEnabled) return [...MOCK_CASTERS_MEMBERS];
-	const source = live?.members ?? [];
-	const excluded = new Set(settings.excludedUserIds ?? []);
+	const source = Array.isArray(live?.members) ? live.members : [];
+	const excluded = new Set(Array.isArray(settings.excludedUserIds) ? settings.excludedUserIds : []);
 	const seen = new Set<string>();
 	const out: DiscordCasterMember[] = [];
 	for (const m of source) {

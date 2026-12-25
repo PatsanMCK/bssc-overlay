@@ -30,6 +30,7 @@ function getRuntime() {
 			autoPausedAtMs: 0,
 			sceneActionSeq: 0,
 			sceneActionTimer: null,
+			followupPollTimers: new Set(),
 			lastSceneActive: null,
 			latestAutoResume: true,
 			lastBroadcastLive: null,
@@ -68,9 +69,15 @@ async function readSpotifyConfig() {
 	return readJsonConfigCached(SPOTIFY_CONFIG_FILE, normalizeSpotifyConfig);
 }
 
-async function writeSpotifyConfig(cfg, bumpGen = false) {
-	await writeJsonConfigAtomic(SPOTIFY_CONFIG_FILE, cfg);
-	if (bumpGen) getRuntime().configGen += 1;
+function scheduleFollowupPoll(delayMs = 350) {
+	const runtime = getRuntime();
+	if (!runtime.followupPollTimers) runtime.followupPollTimers = new Set();
+	const timer = setTimeout(() => {
+		runtime.followupPollTimers.delete(timer);
+		pollSpotifyNow(true).catch(() => {});
+	}, delayMs);
+	timer.unref?.();
+	runtime.followupPollTimers.add(timer);
 }
 
 function broadcastLive(live) {
@@ -107,15 +114,20 @@ function buildStatusSnapshot(cfg, overrides = {}) {
 }
 
 export function suggestSpotifyRedirectUri(request, url) {
-	const xfProtoParts = String(request?.headers?.get?.('x-forwarded-proto') || '')
-		.split(',')
-		.map((s) => s.trim().toLowerCase())
-		.filter(Boolean);
+	const trustProxy = process.env.TRUST_PROXY === '1';
+	const xfProtoParts = trustProxy
+		? String(request?.headers?.get?.('x-forwarded-proto') || '')
+				.split(',')
+				.map((s) => s.trim().toLowerCase())
+				.filter(Boolean)
+		: [];
 	const xfProto = xfProtoParts.length > 0 ? xfProtoParts[xfProtoParts.length - 1] : '';
-	const xfHostParts = String(request?.headers?.get?.('x-forwarded-host') || '')
-		.split(',')
-		.map((s) => s.trim())
-		.filter(Boolean);
+	const xfHostParts = trustProxy
+		? String(request?.headers?.get?.('x-forwarded-host') || '')
+				.split(',')
+				.map((s) => s.trim())
+				.filter(Boolean)
+		: [];
 	const xfHost = xfHostParts.length > 0 ? xfHostParts[xfHostParts.length - 1] : '';
 	const hostHeader = String(request?.headers?.get?.('host') || '').trim();
 	const rawHost = xfHost || hostHeader || url?.host || '127.0.0.1:3000';
@@ -167,6 +179,12 @@ export function validateSpotifyRedirectUri(rawUri) {
 	}
 	if (parsed.hash) {
 		return { ok: false, error: 'Redirect URI must not contain a #fragment.' };
+	}
+	if (parsed.pathname !== '/api/spotify/callback') {
+		return {
+			ok: false,
+			error: 'Redirect URI path must be /api/spotify/callback.'
+		};
 	}
 
 	const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
@@ -456,6 +474,15 @@ export async function exchangeSpotifyManualCode(rawInput, overrideRedirectUri = 
 		const errParam = parsed.searchParams.get('error');
 		if (errParam) {
 			throw new Error(`Spotify authorization denied (${errParam}).`);
+		}
+		const stateParam = String(parsed.searchParams.get('state') || '').trim();
+		if (stateParam) {
+			const runtime = getRuntime();
+			const pending = runtime.oauthStates.get(stateParam);
+			runtime.oauthStates.delete(stateParam);
+			if (!pending || Date.now() - pending.createdAtMs > OAUTH_STATE_TTL_MS) {
+				throw createSpotifyValidationError('Invalid or expired OAuth state. Try connecting again.');
+			}
 		}
 		code = String(parsed.searchParams.get('code') || '').trim();
 	}
@@ -755,6 +782,10 @@ export function stopSpotifyPoller() {
 		clearTimeout(runtime.sceneActionTimer);
 		runtime.sceneActionTimer = null;
 	}
+	if (runtime.followupPollTimers) {
+		for (const t of runtime.followupPollTimers) clearTimeout(t);
+		runtime.followupPollTimers.clear();
+	}
 }
 
 async function sendSpotifyPlaybackCommand(action) {
@@ -841,7 +872,7 @@ export function handleOverlayStateForSpotify(nextState, prevState) {
 							const resumed = await sendSpotifyPlaybackCommand('play').catch(() => ({ ok: false }));
 							if (resumed.ok) {
 								runtime.autoPausedByOverlay = false;
-								setTimeout(() => pollSpotifyNow(true).catch(() => {}), 350);
+								scheduleFollowupPoll(350);
 							} else {
 								runtime.autoPausedByOverlay = true;
 								runtime.autoPausedAtMs = Date.now();
@@ -856,9 +887,7 @@ export function handleOverlayStateForSpotify(nextState, prevState) {
 					runtime.autoPausedAtMs = Date.now();
 					runtime.live = { ...runtime.live, autoPaused: true };
 					broadcastLive(runtime.live);
-					setTimeout(() => {
-						pollSpotifyNow(true).catch(() => {});
-					}, 350);
+					scheduleFollowupPoll(350);
 				} else if (cmd.scopeError) {
 					runtime.live = {
 						...runtime.live,
@@ -899,9 +928,7 @@ export function handleOverlayStateForSpotify(nextState, prevState) {
 					}
 					runtime.live = { ...runtime.live, autoPaused: false };
 					broadcastLive(runtime.live);
-					setTimeout(() => {
-						pollSpotifyNow(true).catch(() => {});
-					}, 350);
+					scheduleFollowupPoll(350);
 				} else {
 					// Keep autoPausedByOverlay=true on transient error so next active-scene transition can retry
 					if (cmd.scopeError) {

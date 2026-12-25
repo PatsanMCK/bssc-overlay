@@ -18,9 +18,7 @@ export const POST: RequestHandler = async ({ request }) => {
 
 		return json(result, { status: result.error ? 502 : 200 });
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : 'Failed to announce protect' },
-			{ status: 500 }
-		);
+		console.error('[BSSC Discord] Failed to announce protect:', err);
+		return json({ error: 'Failed to announce protect' }, { status: 500 });
 	}
 };

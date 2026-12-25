@@ -102,8 +102,8 @@
 	});
 
 	function tryPlay(el: HTMLVideoElement) {
-		el.play().catch(() => {
-			if (!el.muted) {
+		el.play().catch((err) => {
+			if (err instanceof DOMException && err.name === 'NotAllowedError' && !el.muted) {
 				autoplayMutedFallback = true;
 				el.muted = true;
 				el.play().catch(() => {});
@@ -271,6 +271,7 @@
 		<video
 			bind:this={videoEl}
 			class="preview-video"
+			class:blurred={isBlurredShowcase && !audioTail}
 			src={resolvedUrl}
 			preload={monitorMode ? 'metadata' : 'auto'}
 			playsinline
@@ -483,6 +484,14 @@
 		object-fit: cover;
 		display: block;
 		background: var(--bg-ground);
+		transition:
+			filter 900ms cubic-bezier(0.22, 1, 0.36, 1),
+			transform 900ms cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.preview-video.blurred {
+		filter: blur(22px) brightness(0.55) contrast(1.06);
+		transform: scale(1.04);
 	}
 
 	.preview-blur-overlay {
@@ -491,8 +500,6 @@
 		pointer-events: none;
 		z-index: 1;
 		background: rgba(0, 0, 0, 0.28);
-		backdrop-filter: blur(22px) brightness(0.55) contrast(1.06);
-		-webkit-backdrop-filter: blur(22px) brightness(0.55) contrast(1.06);
 		will-change: opacity;
 		animation: ovFadeIn 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
 	}

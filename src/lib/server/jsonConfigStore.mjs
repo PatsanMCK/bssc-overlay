@@ -1,4 +1,5 @@
 // @ts-nocheck
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -49,10 +50,10 @@ export async function readJsonConfigCached(filename, normalize) {
 }
 
 async function writeJsonConfigAtomicUnlocked(cfgPath, data) {
-	const tmpPath = `${cfgPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+	const tmpPath = `${cfgPath}.${process.pid}.${Date.now()}.${crypto.randomBytes(6).toString('hex')}.tmp`;
 	const payload = JSON.stringify(data, null, 2);
 	try {
-		await fs.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+		await fs.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
 		try {
 			await fs.chmod(tmpPath, 0o600);
 		} catch {
@@ -191,7 +192,27 @@ function extractHostname(hostStr) {
 }
 
 /**
- * Shared Origin / Sec-Fetch-Site validation for both SvelteKit API routes and /control/ws upgrades.
+ * Constant-time verification of the optional reverse-proxy shared secret header.
+ * Returns true when BSSC_PROXY_SECRET is unset/empty (dev / single-host default).
+ */
+export function isValidProxySecret(headers) {
+	const expected = String(process.env.BSSC_PROXY_SECRET || '').trim();
+	if (!expected) return true;
+	let provided = '';
+	if (headers && typeof headers.get === 'function') {
+		provided = String(headers.get('x-bssc-proxy-secret') || '').trim();
+	} else if (headers && typeof headers === 'object') {
+		const raw = headers['x-bssc-proxy-secret'];
+		provided = String(Array.isArray(raw) ? raw[0] : raw || '').trim();
+	}
+	if (!provided) return false;
+	const a = crypto.createHash('sha256').update(expected, 'utf8').digest();
+	const b = crypto.createHash('sha256').update(provided, 'utf8').digest();
+	return crypto.timingSafeEqual(a, b) && expected.length === provided.length;
+}
+
+/**
+ * Shared Origin / Sec-Fetch-Site validation for both SvelteKit API routes and WebSocket upgrades.
  */
 export function isAllowedSameOriginHeaders({
 	origin,
@@ -203,7 +224,7 @@ export function isAllowedSameOriginHeaders({
 	urlProtocol
 }) {
 	const sfs = String(secFetchSite || '').trim().toLowerCase();
-	if (sfs === 'cross-site') return false;
+	if (sfs && sfs !== 'same-origin' && sfs !== 'none') return false;
 
 	const originStr = String(origin || '').trim();
 	if (!originStr) return true;
@@ -219,34 +240,36 @@ export function isAllowedSameOriginHeaders({
 		return false;
 	}
 
+	const trustProxy = process.env.TRUST_PROXY === '1';
 	const expectedProto =
-		lastForwardedValue(forwardedProto) || String(urlProtocol || '').replace(':', '').toLowerCase();
+		(trustProxy ? lastForwardedValue(forwardedProto) : '') ||
+		String(urlProtocol || '').replace(':', '').toLowerCase();
 	const originProto = parsedOrigin.protocol.replace(':', '').toLowerCase();
 	const originHost = stripPortIfDefault(parsedOrigin.host, originProto);
 
 	const allowed = new Set();
 	const h = stripPortIfDefault(host, expectedProto || originProto);
-	const hName = extractHostname(h);
-	const xfh = lastForwardedValue(forwardedHost);
-	const trustForwarded =
-		Boolean(xfh) &&
-		(process.env.TRUST_PROXY === '1' || !hName || isLoopbackHost(hName));
-	if (trustForwarded) allowed.add(stripPortIfDefault(xfh, expectedProto || originProto));
+	const xfh = trustProxy ? lastForwardedValue(forwardedHost) : '';
+	if (xfh) allowed.add(stripPortIfDefault(xfh, expectedProto || originProto));
 	if (h) allowed.add(h);
 	if (urlHost) allowed.add(stripPortIfDefault(urlHost, expectedProto || originProto));
+
+	let envOriginProto = '';
 	if (process.env.ORIGIN) {
 		try {
 			const envOrigin = new URL(process.env.ORIGIN);
-			allowed.add(stripPortIfDefault(envOrigin.host, envOrigin.protocol.replace(':', '').toLowerCase()));
+			envOriginProto = envOrigin.protocol.replace(':', '').toLowerCase();
+			allowed.add(stripPortIfDefault(envOrigin.host, envOriginProto));
 		} catch {
 			// Ignore malformed ORIGIN env
 		}
 	}
 	if (allowed.size === 0 || !allowed.has(originHost)) return false;
 
-	// Enforce scheme match for non-loopback requests when reverse proxy/URL scheme is known
+	// Enforce scheme match for non-loopback requests when reverse proxy/URL/ORIGIN scheme is known
+	const effectiveProto = expectedProto || envOriginProto;
 	if (
-		expectedProto === 'https' &&
+		effectiveProto === 'https' &&
 		parsedOrigin.protocol === 'http:' &&
 		!isLoopbackHost(parsedOrigin.hostname)
 	) {

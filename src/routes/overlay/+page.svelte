@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { createOverlaySync } from '$lib/client/sync.svelte';
 	import { prefersReducedMotion } from '$lib/format';
@@ -33,7 +33,7 @@
 		queryScene && VALID_SCENES_LIST.includes(queryScene) ? queryScene : sync.state.scene;
 
 	let displayedScene = $state<SceneId>(initialScene);
-	let lastHandledSeq = $state<number>(sync.state.sceneSeq);
+	let lastHandledSeq = sync.state.sceneSeq;
 	let baselineSynced = false;
 	let transitionActive = $state(false);
 	let transitionStyle = $state<TransitionStyle>('stinger');
@@ -205,7 +205,7 @@
 		// Run live transition when sceneSeq increments; snap on backward reset without stale transition
 		if (nextSeq > lastHandledSeq) {
 			lastHandledSeq = nextSeq;
-			runTransition(nextScene, nextTransition);
+			untrack(() => runTransition(nextScene, nextTransition));
 		} else if (nextSeq < lastHandledSeq) {
 			lastHandledSeq = nextSeq;
 			if (!queryScene && !transitionActive) {

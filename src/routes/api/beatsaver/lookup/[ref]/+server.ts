@@ -59,9 +59,7 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 			? json(outcome.data, { headers: { 'Cache-Control': 'public, max-age=900' } })
 			: json({ error: outcome.error }, { status: outcome.status });
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : 'BeatSaver lookup failed' },
-			{ status: 502 }
-		);
+		console.error('[BSSC BeatSaver] Lookup failed:', err);
+		return json({ error: 'BeatSaver lookup failed' }, { status: 502 });
 	}
 };

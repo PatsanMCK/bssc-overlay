@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { fetchWithTimeout } from '$lib/server/jsonConfigStore.mjs';
@@ -5,8 +6,19 @@ import { validateBeatKhanaApiUrl } from '$lib/server/security';
 import { createTtlLruCache } from '$lib/server/ttlLruCache';
 import { parseMatchStartTimeMs } from '$lib/services/beatkhanaProcessor';
 
+const MAX_HOST_PREFERENCE_ENTRIES = 32;
 const hostPathPreference = new Map<string, 'tournament' | 'tournaments'>();
 const upcomingCache = createTtlLruCache<unknown>(32, 10_000);
+
+function setHostPathPreference(key: string, value: 'tournament' | 'tournaments') {
+	if (hostPathPreference.has(key)) {
+		hostPathPreference.delete(key);
+	} else if (hostPathPreference.size >= MAX_HOST_PREFERENCE_ENTRIES) {
+		const oldest = hostPathPreference.keys().next().value;
+		if (oldest !== undefined) hostPathPreference.delete(oldest);
+	}
+	hostPathPreference.set(key, value);
+}
 
 export const GET: RequestHandler = async ({ url, request, fetch }) => {
 	const slug = (url.searchParams.get('slug') ?? '').trim();
@@ -21,7 +33,10 @@ export const GET: RequestHandler = async ({ url, request, fetch }) => {
 		return json({ error: 'Missing tournament slug' }, { status: 400 });
 	}
 
-	const cacheKey = `${apiUrl}|${slug}|${bkAuth ? 'auth' : 'pub'}`;
+	const authKey = bkAuth
+		? crypto.createHash('sha256').update(bkAuth, 'utf8').digest('hex').slice(0, 16)
+		: 'pub';
+	const cacheKey = `${apiUrl}|${slug}|${authKey}`;
 	const cached = upcomingCache.get(cacheKey);
 	if (cached) {
 		return json(cached);
@@ -45,9 +60,9 @@ export const GET: RequestHandler = async ({ url, request, fetch }) => {
 				10_000,
 				fetch
 			);
-			if (res.ok) hostPathPreference.set(apiUrl, fallback);
+			if (res.ok) setHostPathPreference(apiUrl, fallback);
 		} else if (res.ok) {
-			hostPathPreference.set(apiUrl, preferred);
+			setHostPathPreference(apiUrl, preferred);
 		}
 		if (!res.ok) {
 			return json({ error: `BeatKhana! API returned ${res.status}` }, { status: res.status });
@@ -88,9 +103,7 @@ export const GET: RequestHandler = async ({ url, request, fetch }) => {
 		upcomingCache.set(cacheKey, payload);
 		return json(payload);
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : 'Failed to fetch tournament matches' },
-			{ status: 502 }
-		);
+		console.error('[BSSC BeatKhana] Failed to fetch upcoming matches:', err);
+		return json({ error: 'Failed to fetch tournament matches' }, { status: 502 });
 	}
 };

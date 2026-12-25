@@ -3,6 +3,7 @@ import { normDiscordName } from '$lib/shared/runtimeHelpers.mjs';
 export { normDiscordName };
 
 export function finiteNonNeg(raw: unknown, fallback = 0): number {
+	if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return fallback;
 	const n = typeof raw === 'number' ? raw : Number(raw);
 	return Number.isFinite(n) && n >= 0 ? n : fallback;
 }

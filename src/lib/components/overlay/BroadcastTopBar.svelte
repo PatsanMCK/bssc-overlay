@@ -24,9 +24,9 @@
 
 	{#if p1Name && p2Name}
 		<div class="match-identity tabular">
-			<span class="identity-side p1"><span class="identity-tick"></span>{p1Name}</span>
+			<span class="identity-side p1"><span class="identity-tick"></span><span class="identity-name">{p1Name}</span></span>
 			<span class="identity-vs display">vs</span>
-			<span class="identity-side p2">{p2Name}<span class="identity-tick"></span></span>
+			<span class="identity-side p2"><span class="identity-name">{p2Name}</span><span class="identity-tick"></span></span>
 		</div>
 	{/if}
 
@@ -88,6 +88,7 @@
 		position: absolute;
 		left: 50%;
 		transform: translateX(-50%);
+		max-width: 680px;
 		display: flex;
 		align-items: center;
 		gap: 18px;
@@ -96,18 +97,29 @@
 		font-size: 18px;
 		font-weight: 700;
 		color: var(--ink-secondary);
+		overflow: hidden;
 	}
 
 	.identity-side {
 		display: inline-flex;
 		align-items: center;
 		gap: 9px;
+		min-width: 0;
+		max-width: 280px;
+	}
+
+	.identity-name {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.identity-tick {
 		width: 5px;
 		height: 18px;
 		display: inline-block;
+		flex-shrink: 0;
 	}
 
 	.identity-side.p1 .identity-tick { background: var(--accent-p1); }

@@ -143,7 +143,7 @@
 
 	onMount(() => {
 		function handleMessage(event: MessageEvent) {
-			if (event.origin !== CHROVIEWER_ORIGIN) return;
+			if (event.origin !== CHROVIEWER_ORIGIN || event.source !== iframeEl?.contentWindow) return;
 			const data = event.data;
 			if (!data || typeof data !== 'object' || Array.isArray(data)) return;
 			if ((data as Record<string, unknown>).type !== 'beatkhana:lightshow-current-song') return;

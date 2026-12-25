@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import {
 		DRAFT_FLOW_PRESETS,
 		canApplyStepToMap,
@@ -79,6 +80,32 @@
 	let editingMapId = $state<string | null>(null);
 	let newStepActor = $state<PlayerSlot>('p1');
 	let newStepAction = $state<DraftActionType>('pick');
+	let confirmAction = $state<'qualifiers' | 'resetDraft' | null>(null);
+	let confirmTimer: ReturnType<typeof setTimeout> | null = null;
+
+	function clearConfirm() {
+		if (confirmTimer) {
+			clearTimeout(confirmTimer);
+			confirmTimer = null;
+		}
+		confirmAction = null;
+	}
+
+	function runConfirmed(action: 'qualifiers' | 'resetDraft', fn: () => void) {
+		if (confirmAction === action) {
+			clearConfirm();
+			fn();
+			return;
+		}
+		clearConfirm();
+		confirmAction = action;
+		confirmTimer = setTimeout(() => {
+			confirmAction = null;
+			confirmTimer = null;
+		}, 3500);
+	}
+
+	onDestroy(clearConfirm);
 
 	const effectiveFlowSteps = $derived(getEffectiveSteps(overlay.draftFlow));
 	const activeFlowStep = $derived(getCurrentStep(overlay.draftFlow));
@@ -108,7 +135,16 @@
 				{uploadingPool ? 'Loading .bplist...' : 'Import .bplist'}
 				<input type="file" accept=".bplist,.json" onchange={onHandleBplistUpload} hidden />
 			</label>
-			<button class="btn" onclick={onReloadQualifiersPool}>Qualifiers Pool</button>
+			<button
+				class="btn"
+				class:danger={confirmAction === 'qualifiers'}
+				onclick={() => runConfirmed('qualifiers', onReloadQualifiersPool)}
+				onblur={() => {
+					if (confirmAction === 'qualifiers') clearConfirm();
+				}}
+			>
+				{confirmAction === 'qualifiers' ? 'Confirm Qualifiers?' : 'Qualifiers Pool'}
+			</button>
 			<button
 				class="btn"
 				class:primary={Boolean(overlay.draftFlow.awaitingMapPlay)}
@@ -132,7 +168,15 @@
 			>
 				Undo Step
 			</button>
-			<button class="btn danger" onclick={onResetDraftOnly}>Reset Draft</button>
+			<button
+				class="btn danger"
+				onclick={() => runConfirmed('resetDraft', onResetDraftOnly)}
+				onblur={() => {
+					if (confirmAction === 'resetDraft') clearConfirm();
+				}}
+			>
+				{confirmAction === 'resetDraft' ? 'Confirm Reset Draft?' : 'Reset Draft'}
+			</button>
 		</div>
 	</div>
 
@@ -343,6 +387,7 @@
 									class="act-btn"
 									disabled={idx === 0}
 									onclick={() => onMoveCustomStep(idx, -1)}
+									aria-label={`Move step ${idx + 1} up`}
 								>
 									↑
 								</button>
@@ -350,10 +395,17 @@
 									class="act-btn"
 									disabled={idx === overlay.draftFlow.steps.length - 1}
 									onclick={() => onMoveCustomStep(idx, 1)}
+									aria-label={`Move step ${idx + 1} down`}
 								>
 									↓
 								</button>
-								<button class="act-btn ban" onclick={() => onRemoveCustomStep(idx)}>✕</button>
+								<button
+									class="act-btn ban"
+									onclick={() => onRemoveCustomStep(idx)}
+									aria-label={`Remove step ${idx + 1}`}
+								>
+									✕
+								</button>
 							</div>
 						</div>
 					{/each}

@@ -1,9 +1,46 @@
 import { json } from '@sveltejs/kit';
-import { isAllowedSameOriginHeaders, resolveProjectPath } from './jsonConfigStore.mjs';
+import {
+	isAllowedSameOriginHeaders,
+	isValidProxySecret as _isValidProxySecret,
+	resolveProjectPath
+} from './jsonConfigStore.mjs';
 
 export { resolveProjectPath };
 
 const MAX_JSON_BODY_BYTES = 512 * 1024;
+
+export function isValidProxySecret(headers: Headers | Record<string, unknown>): boolean {
+	return Boolean(_isValidProxySecret(headers));
+}
+
+export function isPublicOverlayRequest(pathname: string, method = 'GET'): boolean {
+	const p = String(pathname || '');
+	const m = String(method || 'GET').toUpperCase();
+	if (
+		p === '/overlay' ||
+		p.startsWith('/overlay/') ||
+		p.startsWith('/_app/') ||
+		p === '/api/previews' ||
+		p.startsWith('/previews/') ||
+		p.startsWith('/pools/') ||
+		p.startsWith('/favicon') ||
+		p.startsWith('/saba-mark') ||
+		p === '/logo.png' ||
+		p === '/robots.txt'
+	) {
+		return true;
+	}
+	if ((m === 'GET' || m === 'HEAD') && (p === '/api/waiting/config' || p === '/api/waiting/events')) {
+		return true;
+	}
+	return false;
+}
+
+function isJsonContentType(raw: string | null): boolean {
+	if (!raw) return false;
+	const mediaType = raw.split(';', 1)[0].trim().toLowerCase();
+	return mediaType === 'application/json' || mediaType.endsWith('+json');
+}
 
 export function assertSameOrigin(request: Request, url?: URL): Response | null {
 	const ok = isAllowedSameOriginHeaders({
@@ -25,6 +62,13 @@ export async function parseJsonBody(
 	const cl = Number(request.headers.get('content-length') ?? '0');
 	if (Number.isFinite(cl) && cl > maxBytes) {
 		return { ok: false, response: json({ error: 'Request body too large' }, { status: 413 }) };
+	}
+	const rawContentType = request.headers.get('content-type');
+	if (rawContentType !== null && !isJsonContentType(rawContentType)) {
+		return {
+			ok: false,
+			response: json({ error: 'Content-Type must be application/json' }, { status: 415 })
+		};
 	}
 	try {
 		let text: string;
@@ -56,6 +100,12 @@ export async function parseJsonBody(
 			if (Buffer.byteLength(text, 'utf8') > maxBytes) {
 				return { ok: false, response: json({ error: 'Request body too large' }, { status: 413 }) };
 			}
+		}
+		if (rawContentType === null) {
+			return {
+				ok: false,
+				response: json({ error: 'Content-Type must be application/json' }, { status: 415 })
+			};
 		}
 		const body = JSON.parse(text);
 		if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -228,4 +278,56 @@ export function validateBeatKhanaApiUrl(
 	}
 
 	return { ok: true, apiUrl: `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '') };
+}
+
+function isExplicitLoopbackHostname(hostname: string): boolean {
+	const h = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+	return h === 'localhost' || h === '127.0.0.1' || h === '::1';
+}
+
+export function validateBeatKhanaWsUrl(
+	raw: unknown
+): { ok: true; wsUrl: string } | { ok: false; error: string } {
+	const trimmed = typeof raw === 'string' ? raw.trim() : '';
+	const candidate = (trimmed || 'wss://wss.beatkhana.com').replace(/\/+$/, '');
+
+	let parsed: URL;
+	try {
+		parsed = new URL(candidate);
+	} catch {
+		return { ok: false, error: 'Invalid BeatKhana! WebSocket URL' };
+	}
+
+	if (parsed.username || parsed.password) {
+		return { ok: false, error: 'BeatKhana! WebSocket URL must not contain credentials' };
+	}
+	if (parsed.search || parsed.hash) {
+		return {
+			ok: false,
+			error: 'BeatKhana! WebSocket URL must not contain query parameters or fragments'
+		};
+	}
+
+	const host = parsed.hostname.toLowerCase();
+	const allowCustom = process.env.ALLOW_CUSTOM_BK_API_HOSTS === '1';
+	const isLoopback = isExplicitLoopbackHostname(host);
+
+	if (allowCustom && isLoopback) {
+		if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
+			return { ok: false, error: 'BeatKhana! WebSocket URL must use wss:// (or ws:// on loopback)' };
+		}
+		return { ok: true, wsUrl: `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '') };
+	}
+
+	if (parsed.protocol !== 'wss:') {
+		return { ok: false, error: 'BeatKhana! WebSocket URL must use wss://' };
+	}
+	if (isDisallowedHost(host)) {
+		return { ok: false, error: 'Disallowed BeatKhana! WebSocket host' };
+	}
+	if (!allowCustom && host !== 'beatkhana.com' && !host.endsWith('.beatkhana.com')) {
+		return { ok: false, error: 'BeatKhana! WebSocket URL must point to beatkhana.com' };
+	}
+
+	return { ok: true, wsUrl: `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '') };
 }

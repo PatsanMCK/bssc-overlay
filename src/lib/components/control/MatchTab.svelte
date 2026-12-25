@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { formatDuration } from '$lib/format';
+	import { sanitizeMediaUrl } from '$lib/mediaUrl';
 	import { DEFAULT_FALLBACK_AVATAR } from '$lib/services/beatkhanaProcessor';
 	import type { OverlayState, PlayerSlot } from '$lib/types';
 	import DebouncedInput from './DebouncedInput.svelte';
@@ -210,13 +211,14 @@
 					<div class="lookup-row">
 						<DebouncedInput
 							placeholder="https://... or upload an image"
-							value={player.avatarUrl.startsWith('data:') || player.avatarUrl === DEFAULT_FALLBACK_AVATAR
+							value={typeof player.avatarUrl === 'string' &&
+							(player.avatarUrl.startsWith('data:') || player.avatarUrl === DEFAULT_FALLBACK_AVATAR)
 								? ''
-								: player.avatarUrl}
+								: (player.avatarUrl ?? '')}
 							oninputValue={(v) => {
-								const trimmed = v.trim();
+								const sanitized = sanitizeMediaUrl(v, '', { allowRasterDataUri: true });
 								onPatchDebounced(`pfp-${slot}`, (d) => {
-									d[slot].avatarUrl = trimmed || DEFAULT_FALLBACK_AVATAR;
+									d[slot].avatarUrl = sanitized || DEFAULT_FALLBACK_AVATAR;
 								});
 							}}
 						/>

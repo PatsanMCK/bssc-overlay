@@ -97,13 +97,15 @@ async function fetchScoreSaber(
 async function fetchBeatLeader(
 	cleaned: string,
 	fetcher: typeof fetch,
-	tryDirectAlias = true
+	tryDirectAlias = true,
+	signal?: AbortSignal
 ): Promise<{ player: LookupPlayer; exact: boolean } | null> {
+	const init = signal ? { signal } : {};
 	// Only hit direct /player/<id> endpoint for numeric IDs or explicit BeatLeader alias lookups
 	if (isSafePathSegment(cleaned) && (/^\d{5,}$/.test(cleaned) || (tryDirectAlias && !/\s/.test(cleaned)))) {
 		const directRes = await fetchWithTimeout(
 			`https://api.beatleader.com/player/${encodeURIComponent(cleaned)}?stats=false`,
-			{},
+			init,
 			7_000,
 			fetcher
 		);
@@ -116,7 +118,7 @@ async function fetchBeatLeader(
 
 	const searchRes = await fetchWithTimeout(
 		`https://api.beatleader.com/players?search=${encodeURIComponent(cleaned)}&count=10`,
-		{},
+		init,
 		7_000,
 		fetcher
 	);
@@ -136,14 +138,19 @@ async function fetchBeatLeader(
 }
 
 const PLAYER_CACHE_TTL_MS = 5 * 60 * 1000;
+const NEGATIVE_CACHE_TTL_MS = 30 * 1000;
 const PLAYER_CACHE_MAX = 200;
-const playerCache = createTtlLruCache<LookupPlayer>(PLAYER_CACHE_MAX, PLAYER_CACHE_TTL_MS);
+const MAX_QUERY_LENGTH = 256;
+const playerCache = createTtlLruCache<LookupPlayer | null>(PLAYER_CACHE_MAX, PLAYER_CACHE_TTL_MS);
 
 export const GET: RequestHandler = async ({ params, fetch }) => {
 	// params.query is already decoded by SvelteKit; avoid double decodeURIComponent throwing URIError on '%'
 	const raw = (params.query ?? '').trim();
 	if (!raw) {
 		return json({ error: 'Missing query' }, { status: 400 });
+	}
+	if (raw.length > MAX_QUERY_LENGTH) {
+		return json({ error: 'Query too long' }, { status: 400 });
 	}
 
 	const blUrlMatch = raw.match(/beatleader\.(?:com|xyz)\/u\/([^/?#]+)/i);
@@ -157,10 +164,16 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 	if (!cleaned) {
 		return json({ error: 'Missing query' }, { status: 400 });
 	}
+	if (cleaned.length > MAX_QUERY_LENGTH) {
+		return json({ error: 'Query too long' }, { status: 400 });
+	}
 
 	const cacheKey = `${mode}:${cleaned.toLowerCase()}`;
 	const cached = playerCache.get(cacheKey);
-	if (cached) {
+	if (cached !== undefined) {
+		if (cached === null) {
+			return json({ error: 'Player not found on ScoreSaber or BeatLeader' }, { status: 404 });
+		}
 		return json({ player: cached }, { headers: { 'Cache-Control': 'public, max-age=300' } });
 	}
 
@@ -202,8 +215,9 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 			}
 
 			// Race ScoreSaber exact match so we don't block 7-14s on a slow BeatLeader search
+			const blAbort = new AbortController();
 			const ssPromise = fetchScoreSaber(cleaned, fetch);
-			const blPromise = fetchBeatLeader(cleaned, fetch, false);
+			const blPromise = fetchBeatLeader(cleaned, fetch, false, blAbort.signal);
 			const fastExact = await new Promise<LookupPlayer | null>((resolve) => {
 				let settled = 0;
 				const done = () => {
@@ -215,7 +229,10 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 				}, done);
 				blPromise.then(done, done);
 			});
-			if (fastExact) return fastExact;
+			if (fastExact) {
+				blAbort.abort();
+				return fastExact;
+			}
 
 			const [ssRes, blRes] = await Promise.allSettled([ssPromise, blPromise]);
 			if (ssRes.status === 'rejected' && blRes.status === 'rejected') {
@@ -231,11 +248,10 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 			return json({ player: chosen }, { headers: { 'Cache-Control': 'public, max-age=300' } });
 		}
 
+		playerCache.set(cacheKey, null, NEGATIVE_CACHE_TTL_MS);
 		return json({ error: 'Player not found on ScoreSaber or BeatLeader' }, { status: 404 });
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : 'Player lookup failed' },
-			{ status: 502 }
-		);
+		console.error('[BSSC Player] Lookup failed:', err);
+		return json({ error: 'Player lookup failed' }, { status: 502 });
 	}
 };

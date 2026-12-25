@@ -31,11 +31,9 @@
 
 	$effect(() => {
 		const external = value == null ? '' : String(value);
-		if (external !== lastExternal) {
+		if (!focused && external !== lastExternal) {
 			lastExternal = external;
-			if (!focused) {
-				draft = external;
-			}
+			draft = external;
 		}
 	});
 </script>
@@ -55,6 +53,9 @@
 	}}
 	onblur={() => {
 		focused = false;
+		const external = value == null ? '' : String(value);
+		lastExternal = external;
+		draft = external;
 	}}
 	oninput={(e) => {
 		const v = (e.target as HTMLInputElement).value;

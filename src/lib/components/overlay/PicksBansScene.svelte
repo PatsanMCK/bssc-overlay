@@ -164,6 +164,7 @@
 		class="pool-stage tier-{poolTier}"
 		class:has-casters={showCasters}
 		class:no-flow={flowSteps.length === 0}
+		class:overflow-pool={overlay.maps.length > 16}
 	>
 		{#each overlay.maps as map, idx (map.id)}
 			{@const actor = playerFor(map.actionedBy)}
@@ -649,6 +650,31 @@
 
 	.pool-stage.has-casters.tier-sm.no-flow {
 		padding-bottom: 84px;
+	}
+
+	.pool-stage.overflow-pool {
+		--card-w: 356px;
+		--card-h: 146px;
+		--cover-w: 146px;
+		--stage-gap: 10px;
+		--body-pad-y: 8px;
+		--body-pad-x: 10px;
+		--title-fs: 15px;
+		--artist-fs: 12px;
+		--mapper-fs: 11px;
+		--key-fs: 10.5px;
+		--tel-pad-y: 4px;
+		--tel-pad-x: 6px;
+		--tel-lbl-fs: 8.5px;
+		--tel-val-fs: 13px;
+		--tel-val-status-fs: 11.5px;
+		padding: 14px 48px;
+		align-content: flex-start;
+		overflow-y: auto;
+	}
+
+	.pool-stage.overflow-pool.has-casters {
+		padding-bottom: 92px;
 	}
 
 	/* === BOTTOM FLOW TIMELINE === */

@@ -10,6 +10,7 @@ import {
 } from './discordRollWatcher.mjs';
 import {
 	isAllowedSameOriginHeaders,
+	isValidProxySecret,
 	resolveProjectPath,
 	writeJsonConfigAtomic
 } from './jsonConfigStore.mjs';
@@ -22,16 +23,130 @@ import {
 
 const ATTACHED_SERVERS = new WeakMap();
 const TELEMETRY_BACKPRESSURE_BYTES = 256 * 1024;
+const MAX_CLIENT_BUFFERED_BYTES = 4 * 1024 * 1024;
+const DEFAULT_MAX_CONNECTIONS = 100;
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const STATE_SNAPSHOT_FILE = 'overlay.state.json';
+const MAX_STATE_DEPTH = 12;
+const MAX_STATE_ARRAY_ITEMS = 500;
+const MAX_CASTERS_MEMBERS = 64;
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** @param {unknown} v */
 const isPlainObject = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
 
+/**
+ * Recursively strip prototype-pollution keys and cap depth/array size.
+ * @param {unknown} val
+ * @param {number} [depth]
+ * @returns {unknown}
+ */
+function stripDangerousKeys(val, depth = 0) {
+	if (depth > MAX_STATE_DEPTH) return undefined;
+	if (val === null || typeof val !== 'object') return val;
+	if (Array.isArray(val)) {
+		const len = Math.min(val.length, MAX_STATE_ARRAY_ITEMS);
+		const out = [];
+		for (let i = 0; i < len; i++) {
+			const clean = stripDangerousKeys(val[i], depth + 1);
+			if (clean !== undefined) out.push(clean);
+		}
+		return out;
+	}
+	const src = /** @type {Record<string, unknown>} */ (val);
+	/** @type {Record<string, unknown>} */
+	const out = {};
+	for (const key of Object.keys(src)) {
+		if (DANGEROUS_KEYS.has(key)) continue;
+		const clean = stripDangerousKeys(src[key], depth + 1);
+		if (clean !== undefined) out[key] = clean;
+	}
+	return out;
+}
+
 /** @param {unknown} rawState */
 export function sanitizeIncomingState(rawState) {
 	if (!isPlainObject(rawState)) return null;
-	return stripBeatKhanaSecrets(rawState);
+	const src = /** @type {Record<string, unknown>} */ (rawState);
+	if (
+		src.version !== 1 ||
+		!isPlainObject(src.p1) ||
+		!isPlainObject(src.p2) ||
+		typeof src.scene !== 'string' ||
+		!src.scene.trim() ||
+		(src.maps !== undefined && !Array.isArray(src.maps))
+	) {
+		return null;
+	}
+	const cleaned = stripDangerousKeys(src);
+	if (!isPlainObject(cleaned)) return null;
+	return stripBeatKhanaSecrets(cleaned);
+}
+
+/**
+ * @param {unknown} raw
+ * @param {number} [maxLen]
+ */
+function safeShortString(raw, maxLen = 256) {
+	if (typeof raw !== 'string') return '';
+	const s = raw.trim();
+	return s.length > maxLen ? s.slice(0, maxLen) : s;
+}
+
+/**
+ * @param {unknown} raw
+ * @param {number} [maxLen]
+ */
+function safeNullableString(raw, maxLen = 256) {
+	if (raw === null || raw === undefined) return null;
+	const s = safeShortString(String(raw), maxLen);
+	return s || null;
+}
+
+/** @param {unknown} raw */
+function sanitizeCastersLive(raw) {
+	if (!isPlainObject(raw)) return null;
+	const src = /** @type {Record<string, unknown>} */ (raw);
+	const rawMembers = Array.isArray(src.members) ? src.members : [];
+	const members = [];
+	const limit = Math.min(rawMembers.length, MAX_CASTERS_MEMBERS);
+	for (let i = 0; i < limit; i++) {
+		const m = rawMembers[i];
+		if (!isPlainObject(m)) continue;
+		const rec = /** @type {Record<string, unknown>} */ (m);
+		const id = safeShortString(rec.id, 128);
+		if (!id) continue;
+		members.push({
+			id,
+			username: safeShortString(rec.username, 128),
+			displayName: safeShortString(rec.displayName, 128),
+			avatarUrl: safeShortString(rec.avatarUrl, 2048),
+			selfMute: Boolean(rec.selfMute),
+			selfDeaf: Boolean(rec.selfDeaf),
+			serverMute: Boolean(rec.serverMute),
+			serverDeaf: Boolean(rec.serverDeaf),
+			speaking: Boolean(rec.speaking),
+			inChannel: rec.inChannel !== false
+		});
+	}
+	const updatedAtMs =
+		typeof src.updatedAtMs === 'number' && Number.isFinite(src.updatedAtMs) && src.updatedAtMs >= 0
+			? src.updatedAtMs
+			: Date.now();
+	return {
+		configured: Boolean(src.configured),
+		enabled: Boolean(src.enabled),
+		joinVoice: Boolean(src.joinVoice),
+		status: safeShortString(src.status, 32) || 'disabled',
+		error: safeNullableString(src.error, 256),
+		botTag: safeNullableString(src.botTag, 128),
+		guildId: safeNullableString(src.guildId, 64),
+		guildName: safeNullableString(src.guildName, 128),
+		channelId: safeNullableString(src.channelId, 64),
+		channelName: safeNullableString(src.channelName, 128),
+		members,
+		updatedAtMs
+	};
 }
 
 const TEL_NUM_KEYS = [
@@ -82,7 +197,8 @@ function loadPersistedServerState() {
 }
 
 /** @param {import('node:http').IncomingMessage} request */
-function isAllowedControlUpgrade(request) {
+function isAllowedWsUpgrade(request) {
+	const encrypted = Boolean(/** @type {any} */ (request.socket)?.encrypted);
 	return isAllowedSameOriginHeaders({
 		origin: request.headers.origin,
 		secFetchSite: request.headers['sec-fetch-site'],
@@ -90,16 +206,16 @@ function isAllowedControlUpgrade(request) {
 		forwardedHost: request.headers['x-forwarded-host'],
 		forwardedProto: request.headers['x-forwarded-proto'],
 		urlHost: undefined,
-		urlProtocol: undefined
+		urlProtocol: encrypted ? 'https:' : 'http:'
 	});
 }
 
 /**
  * Shared overlay state + WebSocket broadcast hub.
  * @param {import('node:http').Server | import('vite').HttpServer} httpServer
- * @param {string | { overlayPath?: string; controlPath?: string; startPollers?: boolean; persistState?: boolean }} [overlayPathOrOpts='/ws']
+ * @param {string | { overlayPath?: string; controlPath?: string; startPollers?: boolean; persistState?: boolean; rejectUnknownUpgrade?: boolean; maxConnections?: number }} [overlayPathOrOpts='/ws']
  * @param {string} [controlPathArg='/control/ws']
- * @param {{ startPollers?: boolean; persistState?: boolean }} [optsArg]
+ * @param {{ startPollers?: boolean; persistState?: boolean; rejectUnknownUpgrade?: boolean; maxConnections?: number }} [optsArg]
  */
 export function attachOverlayWebSocket(
 	httpServer,
@@ -116,6 +232,11 @@ export function attachOverlayWebSocket(
 
 	const enablePollers = opts.startPollers !== false;
 	const enablePersist = opts.persistState !== false && enablePollers;
+	const rejectUnknownUpgrade = Boolean(opts.rejectUnknownUpgrade);
+	const maxConnections =
+		typeof opts.maxConnections === 'number' && Number.isInteger(opts.maxConnections) && opts.maxConnections > 0
+			? opts.maxConnections
+			: DEFAULT_MAX_CONNECTIONS;
 
 	/** @type {Record<string, unknown> | null} */
 	let currentState = enablePersist ? loadPersistedServerState() : null;
@@ -129,13 +250,26 @@ export function attachOverlayWebSocket(
 	let cachedRollsFrame = null;
 	/** @type {ReturnType<typeof setTimeout> | null} */
 	let persistTimer = null;
+	let persistDirty = false;
+	let persistInFlight = false;
 
 	function scheduleStatePersist() {
 		if (!enablePersist || !currentState) return;
+		persistDirty = true;
 		if (persistTimer) clearTimeout(persistTimer);
 		persistTimer = setTimeout(() => {
 			persistTimer = null;
-			if (currentState) writeJsonConfigAtomic(STATE_SNAPSHOT_FILE, currentState).catch(() => {});
+			const snap = currentState;
+			if (!snap) return;
+			persistInFlight = true;
+			writeJsonConfigAtomic(STATE_SNAPSHOT_FILE, snap)
+				.then(() => {
+					if (currentState === snap) persistDirty = false;
+				})
+				.catch(() => {})
+				.finally(() => {
+					persistInFlight = false;
+				});
 		}, 400);
 		persistTimer.unref?.();
 	}
@@ -166,6 +300,12 @@ export function attachOverlayWebSocket(
 		if (!payload) return;
 		for (const client of wss.clients) {
 			if (client === except || client.readyState !== 1) continue;
+			if (client.bufferedAmount > MAX_CLIENT_BUFFERED_BYTES) {
+				try {
+					client.terminate();
+				} catch {}
+				continue;
+			}
 			if (droppable && client.bufferedAmount > TELEMETRY_BACKPRESSURE_BYTES) continue;
 			try {
 				client.send(payload);
@@ -206,6 +346,9 @@ export function attachOverlayWebSocket(
 		if (persistTimer) {
 			clearTimeout(persistTimer);
 			persistTimer = null;
+		}
+		if (persistDirty || persistInFlight) {
+			persistDirty = false;
 			flushStatePersistSync();
 		}
 		if (enablePollers) {
@@ -238,10 +381,26 @@ export function attachOverlayWebSocket(
 			const pathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
 			const isControl = pathname === controlPath;
 			const isOverlay = pathname === overlayPath;
-			if (!isControl && !isOverlay) return;
+			if (!isControl && !isOverlay) {
+				if (rejectUnknownUpgrade) {
+					socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+					socket.destroy();
+				}
+				return;
+			}
 
-			if (isControl && !isAllowedControlUpgrade(request)) {
+			if (!isAllowedWsUpgrade(request)) {
 				socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+				socket.destroy();
+				return;
+			}
+			if (isControl && !isValidProxySecret(request.headers)) {
+				socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+				socket.destroy();
+				return;
+			}
+			if (wss.clients.size >= maxConnections) {
+				socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
 				socket.destroy();
 				return;
 			}
@@ -269,7 +428,14 @@ export function attachOverlayWebSocket(
 
 		ws.on('message', (raw) => {
 			try {
-				if (!isControl) return;
+				if (!isControl) {
+					try {
+						ws.close(1008, 'Read-only endpoint');
+					} catch {
+						ws.terminate();
+					}
+					return;
+				}
 				const msg = JSON.parse(raw.toString());
 				if (!isPlainObject(msg)) return;
 
@@ -329,8 +495,10 @@ export function attachOverlayWebSocket(
 							handleOverlayStateForDiscordAnnouncer(currentState, prevState);
 						}
 					}
-				} else if (msg.type === 'set_casters_live' && isPlainObject(msg.live)) {
-					cachedCastersFrame = JSON.stringify({ type: 'casters_live', live: msg.live });
+				} else if (msg.type === 'set_casters_live') {
+					const safeLive = sanitizeCastersLive(msg.live);
+					if (!safeLive) return;
+					cachedCastersFrame = JSON.stringify({ type: 'casters_live', live: safeLive });
 					broadcastRaw(cachedCastersFrame, ws);
 				}
 			} catch (err) {

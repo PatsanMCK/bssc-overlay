@@ -17,13 +17,19 @@ export const POST: RequestHandler = async ({ request, fetch }) => {
 			return json({ error: urlCheck.error }, { status: 400 });
 		}
 		const apiUrl = urlCheck.apiUrl;
+		const savedUrlCheck = validateBeatKhanaApiUrl(savedCfg.apiUrl);
+		const savedApiUrl = savedUrlCheck.ok ? savedUrlCheck.apiUrl : 'https://api.beatkhana.com/api';
+		const callerOverrodeApiUrl =
+			typeof body.apiUrl === 'string' && body.apiUrl.trim().length > 0 && apiUrl !== savedApiUrl;
 
 		const incomingClientId = typeof body.clientId === 'string' ? body.clientId.trim() : '';
 		const clientId = incomingClientId || String(savedCfg.oauthClientId || '').trim();
 		const incomingSecret = typeof body.clientSecret === 'string' ? body.clientSecret.trim() : '';
 		// Never attach a previously saved oauthClientSecret to a different clientId (e.g. switching to a public PKCE app)
 		const sameClient = !incomingClientId || incomingClientId === String(savedCfg.oauthClientId || '').trim();
-		const clientSecret = incomingSecret || (sameClient ? String(savedCfg.oauthClientSecret || '').trim() : '');
+		const savedSecret = String(savedCfg.oauthClientSecret || '').trim();
+		const savedRefresh = String(savedCfg.refreshToken || '').trim();
+		const clientSecret = incomingSecret || (sameClient ? savedSecret : '');
 
 		if (!clientId) {
 			return json({ error: 'Missing BeatKhana! OAuth Client ID' }, { status: 400 });
@@ -33,6 +39,15 @@ export const POST: RequestHandler = async ({ request, fetch }) => {
 		form.set('grant_type', grantType);
 
 		const bodyRefreshToken = typeof body.refreshToken === 'string' ? body.refreshToken.trim() : '';
+		const usesSavedSecret = !incomingSecret && sameClient && Boolean(savedSecret);
+		const usesSavedRefresh =
+			grantType === 'refresh_token' && !bodyRefreshToken && sameClient && Boolean(savedRefresh);
+		if (callerOverrodeApiUrl && (usesSavedSecret || usesSavedRefresh)) {
+			return json(
+				{ error: 'Cannot send saved BeatKhana! credentials to a different API URL' },
+				{ status: 400 }
+			);
+		}
 		if (grantType === 'authorization_code') {
 			const code = String(body.code || '').trim();
 			const redirectUri = String(body.redirectUri || '').trim();
@@ -119,9 +134,7 @@ export const POST: RequestHandler = async ({ request, fetch }) => {
 			scope: data.scope ?? ''
 		});
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : 'BeatKhana! OAuth exchange failed' },
-			{ status: 502 }
-		);
+		console.error('[BSSC BeatKhana] OAuth exchange failed:', err);
+		return json({ error: 'BeatKhana! OAuth exchange failed' }, { status: 502 });
 	}
 };

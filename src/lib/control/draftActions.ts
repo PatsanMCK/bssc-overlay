@@ -53,9 +53,9 @@ export function selectFlowPreset(
 	d.bestOf = preset.bestOf;
 	d.draftFlow = {
 		...createDraftFlowFromPreset(preset.id, d.draftFlow.flipped, d.draftFlow.autoTiebreaker),
-		bkMatchGuid,
-		bkFlowSignature,
-		bkMapActionCount,
+		bkMatchGuid: d.beatkhana.enabled ? bkMatchGuid : null,
+		bkFlowSignature: d.beatkhana.enabled ? bkFlowSignature : null,
+		bkMapActionCount: d.beatkhana.enabled ? bkMapActionCount : 0,
 		manualProtectsDone: d.beatkhana.enabled ? manualProtectsDone : false
 	};
 	d.draftFlow.currentStepIndex = d.beatkhana.enabled
@@ -138,6 +138,12 @@ export function applyCurrentFlowStep(
 	if (!d.beatkhana.enabled && d.draftFlow.autoTiebreaker && nextStep?.action === 'tiebreaker') {
 		const remaining = d.maps.filter((m) => m.status === 'available');
 		if (remaining.length === 1) {
+			for (const m of d.maps) {
+				if (m.status === 'tiebreaker') {
+					m.status = 'available';
+					m.actionedBy = null;
+				}
+			}
 			const tbMap = remaining[0];
 			d.draftFlow.history.push({
 				stepIndex: d.draftFlow.currentStepIndex,
@@ -253,6 +259,7 @@ export function setMapStatus(
 ): void {
 	const map = d.maps.find((m) => m.id === mapId);
 	if (!map) return;
+	if ((kind === 'pick' || kind === 'ban') && !slot) return;
 	if (kind === 'pick' && slot) {
 		if (map.status !== 'picked') {
 			map.pickOrder = d.maps.reduce((acc, m) => Math.max(acc, m.pickOrder ?? 0), 0) + 1;
@@ -266,6 +273,7 @@ export function setMapStatus(
 		map.actionedBy = slot;
 		map.pickOrder = null;
 		map.protectedBy = null;
+		map.winner = null;
 		d.draftFlow.awaitingMapPlay = false;
 	} else if (kind === 'tb') {
 		for (const m of d.maps) {

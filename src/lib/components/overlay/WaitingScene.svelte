@@ -31,6 +31,7 @@
 	const showCasters = $derived(shouldShowCastersDock(castersLive, overlay.casters, 'waiting'));
 
 	let lightshowConfig = $state<WaitingLightshowConfig>(createDefaultWaitingLightshowConfig());
+	let lightshowConfigReady = $state(false);
 	let nowMs = $state(Date.now());
 	let nowPlaying = $state<LightshowNowPlaying | null>(null);
 
@@ -56,6 +57,14 @@
 
 	onMount(() => {
 		let disposed = false;
+		const readyFallback = setTimeout(() => {
+			if (!disposed) lightshowConfigReady = true;
+		}, 1200);
+
+		const markConfigReady = () => {
+			clearTimeout(readyFallback);
+			if (!disposed) lightshowConfigReady = true;
+		};
 
 		void (async () => {
 			try {
@@ -65,6 +74,8 @@
 				}
 			} catch {
 				// Fall back to default config until SSE connects
+			} finally {
+				markConfigReady();
 			}
 		})();
 
@@ -73,6 +84,7 @@
 			if (disposed) return;
 			try {
 				lightshowConfig = normalizeWaitingLightshowConfig(JSON.parse(event.data));
+				markConfigReady();
 			} catch {
 				// Ignore malformed SSE payload
 			}
@@ -81,6 +93,7 @@
 
 		return () => {
 			disposed = true;
+			clearTimeout(readyFallback);
 			eventSource.removeEventListener('config', onServerConfig);
 			eventSource.close();
 		};
@@ -96,8 +109,10 @@
 
 		let textValue = currentName ?? '';
 		let rafId = 0;
+		let destroyed = false;
 
 		function measureAndFit() {
+			if (destroyed) return;
 			const inner = node.firstElementChild as HTMLElement | null;
 			const avail = node.clientWidth;
 			if (!inner || avail <= 0) return;
@@ -135,6 +150,7 @@
 		}
 
 		function scheduleFit() {
+			if (destroyed) return;
 			cancelAnimationFrame(rafId);
 			rafId = requestAnimationFrame(measureAndFit);
 		}
@@ -153,6 +169,7 @@
 				scheduleFit();
 			},
 			destroy() {
+				destroyed = true;
 				cancelAnimationFrame(rafId);
 				ro.disconnect();
 				fonts?.removeEventListener?.('loadingdone', scheduleFit);
@@ -197,19 +214,21 @@
 
 	<main class="stage-grid">
 		<div class="viewer-column">
-			<LightshowStage
-				entries={activeQueue}
-				loop={lightshowConfig.loop}
-				playbackMode={lightshowConfig.playbackMode}
-				masterVolume={lightshowConfig.masterVolume}
-				useMapEnvironment={lightshowConfig.useMapEnvironment}
-				reloadNonce={lightshowConfig.reloadNonce}
-				{monitorMode}
-				{fadeOutMs}
-				onnowplaying={(song) => {
-					nowPlaying = song;
-				}}
-			/>
+			{#if lightshowConfigReady}
+				<LightshowStage
+					entries={activeQueue}
+					loop={lightshowConfig.loop}
+					playbackMode={lightshowConfig.playbackMode}
+					masterVolume={lightshowConfig.masterVolume}
+					useMapEnvironment={lightshowConfig.useMapEnvironment}
+					reloadNonce={lightshowConfig.reloadNonce}
+					{monitorMode}
+					{fadeOutMs}
+					onnowplaying={(song) => {
+						nowPlaying = song;
+					}}
+				/>
+			{/if}
 		</div>
 
 		<aside class="matchup-rail" aria-label="Matchup">
@@ -367,9 +386,9 @@
 
 	.player-card {
 		position: relative;
-		background: color-mix(in srgb, var(--bg-plate) 62%, transparent);
-		backdrop-filter: blur(20px) saturate(1.15);
-		-webkit-backdrop-filter: blur(20px) saturate(1.15);
+		background: color-mix(in srgb, var(--bg-plate) 82%, transparent);
+		backdrop-filter: blur(6px);
+		-webkit-backdrop-filter: blur(6px);
 		border: 1.5px solid var(--line-bold);
 		box-shadow: 8px 8px 0 rgba(0, 0, 0, 0.52);
 		padding: 20px 20px 20px 24px;

@@ -45,6 +45,8 @@
 	let mapInput = $state('');
 	let loadingMap = $state(false);
 	let lookupError = $state('');
+	let confirmClearPlaylist = $state(false);
+	let confirmClearTimer: ReturnType<typeof setTimeout> | null = null;
 	let saveTimer: ReturnType<typeof setTimeout> | undefined;
 	let pendingPuts = 0;
 	let localRev = 0;
@@ -70,7 +72,21 @@
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(payload)
 			});
-			if (res.ok && rev === localRev && !saveTimer) {
+			if (!res.ok) {
+				const errData = await res.json().catch(() => null);
+				onNotify(
+					(errData && typeof errData.error === 'string' && errData.error) ||
+						`Failed to save waiting lightshow config (HTTP ${res.status})`
+				);
+				if (rev === localRev && !saveTimer) {
+					const fresh = await fetch('/api/waiting/config', { cache: 'no-store' }).catch(() => null);
+					if (fresh?.ok && rev === localRev && !saveTimer) {
+						lsConfig = normalizeWaitingLightshowConfig(await fresh.json());
+					}
+				}
+				return;
+			}
+			if (rev === localRev && !saveTimer) {
 				lsConfig = normalizeWaitingLightshowConfig(await res.json());
 			}
 		} catch {
@@ -174,7 +190,24 @@
 		});
 	}
 
+	function resetConfirmClearPlaylist() {
+		if (confirmClearTimer) {
+			clearTimeout(confirmClearTimer);
+			confirmClearTimer = null;
+		}
+		confirmClearPlaylist = false;
+	}
+
 	function clearCustomMaps() {
+		if (!confirmClearPlaylist) {
+			confirmClearPlaylist = true;
+			confirmClearTimer = setTimeout(() => {
+				confirmClearPlaylist = false;
+				confirmClearTimer = null;
+			}, 3500);
+			return;
+		}
+		resetConfirmClearPlaylist();
 		updateLightshow({ customMaps: [] });
 	}
 
@@ -210,9 +243,16 @@
 
 		return () => {
 			disposed = true;
+			resetConfirmClearPlaylist();
 			if (saveTimer) {
 				clearTimeout(saveTimer);
 				saveTimer = undefined;
+				void fetch('/api/waiting/config', {
+					method: 'PUT',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify($state.snapshot(lsConfig)),
+					keepalive: true
+				}).catch(() => {});
 			}
 			eventSource.removeEventListener('config', onServerConfig);
 			eventSource.close();
@@ -418,8 +458,13 @@
 			<div class="row-between">
 				<span class="field-label">Custom Playlist ({lsConfig.customMaps.length})</span>
 				{#if lsConfig.customMaps.length > 0}
-					<button type="button" class="btn small danger" onclick={clearCustomMaps}>
-						Clear Playlist
+					<button
+						type="button"
+						class="btn small danger"
+						onclick={clearCustomMaps}
+						onblur={resetConfirmClearPlaylist}
+					>
+						{confirmClearPlaylist ? 'Confirm Clear Playlist?' : 'Clear Playlist'}
 					</button>
 				{/if}
 			</div>

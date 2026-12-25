@@ -5,6 +5,8 @@ import {
 	normalizeAccuracy,
 	normDiscordName
 } from '$lib/format';
+import { sanitizeMediaUrl } from '$lib/mediaUrl';
+import { BEAT_SABER_MODIFIERS, toggleModifierList } from '$lib/modifiers';
 import { createRollMatcher } from '$lib/shared/runtimeHelpers.mjs';
 import type {
 	DiscordRollEntry,
@@ -99,7 +101,14 @@ export function parseMatchStartTimeMs(raw: unknown): number | null {
 	return null;
 }
 
+const VALID_MODIFIERS = new Set<string>(BEAT_SABER_MODIFIERS.map((m) => m.code));
+
+function nonEmptyStr(raw: unknown): string {
+	return typeof raw === 'string' ? raw.trim() : '';
+}
+
 function finiteOrder(val: unknown, fallback = 0): number {
+	if (val === null || val === undefined || val === '' || typeof val === 'boolean') return fallback;
 	const n = typeof val === 'number' ? val : Number(val);
 	return Number.isFinite(n) ? n : fallback;
 }
@@ -477,27 +486,38 @@ export function resolveMatchSides(
 }
 
 export function getTeamDisplayName(team: any, fallback: string): string {
-	if (!team) return fallback;
+	if (!team || typeof team !== 'object') return fallback;
 	const inner = team.team ?? team;
+	if (!inner || typeof inner !== 'object') return fallback;
 	if (inner.isSolo) {
 		return (
-			inner.captain?.preferredName ||
-			inner.captain?.username ||
-			inner.captain?.name ||
-			inner.name ||
+			nonEmptyStr(inner.captain?.preferredName) ||
+			nonEmptyStr(inner.captain?.username) ||
+			nonEmptyStr(inner.captain?.name) ||
+			nonEmptyStr(inner.name) ||
 			fallback
 		);
 	}
-	return inner.name || inner.captain?.preferredName || inner.captain?.username || fallback;
+	return (
+		nonEmptyStr(inner.name) ||
+		nonEmptyStr(inner.captain?.preferredName) ||
+		nonEmptyStr(inner.captain?.username) ||
+		fallback
+	);
 }
 
 export function getTeamAvatarUrl(team: any, fallback: string): string {
-	if (!team) return fallback;
+	if (!team || typeof team !== 'object') return fallback;
 	const inner = team.team ?? team;
-	if (inner.isSolo) {
-		return inner.captain?.avatarUrl || inner.imageUrl || fallback;
+	if (!inner || typeof inner !== 'object') return fallback;
+	const candidates = inner.isSolo
+		? [inner.captain?.avatarUrl, inner.imageUrl]
+		: [inner.imageUrl, inner.captain?.avatarUrl];
+	for (const raw of candidates) {
+		const clean = sanitizeMediaUrl(raw, '', { allowRasterDataUri: true });
+		if (clean) return clean;
 	}
-	return inner.imageUrl || inner.captain?.avatarUrl || fallback;
+	return fallback;
 }
 
 export function getTeamCountry(team: any, fallback: string): string {
@@ -838,12 +858,12 @@ export function buildPlayedResultsFromBeatKhana(
 			idx: resultsWithEpoch.length,
 			result: {
 				mapId: matchedMap?.id ?? mapKey,
-				mapName: matchedMap?.songName ?? refEntry?.map?.name ?? 'Unknown Map',
+				mapName: matchedMap?.songName ?? (nonEmptyStr(refEntry?.map?.name) || 'Unknown Map'),
 				songAuthorName: matchedMap?.songAuthorName ?? '',
 				levelAuthorName: matchedMap?.levelAuthorName ?? '',
 				difficulty: matchedMap?.difficulty ?? 'ExpertPlus',
 				modifiers: matchedMap?.modifiers ? [...matchedMap.modifiers] : [],
-				coverUrl: matchedMap?.coverUrl ?? '/saba-mark-white.png',
+				coverUrl: sanitizeMediaUrl(matchedMap?.coverUrl, DEFAULT_FALLBACK_AVATAR),
 				key: matchedMap?.key ?? '—',
 				pickedBy,
 				p1: {
@@ -883,14 +903,23 @@ export function buildPlayedResultsFromBeatKhana(
 
 function normalizeBkModifiers(raw: any): string[] {
 	if (!Array.isArray(raw)) return [];
-	return raw
-		.map((item) => {
-			if (typeof item === 'string') return item.toUpperCase();
-			if (item?.code) return String(item.code).toUpperCase();
-			if (item?.shortName) return String(item.shortName).toUpperCase();
-			return '';
-		})
-		.filter(Boolean);
+	let out: string[] = [];
+	for (let i = 0; i < raw.length; i++) {
+		const item = raw[i];
+		const rawCode =
+			typeof item === 'string'
+				? item
+				: typeof item?.code === 'string'
+					? item.code
+					: typeof item?.shortName === 'string'
+						? item.shortName
+						: '';
+		const code = rawCode.trim().toUpperCase();
+		if (code && VALID_MODIFIERS.has(code) && !out.includes(code)) {
+			out = toggleModifierList(out, code);
+		}
+	}
+	return out;
 }
 
 export const DEFAULT_FALLBACK_AVATAR = '/saba-mark-white.png';
@@ -961,12 +990,12 @@ export function resolveSideSelectRolls(
 
 	// Build unified manual assignment map from assignedPlayerName/assignedSlot hints so
 	// global priority (discordId > manual > exact name > substring > slot fallback) prevents P1-greedy stealing.
-	const manualHints = new Map<string, { slot: PlayerSlot; playerName: string | null }>();
+	const manualHints = new Map<string, { slot: PlayerSlot | null; playerName: string | null }>();
 	for (const e of entries) {
 		if (!e.userId) continue;
 		if (e.assignedSlot === 'p1' || e.assignedSlot === 'p2' || e.assignedPlayerName) {
 			manualHints.set(e.userId, {
-				slot: e.assignedSlot ?? 'p1',
+				slot: e.assignedSlot === 'p1' || e.assignedSlot === 'p2' ? e.assignedSlot : null,
 				playerName: e.assignedPlayerName ?? null
 			});
 		}
@@ -1131,6 +1160,15 @@ export function applyBeatKhanaOverlayToState(
 			}
 			for (const st of draft.draftFlow.steps) {
 				if (st.action === 'protect') st.actor = flipSlot(st.actor);
+			}
+			draft.draftFlow.history = draft.draftFlow.history.map((h) => ({
+				...h,
+				actor: flipSlot(h.actor),
+				prevActionedBy: flipSlot(h.prevActionedBy),
+				prevProtectedBy: flipSlot(h.prevProtectedBy)
+			}));
+			if (draft.lastDraftEvent) {
+				draft.lastDraftEvent = { ...draft.lastDraftEvent, by: flipSlot(draft.lastDraftEvent.by) };
 			}
 		}
 		if (draft.draftFlow.presetId === 'beatkhana') {
@@ -1321,21 +1359,19 @@ export function applyBeatKhanaOverlayToState(
 			if (mHash) latestProtectByHash.set(mHash, pb);
 		}
 		if (isPickAction(pb) || isBanAction(pb) || isTbAction(pb)) {
-			const dedupKey = mGuid || mHash;
+			const dedupKey = (mGuid || mHash).toUpperCase();
 			if (!dedupKey || !uniqueActionedMaps.has(dedupKey)) {
 				bkMapActions.push(pb);
 			} else {
 				const prevIdx = bkMapActions.findIndex(
-					(existing) => String(existing?.mapGuid ?? existing?.map?.guid ?? existing?.map?.hash ?? '').toUpperCase() === dedupKey.toUpperCase()
+					(existing) =>
+						String(existing?.mapGuid ?? existing?.map?.guid ?? existing?.map?.hash ?? '').toUpperCase() ===
+						dedupKey
 				);
 				if (prevIdx >= 0) bkMapActions[prevIdx] = pb;
 			}
-			if (mGuid) {
-				latestMainByGuid.set(mGuid, pb);
-				uniqueActionedMaps.add(mGuid);
-			} else if (mHash) {
-				uniqueActionedMaps.add(mHash);
-			}
+			if (dedupKey) uniqueActionedMaps.add(dedupKey);
+			if (mGuid) latestMainByGuid.set(mGuid, pb);
 			if (mHash) latestMainByHash.set(mHash, pb);
 		}
 	}
@@ -1376,16 +1412,19 @@ export function applyBeatKhanaOverlayToState(
 			const duration = finiteNonNeg(m?.duration ?? bsStats?.duration ?? existing?.duration ?? 0);
 			const bkMods = normalizeBkModifiers(m?.modifiers);
 
+			const rawStars = optionalFinite(m?.stars ?? bsStats?.stars ?? existing?.stars);
 			return {
 				id: mapGuid,
 				hash,
-				key: String(m?.key ?? existing?.key ?? '—'),
-				songName: String(m?.name ?? existing?.songName ?? 'Unknown Map'),
-				songSubName: String(m?.subName ?? existing?.songSubName ?? ''),
-				songAuthorName: String(m?.artist ?? existing?.songAuthorName ?? ''),
-				levelAuthorName: String(m?.mapper ?? existing?.levelAuthorName ?? ''),
-				coverUrl: String(m?.imageUrl ?? existing?.coverUrl ?? DEFAULT_FALLBACK_AVATAR),
-				characteristic: String(m?.characteristic ?? existing?.characteristic ?? 'Standard'),
+				key: nonEmptyStr(m?.key) || existing?.key || '—',
+				songName: nonEmptyStr(m?.name) || existing?.songName || 'Unknown Map',
+				songSubName: nonEmptyStr(m?.subName) || existing?.songSubName || '',
+				songAuthorName: nonEmptyStr(m?.artist) || existing?.songAuthorName || '',
+				levelAuthorName: nonEmptyStr(m?.mapper) || existing?.levelAuthorName || '',
+				coverUrl:
+					sanitizeMediaUrl(m?.imageUrl, '') ||
+					sanitizeMediaUrl(existing?.coverUrl, DEFAULT_FALLBACK_AVATAR),
+				characteristic: nonEmptyStr(m?.characteristic) || existing?.characteristic || 'Standard',
 				difficulty: normalizeDiff(m?.difficulty),
 				modifiers:
 					bkMods.length > 0
@@ -1398,13 +1437,15 @@ export function applyBeatKhanaOverlayToState(
 				njs: finiteNonNeg(m?.njs ?? bsStats?.njs ?? existing?.njs ?? 0),
 				nps: Math.round(nps * 100) / 100,
 				notes: Math.floor(finiteNonNeg(m?.notes ?? bsStats?.notes ?? existing?.notes ?? 0)),
-				stars: m?.stars ?? bsStats?.stars ?? existing?.stars ?? null,
+				stars: rawStars !== undefined && rawStars >= 0 ? Math.min(100, rawStars) : null,
 				status,
 				actionedBy: resolveActor(mainAction),
 				pickOrder: isPickAction(mainAction) ? finiteOrder(mainAction?.flowOrder, 99) : null,
 				// Preserve manual operator protects across same-match updates when BeatKhana doesn't have protects
 				protectedBy:
-					resolveActor(protectAction) ?? (isSameMatch ? (existing?.protectedBy ?? null) : null),
+					status === 'banned'
+						? null
+						: (resolveActor(protectAction) ?? (isSameMatch ? (existing?.protectedBy ?? null) : null)),
 				winner: null,
 				previewFile: existing?.previewFile ?? null
 			};
@@ -1578,12 +1619,13 @@ export function applyBeatKhanaOverlayToState(
 		}
 	} else if (!replay.isReplay && bkNotice?.kind !== 'replay') {
 		const prevSig = draft.draftFlow.bkReplaySignature ?? null;
-		// Preserve a notice-only replay signature until scores for that map arrive (avoid double-firing on intermediate updates)
+		// Preserve a notice-only replay signature until scores for that target map arrive (avoid double-firing on intermediate updates)
 		const isPendingNoticeSig = Boolean(prevSig && !/:r\d+$/.test(prevSig));
-		const latestMapHasScores = Boolean(
-			preparedScores?.latestMapKey && (preparedScores.grouped.get(preparedScores.latestMapKey)?.length ?? 0) > 0
+		const pendingMapKey = isPendingNoticeSig && prevSig ? prevSig.slice(3) : '';
+		const pendingMapHasScores = Boolean(
+			pendingMapKey && (preparedScores?.grouped.get(pendingMapKey)?.length ?? 0) > 0
 		);
-		if (!isPendingNoticeSig || latestMapHasScores) {
+		if (!isPendingNoticeSig || pendingMapHasScores) {
 			draft.draftFlow.bkReplaySignature = null;
 		}
 	}
@@ -1594,11 +1636,10 @@ export function applyBeatKhanaOverlayToState(
 	const serverTimeRaw =
 		operations?.serverTime ?? bkPayload?.detail?.serverTime ?? bkPayload?.serverTime ?? null;
 	const nowMs = Date.now();
-	const parsedServerMs = serverTimeRaw ? Date.parse(String(serverTimeRaw)) : Number.NaN;
-	const clockOffsetMs = Number.isFinite(parsedServerMs) ? nowMs - parsedServerMs : 0;
-	const parsedEndsAtMs = bkTimeout?.endsAt
-		? Date.parse(String(bkTimeout.endsAt)) + clockOffsetMs
-		: Number.NaN;
+	const parsedServerMs = parseMatchStartTimeMs(serverTimeRaw);
+	const clockOffsetMs = parsedServerMs !== null ? nowMs - parsedServerMs : 0;
+	const rawEndsAtMs = parseMatchStartTimeMs(bkTimeout?.endsAt);
+	const parsedEndsAtMs = rawEndsAtMs !== null ? rawEndsAtMs + clockOffsetMs : Number.NaN;
 	const isLocalTechnicalBreak =
 		draft.breakTimeout.active &&
 		draft.breakTimeout.source === 'manual' &&
@@ -1620,12 +1661,13 @@ export function applyBeatKhanaOverlayToState(
 		const callerPlayer =
 			callerSlot === 'p1' ? draft.p1 : callerSlot === 'p2' ? draft.p2 : null;
 		const durationSeconds =
-			typeof bkTimeout.durationSeconds === 'number' && bkTimeout.durationSeconds > 0
-				? Math.round(bkTimeout.durationSeconds)
+			typeof bkTimeout.durationSeconds === 'number' &&
+			Number.isFinite(bkTimeout.durationSeconds) &&
+			bkTimeout.durationSeconds > 0
+				? Math.min(86400, Math.round(bkTimeout.durationSeconds))
 				: 300;
-		const parsedStartedMs = bkTimeout.startedAt
-			? Date.parse(String(bkTimeout.startedAt)) + clockOffsetMs
-			: Number.NaN;
+		const rawStartedMs = parseMatchStartTimeMs(bkTimeout.startedAt);
+		const parsedStartedMs = rawStartedMs !== null ? rawStartedMs + clockOffsetMs : Number.NaN;
 		const guid = String(bkTimeout.guid ?? `bk-${Math.round(parsedEndsAtMs)}`);
 
 		draft.breakTimeout = {
@@ -1748,8 +1790,8 @@ export function applyBeatKhanaOverlayToState(
 }
 
 function optionalFinite(raw: unknown): number | undefined {
-	if (raw === null || raw === undefined || raw === '') return undefined;
-	const n = Number(raw);
+	if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return undefined;
+	const n = typeof raw === 'number' ? raw : Number(raw);
 	return Number.isFinite(n) ? n : undefined;
 }
 

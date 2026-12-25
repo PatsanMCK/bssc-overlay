@@ -48,12 +48,16 @@ async function getRealPreviewsDir(previewsDir: string): Promise<string> {
 }
 
 async function resolvePreviewAsset(rawName: string): Promise<{
+	cacheKey: string;
 	filePath: string;
 	contentType: string;
 	stat: fs.Stats;
 	etag: string;
 	lastModified: string;
 }> {
+	if (/[\x00-\x1f\x7f]/.test(rawName)) {
+		throw error(400, 'Invalid filename');
+	}
 	const safeName = path.basename(rawName);
 	if (
 		!safeName ||
@@ -77,6 +81,7 @@ async function resolvePreviewAsset(rawName: string): Promise<{
 	const cached = assetStatCache.get(candidatePath);
 	if (cached && now - cached.atMs < ASSET_CACHE_TTL_MS) {
 		return {
+			cacheKey: candidatePath,
 			filePath: cached.filePath,
 			contentType,
 			stat: cached.stat,
@@ -106,11 +111,12 @@ async function resolvePreviewAsset(rawName: string): Promise<{
 	const lastModified = stat.mtime.toUTCString();
 	if (assetStatCache.size >= 128) assetStatCache.clear();
 	assetStatCache.set(candidatePath, { filePath: realPath, stat, etag, lastModified, atMs: now });
-	return { filePath: realPath, contentType, stat, etag, lastModified };
+	return { cacheKey: candidatePath, filePath: realPath, contentType, stat, etag, lastModified };
 }
 
 function openStreamGuarded(
 	filePath: string,
+	cacheKey: string,
 	signal: AbortSignal,
 	opts?: { start: number; end: number }
 ): ReadableStream<Uint8Array> | null {
@@ -118,6 +124,9 @@ function openStreamGuarded(
 	const stream = fs.createReadStream(filePath, opts);
 	const onAbort = () => stream.destroy();
 	signal.addEventListener('abort', onAbort, { once: true });
+	stream.once('error', () => {
+		assetStatCache.delete(cacheKey);
+	});
 	stream.once('close', () => signal.removeEventListener('abort', onAbort));
 	return Readable.toWeb(stream) as ReadableStream<Uint8Array>;
 }
@@ -136,6 +145,7 @@ export const HEAD: RequestHandler = async ({ params, request }) => {
 		status: 200,
 		headers: {
 			'Content-Type': contentType,
+			'X-Content-Type-Options': 'nosniff',
 			'Accept-Ranges': 'bytes',
 			'Content-Length': String(stat.size),
 			ETag: etag,
@@ -146,7 +156,7 @@ export const HEAD: RequestHandler = async ({ params, request }) => {
 };
 
 export const GET: RequestHandler = async ({ params, request }) => {
-	const { filePath, contentType, stat, etag, lastModified } = await resolvePreviewAsset(
+	const { cacheKey, filePath, contentType, stat, etag, lastModified } = await resolvePreviewAsset(
 		params.filename ?? ''
 	);
 
@@ -156,7 +166,8 @@ export const GET: RequestHandler = async ({ params, request }) => {
 			headers: {
 				ETag: etag,
 				'Last-Modified': lastModified,
-				'Cache-Control': CACHE_CONTROL
+				'Cache-Control': CACHE_CONTROL,
+				'X-Content-Type-Options': 'nosniff'
 			}
 		});
 	}
@@ -177,12 +188,13 @@ export const GET: RequestHandler = async ({ params, request }) => {
 	if (parsed.kind === 'range') {
 		const { start, end } = parsed;
 		const chunkSize = end - start + 1;
-		const body = openStreamGuarded(filePath, request.signal, { start, end });
+		const body = openStreamGuarded(filePath, cacheKey, request.signal, { start, end });
 		if (!body) return new Response(null, { status: 499 });
 		return new Response(body, {
 			status: 206,
 			headers: {
 				'Content-Type': contentType,
+				'X-Content-Type-Options': 'nosniff',
 				'Content-Range': `bytes ${start}-${end}/${total}`,
 				'Accept-Ranges': 'bytes',
 				'Content-Length': String(chunkSize),
@@ -193,12 +205,13 @@ export const GET: RequestHandler = async ({ params, request }) => {
 		});
 	}
 
-	const body = openStreamGuarded(filePath, request.signal);
+	const body = openStreamGuarded(filePath, cacheKey, request.signal);
 	if (!body) return new Response(null, { status: 499 });
 	return new Response(body, {
 		status: 200,
 		headers: {
 			'Content-Type': contentType,
+			'X-Content-Type-Options': 'nosniff',
 			'Accept-Ranges': 'bytes',
 			'Content-Length': String(total),
 			ETag: etag,

@@ -3,6 +3,7 @@ import {
 	getDefaultCornerLayoutForScene,
 	resolveCornerLayoutForScene
 } from './cornerLayout';
+import { sanitizeMediaUrl } from './mediaUrl';
 import type {
 	CornerPosition,
 	CornerSceneLayout,
@@ -69,7 +70,9 @@ export const SAMPLE_SPOTIFY_TRACK: SpotifyTrackInfo = {
 	url: ''
 };
 
-const coverColorCache = new Map<string, string | null>();
+const coverColorCache = new Map<string, string>();
+const inFlightCoverColor = new Map<string, Promise<string | null>>();
+const COVER_LOAD_TIMEOUT_MS = 8000;
 let accentCanvas: HTMLCanvasElement | null = null;
 let accentCtx: CanvasRenderingContext2D | null = null;
 
@@ -141,19 +144,39 @@ function hslToHex(h: number, s: number, l: number): string {
  */
 export async function extractCoverAccentColor(url: string): Promise<string | null> {
 	if (typeof window === 'undefined' || !url) return null;
-	if (coverColorCache.has(url)) return coverColorCache.get(url) ?? null;
+	const safeUrl = sanitizeMediaUrl(url, '');
+	if (!safeUrl) return null;
+	if (coverColorCache.has(safeUrl)) return coverColorCache.get(safeUrl) ?? null;
 
-	const resolved = await new Promise<string | null>((resolve) => {
+	const existing = inFlightCoverColor.get(safeUrl);
+	if (existing) return existing;
+
+	const promise = new Promise<string | null>((resolve) => {
 		const img = new Image();
 		img.crossOrigin = 'anonymous';
 		img.decoding = 'async';
+
+		let settled = false;
+		const finish = (value: string | null) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			img.onload = null;
+			img.onerror = null;
+			resolve(value);
+		};
+
+		const timer = setTimeout(() => {
+			img.src = '';
+			finish(null);
+		}, COVER_LOAD_TIMEOUT_MS);
 
 		img.onload = () => {
 			try {
 				const size = 24;
 				const ctx = getAccentCanvasContext();
 				if (!ctx) {
-					resolve(null);
+					finish(null);
 					return;
 				}
 				ctx.clearRect(0, 0, size, size);
@@ -192,7 +215,7 @@ export async function extractCoverAccentColor(url: string): Promise<string | nul
 				}
 
 				if (best.weight <= 0.5) {
-					resolve('#ffffff');
+					finish('#ffffff');
 					return;
 				}
 
@@ -203,20 +226,30 @@ export async function extractCoverAccentColor(url: string): Promise<string | nul
 				);
 				const tunedS = Math.min(0.9, Math.max(0.45, s));
 				const tunedL = Math.min(0.72, Math.max(0.5, l));
-				resolve(hslToHex(h, tunedS, tunedL));
+				finish(hslToHex(h, tunedS, tunedL));
 			} catch {
-				resolve(null);
+				finish(null);
 			}
 		};
 
-		img.onerror = () => resolve(null);
-		img.src = url;
+		img.onerror = () => finish(null);
+		img.src = safeUrl;
 	});
 
-	if (coverColorCache.size >= 64) {
-		const oldest = coverColorCache.keys().next().value;
-		if (oldest) coverColorCache.delete(oldest);
+	inFlightCoverColor.set(safeUrl, promise);
+	try {
+		const resolved = await promise;
+		if (resolved !== null) {
+			if (coverColorCache.size >= 64) {
+				const oldest = coverColorCache.keys().next().value;
+				if (oldest) coverColorCache.delete(oldest);
+			}
+			coverColorCache.set(safeUrl, resolved);
+		}
+		return resolved;
+	} finally {
+		if (inFlightCoverColor.get(safeUrl) === promise) {
+			inFlightCoverColor.delete(safeUrl);
+		}
 	}
-	coverColorCache.set(url, resolved);
-	return resolved;
 }

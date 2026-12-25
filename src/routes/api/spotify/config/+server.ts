@@ -42,9 +42,10 @@ export const POST: RequestHandler = async ({ request, url }) => {
 
 		return json({ saved: true, ...(await getSanitizedSpotifyConfig(suggested)) });
 	} catch (err: any) {
-		return json(
-			{ error: err instanceof Error ? err.message : 'Failed to update spotify.config.json' },
-			{ status: typeof err?.status === 'number' ? err.status : 500 }
-		);
+		if (typeof err?.status === 'number' && err.status === 400 && err instanceof Error) {
+			return json({ error: err.message }, { status: 400 });
+		}
+		console.error('[BSSC Spotify] Failed to update config:', err);
+		return json({ error: 'Failed to update spotify.config.json' }, { status: 500 });
 	}
 };

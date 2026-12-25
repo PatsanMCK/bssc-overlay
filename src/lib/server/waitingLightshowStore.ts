@@ -15,6 +15,7 @@ type Subscriber = (cfg: WaitingLightshowConfig) => void;
 const globalObj = globalThis as typeof globalThis & {
 	__bsscWaitingLightshowSubs?: Set<Subscriber>;
 	__bsscWaitingLightshowMigrated?: boolean;
+	__bsscWaitingLightshowMigrationPromise?: Promise<void> | null;
 };
 
 function getSubscribers(): Set<Subscriber> {
@@ -26,24 +27,39 @@ function getSubscribers(): Set<Subscriber> {
 
 async function migrateLegacyProtoConfigIfNeeded(): Promise<void> {
 	if (globalObj.__bsscWaitingLightshowMigrated) return;
-	globalObj.__bsscWaitingLightshowMigrated = true;
-
-	const targetPath = resolveProjectPath(CONFIG_FILENAME);
-	try {
-		await fs.access(targetPath);
-		return;
-	} catch {
-		// Target file does not exist yet — check legacy proto config
+	if (globalObj.__bsscWaitingLightshowMigrationPromise) {
+		return globalObj.__bsscWaitingLightshowMigrationPromise;
 	}
 
-	try {
-		const legacyPath = resolveProjectPath(LEGACY_PROTO_FILENAME);
-		const raw = await fs.readFile(legacyPath, 'utf8');
-		const parsed = normalizeWaitingLightshowConfig(JSON.parse(raw));
-		await updateJsonConfigAtomic(CONFIG_FILENAME, normalizeWaitingLightshowConfig, () => parsed);
-	} catch {
-		// No legacy proto config to migrate
-	}
+	const run = (async () => {
+		const targetPath = resolveProjectPath(CONFIG_FILENAME);
+		try {
+			await fs.access(targetPath);
+			globalObj.__bsscWaitingLightshowMigrated = true;
+			return;
+		} catch {
+			// Target file does not exist yet — check legacy proto config
+		}
+
+		try {
+			const legacyPath = resolveProjectPath(LEGACY_PROTO_FILENAME);
+			const raw = await fs.readFile(legacyPath, 'utf8');
+			const parsed = normalizeWaitingLightshowConfig(JSON.parse(raw));
+			await updateJsonConfigAtomic(
+				CONFIG_FILENAME,
+				normalizeWaitingLightshowConfig,
+				(current: WaitingLightshowConfig, found: boolean) => (found ? current : parsed)
+			);
+		} catch {
+			// No legacy proto config to migrate
+		}
+		globalObj.__bsscWaitingLightshowMigrated = true;
+	})().finally(() => {
+		globalObj.__bsscWaitingLightshowMigrationPromise = null;
+	});
+
+	globalObj.__bsscWaitingLightshowMigrationPromise = run;
+	return run;
 }
 
 export async function getWaitingLightshowConfig(): Promise<WaitingLightshowConfig> {
@@ -62,6 +78,7 @@ export async function saveWaitingLightshowConfig(incoming: unknown): Promise<Wai
 			updatedAtMs: Date.now()
 		})
 	);
+	globalObj.__bsscWaitingLightshowMigrated = true;
 
 	for (const listener of getSubscribers()) {
 		try {
@@ -72,6 +89,10 @@ export async function saveWaitingLightshowConfig(incoming: unknown): Promise<Wai
 	}
 
 	return saved;
+}
+
+export function getWaitingLightshowSubscriberCount(): number {
+	return getSubscribers().size;
 }
 
 export function subscribeWaitingLightshowConfig(listener: Subscriber): () => void {

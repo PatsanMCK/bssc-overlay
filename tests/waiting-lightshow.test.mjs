@@ -324,4 +324,49 @@ describe('Waiting Lightshow Config', () => {
 		assert.equal(coverSanitized.customMaps[3].coverUrl, 'https://cdn.beatsaver.com/abc.jpg');
 		assert.equal(coverSanitized.customMaps[4].coverUrl, '/pools/cover.png');
 	});
+
+	it('regression: ignores em-dash key, handles null masterVolume/progressPercent, and caps ChroViewer URL length', () => {
+		const baseMap = createDefaultState().maps[0];
+		const hash = 'c'.repeat(40);
+		const entries = mapPoolToLightshowEntries([{ ...baseMap, key: '—', hash, coverUrl: 'javascript:alert(1)' }]);
+		assert.equal(entries.length, 1);
+		assert.equal(entries[0].key, '');
+		assert.equal(entries[0].reference, hash);
+		assert.equal(entries[0].coverUrl, '');
+
+		// null / '' masterVolume falls back to default (0.75), not 0
+		assert.equal(normalizeWaitingLightshowConfig({ masterVolume: null }).masterVolume, 0.75);
+		assert.equal(normalizeWaitingLightshowConfig({ masterVolume: '' }).masterVolume, 0.75);
+
+		// null progressPercent falls back to computed currentSeconds / durationSeconds ratio
+		const song = parseLightshowSongMessage(
+			{
+				type: 'beatkhana:lightshow-current-song',
+				song: { key: '25f', name: 'Track', currentSeconds: 60, durationSeconds: 240, progressPercent: null }
+			},
+			[]
+		);
+		assert.equal(song?.progressPercent, 25);
+
+		// 200-entry queue stays under 6000-char URL budget to prevent HTTP 414
+		const hugeQueue = Array.from({ length: 200 }, (_, i) => ({
+			reference: `k${i}`,
+			key: `k${i}`,
+			hash: i.toString(16).padStart(40, '0'),
+			name: `Very Long Song Name Number ${i} Featuring Artist`,
+			artist: 'Artist',
+			mapper: 'Mapper',
+			coverUrl: '',
+			characteristic: 'Standard',
+			difficulty: 'ExpertPlus',
+			durationSeconds: 180
+		}));
+		const url = buildChroViewerLightshowUrl(hugeQueue, {
+			loop: true,
+			playbackMode: 'order',
+			masterVolume: 0.75,
+			useMapEnvironment: true
+		});
+		assert.ok(url && url.length <= 6000, `URL exceeded 6000-char cap: ${url?.length}`);
+	});
 });

@@ -1,11 +1,21 @@
 import {
 	getWaitingLightshowConfig,
+	getWaitingLightshowSubscriberCount,
 	subscribeWaitingLightshowConfig
 } from '$lib/server/waitingLightshowStore';
 import type { WaitingLightshowConfig } from '$lib/waiting/types';
 import type { RequestHandler } from './$types';
 
+const MAX_SSE_SUBSCRIBERS = 50;
+
 export const GET: RequestHandler = async ({ request }) => {
+	if (getWaitingLightshowSubscriberCount() >= MAX_SSE_SUBSCRIBERS) {
+		return new Response('Too many active event streams', {
+			status: 503,
+			headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+		});
+	}
+
 	const encoder = new TextEncoder();
 	let cleanup = () => {};
 
@@ -33,12 +43,14 @@ export const GET: RequestHandler = async ({ request }) => {
 					cleanup();
 				}
 			}, 25_000);
+			keepalive.unref?.();
 
 			cleanup = () => {
 				if (closed) return;
 				closed = true;
 				clearInterval(keepalive);
 				unsubscribe();
+				request.signal.removeEventListener('abort', cleanup);
 			};
 
 			request.signal.addEventListener('abort', cleanup, { once: true });

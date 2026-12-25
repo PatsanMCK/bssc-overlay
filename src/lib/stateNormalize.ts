@@ -1,5 +1,6 @@
 import { VALID_CORNER_POSITIONS, normalizeCornerLayouts } from './cornerLayout';
 import { cloneQualifiersMaps, createDefaultState } from './defaultState';
+import { sanitizeMediaUrl, validateBeatKhanaClientUrl } from './mediaUrl';
 import { BEAT_SABER_MODIFIERS, toggleModifierList } from './modifiers';
 import { saberOptions, type ReplaySaberModel } from './replayOptions';
 import { stripBeatKhanaSecrets } from './shared/runtimeHelpers.mjs';
@@ -36,7 +37,16 @@ const VALID_MODIFIERS = new Set<string>(BEAT_SABER_MODIFIERS.map((m) => m.code))
 const BASE_TEMPLATE = createDefaultState();
 const BASE_MAP = BASE_TEMPLATE.maps[0];
 
-const asStr = (v: unknown, fb: string): string => (typeof v === 'string' ? v : fb);
+const MAX_MAPS = 200;
+const MAX_HISTORY = 200;
+const MAX_DRAFT_STEPS = 64;
+const MAX_STR_ARRAY = 200;
+
+const asStr = (v: unknown, fb: string, maxLen = 512): string =>
+	typeof v === 'string' ? (v.length > maxLen ? v.slice(0, maxLen) : v) : fb;
+const asAvatarUrl = (v: unknown, fb: string): string =>
+	sanitizeMediaUrl(v, fb, { allowRasterDataUri: true });
+const asCoverUrl = (v: unknown, fb: string): string => sanitizeMediaUrl(v, fb);
 const asBool = (v: unknown, fb: boolean): boolean => (typeof v === 'boolean' ? v : fb);
 const asNum = (v: unknown, fb: number, min = -Infinity, max = Infinity): number =>
 	typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fb;
@@ -48,11 +58,18 @@ const isObj = (v: unknown): v is Record<string, any> =>
 const EMPTY_OBJ: Record<string, any> = Object.freeze({});
 const asObj = (v: unknown): Record<string, any> => (isObj(v) ? v : EMPTY_OBJ);
 
-function asStrArray(v: unknown, fb?: readonly string[]): string[] {
+function asStrArray(
+	v: unknown,
+	fb?: readonly string[],
+	maxItems = MAX_STR_ARRAY,
+	maxLen = 256
+): string[] {
 	if (!Array.isArray(v)) return fb ? [...fb] : [];
 	const out: string[] = [];
-	for (let i = 0; i < v.length; i++) {
-		if (typeof v[i] === 'string' && v[i].length > 0) out.push(v[i]);
+	for (let i = 0; i < v.length && out.length < maxItems; i++) {
+		if (typeof v[i] === 'string' && v[i].length > 0) {
+			out.push(v[i].length > maxLen ? v[i].slice(0, maxLen) : v[i]);
+		}
 	}
 	return out;
 }
@@ -103,10 +120,10 @@ function normalizeSideSelectEvent(raw: unknown): SideSelectEvent | null {
 		seq: Math.floor(raw.seq),
 		winnerSlot,
 		p1Name: asStr(raw.p1Name, ''),
-		p1Avatar: asStr(raw.p1Avatar, ''),
+		p1Avatar: asAvatarUrl(raw.p1Avatar, ''),
 		p2Name: asStr(raw.p2Name, ''),
-		p2Avatar: asStr(raw.p2Avatar, ''),
-		...(typeof raw.roundName === 'string' ? { roundName: raw.roundName } : {}),
+		p2Avatar: asAvatarUrl(raw.p2Avatar, ''),
+		...(typeof raw.roundName === 'string' ? { roundName: asStr(raw.roundName, '', 160) } : {}),
 		...(raw.p1Roll === null || (typeof raw.p1Roll === 'number' && Number.isFinite(raw.p1Roll)) ? { p1Roll: raw.p1Roll } : {}),
 		...(raw.p2Roll === null || (typeof raw.p2Roll === 'number' && Number.isFinite(raw.p2Roll)) ? { p2Roll: raw.p2Roll } : {}),
 		...(raw.rollWinnerSlot === null || raw.rollWinnerSlot === 'p1' || raw.rollWinnerSlot === 'p2'
@@ -127,15 +144,17 @@ function normalizeReplayCallEvent(raw: unknown): ReplayCallEvent | null {
 	const callerSlot = asSlot(raw.callerSlot);
 	if (!callerSlot) return null;
 	const replaysMax = asInt(raw.replaysMax, 1, 1, 20);
+	const safeMapCover =
+		typeof raw.mapCoverUrl === 'string' ? asCoverUrl(raw.mapCoverUrl, '') : undefined;
 	return {
 		seq: Math.floor(raw.seq),
 		callerSlot,
 		callerName: asStr(raw.callerName, ''),
-		callerAvatar: asStr(raw.callerAvatar, ''),
+		callerAvatar: asAvatarUrl(raw.callerAvatar, ''),
 		replaysRemaining: asInt(raw.replaysRemaining, 0, 0, replaysMax),
 		replaysMax,
-		...(typeof raw.mapName === 'string' ? { mapName: raw.mapName } : {}),
-		...(typeof raw.mapCoverUrl === 'string' ? { mapCoverUrl: raw.mapCoverUrl } : {}),
+		...(typeof raw.mapName === 'string' ? { mapName: asStr(raw.mapName, '', 240) } : {}),
+		...(safeMapCover ? { mapCoverUrl: safeMapCover } : {}),
 		...(typeof raw.toBeatAccuracy === 'number' && Number.isFinite(raw.toBeatAccuracy)
 			? { toBeatAccuracy: Math.max(0, Math.min(100, raw.toBeatAccuracy)) }
 			: {}),
@@ -174,9 +193,9 @@ function normalizePlayerSlot(raw: unknown, base: PlayerInfo): PlayerInfo {
 		...(Array.isArray(raw.discordIds) ? { discordIds: asStrArray(raw.discordIds) } : {}),
 		...(Array.isArray(raw.discordNames) ? { discordNames: asStrArray(raw.discordNames) } : {}),
 		source: raw.source === 'beatleader' ? 'beatleader' : 'scoresaber',
-		name: asStr(raw.name, base.name),
-		avatarUrl: asStr(raw.avatarUrl, base.avatarUrl),
-		country: asStr(raw.country, base.country),
+		name: asStr(raw.name, base.name, 160),
+		avatarUrl: asAvatarUrl(raw.avatarUrl, base.avatarUrl),
+		country: asStr(raw.country, base.country, 16),
 		pp: asNum(raw.pp, base.pp, 0),
 		seed: asInt(raw.seed, base.seed, 0),
 		score: asInt(raw.score, base.score, 0, 99),
@@ -197,16 +216,19 @@ function normalizePoolMap(raw: Record<string, any>, idx: number): PoolMap {
 		songSubName: asStr(raw.songSubName, ''),
 		songAuthorName: asStr(raw.songAuthorName, ''),
 		levelAuthorName: asStr(raw.levelAuthorName, ''),
-		coverUrl: asStr(raw.coverUrl, BASE_MAP.coverUrl),
-		characteristic: asStr(raw.characteristic, 'Standard'),
+		coverUrl: asCoverUrl(raw.coverUrl, BASE_MAP.coverUrl),
+		characteristic: asStr(raw.characteristic, 'Standard', 64),
 		difficulty: diff,
 		modifiers: normalizeModifiersList(raw.modifiers),
-		bpm: asNum(raw.bpm, 0, 0),
-		duration: asNum(raw.duration, 0, 0),
-		njs: asNum(raw.njs, 0, 0),
-		nps: asNum(raw.nps, 0, 0),
-		notes: asInt(raw.notes, 0, 0),
-		stars: typeof raw.stars === 'number' && Number.isFinite(raw.stars) ? raw.stars : null,
+		bpm: asNum(raw.bpm, 0, 0, 2000),
+		duration: asNum(raw.duration, 0, 0, 86400),
+		njs: asNum(raw.njs, 0, 0, 100),
+		nps: asNum(raw.nps, 0, 0, 200),
+		notes: asInt(raw.notes, 0, 0, 1_000_000),
+		stars:
+			typeof raw.stars === 'number' && Number.isFinite(raw.stars) && raw.stars >= 0
+				? Math.min(100, raw.stars)
+				: null,
 		status,
 		actionedBy: asSlot(raw.actionedBy),
 		pickOrder: status === 'picked' && typeof raw.pickOrder === 'number' && Number.isFinite(raw.pickOrder) ? Math.floor(raw.pickOrder) : null,
@@ -246,7 +268,7 @@ function normalizePlayedResult(raw: unknown, base: PlayedMapResult, clearScores 
 		levelAuthorName: asStr(raw.levelAuthorName, base.levelAuthorName),
 		difficulty: VALID_DIFFS.has(raw.difficulty) ? raw.difficulty : base.difficulty,
 		modifiers: normalizeModifiersList(raw.modifiers),
-		coverUrl: asStr(raw.coverUrl, base.coverUrl),
+		coverUrl: asCoverUrl(raw.coverUrl, base.coverUrl),
 		key: asStr(raw.key, base.key),
 		pickedBy,
 		p1: normalizeMapPlayerResult(raw.p1, clearScores ? zero : base.p1),
@@ -255,7 +277,7 @@ function normalizePlayedResult(raw: unknown, base: PlayedMapResult, clearScores 
 	};
 }
 
-function normalizeTelemetry(raw: unknown, base: LivePlayerTelemetry): LivePlayerTelemetry {
+export function normalizeTelemetry(raw: unknown, base: LivePlayerTelemetry): LivePlayerTelemetry {
 	if (!isObj(raw)) return { ...base };
 	const out: LivePlayerTelemetry = {
 		accuracy: asNum(raw.accuracy, 0, 0, 100),
@@ -283,7 +305,7 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 	if (Array.isArray(p.maps)) {
 		maps = [];
 		const seenIds = new Set<string>();
-		for (let i = 0; i < p.maps.length; i++) {
+		for (let i = 0; i < p.maps.length && maps.length < MAX_MAPS; i++) {
 			if (isObj(p.maps[i])) {
 				const nm = normalizePoolMap(p.maps[i], maps.length);
 				if (!seenIds.has(nm.id)) {
@@ -328,6 +350,7 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 		rawDf && Array.isArray(rawDf.steps)
 			? rawDf.steps
 					.filter((s: unknown): s is Record<string, any> => isObj(s) && VALID_ACTIONS.has(s.action))
+					.slice(0, MAX_DRAFT_STEPS)
 					.map((s) => ({
 						action: s.action as DraftActionType,
 						actor: s.action === 'tiebreaker' ? null : asSlot(s.actor)
@@ -336,7 +359,7 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 
 	const history: OverlayState['mapEnd']['history'] = [];
 	if (Array.isArray(rawMe.history)) {
-		for (let i = 0; i < rawMe.history.length; i++) {
+		for (let i = 0; i < rawMe.history.length && history.length < MAX_HISTORY; i++) {
 			if (isObj(rawMe.history[i])) {
 				history.push(normalizePlayedResult(rawMe.history[i], base.mapEnd.currentResult, true));
 			}
@@ -345,11 +368,14 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 
 	const draftHistory: DraftHistoryEntry[] = [];
 	if (rawDf && Array.isArray(rawDf.history)) {
-		for (let i = 0; i < rawDf.history.length; i++) {
+		for (let i = 0; i < rawDf.history.length && draftHistory.length < MAX_HISTORY; i++) {
 			const h = normalizeDraftHistoryEntry(rawDf.history[i]);
 			if (h) draftHistory.push(h);
 		}
 	}
+
+	const wsUrlCheck = validateBeatKhanaClientUrl(rawBk.wsUrl, 'ws');
+	const apiUrlCheck = validateBeatKhanaClientUrl(rawBk.apiUrl, 'api');
 
 	return {
 		version: 1,
@@ -369,9 +395,9 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 			guid: typeof rawBt.guid === 'string' && rawBt.guid ? rawBt.guid : null,
 			kind: rawBt.kind === 'team' ? 'team' : 'technical',
 			callerSlot: asSlot(rawBt.callerSlot),
-			callerName: asStr(rawBt.callerName, base.breakTimeout.callerName),
-			callerAvatar: asStr(rawBt.callerAvatar, base.breakTimeout.callerAvatar),
-			durationSeconds: asInt(rawBt.durationSeconds, base.breakTimeout.durationSeconds, 0),
+			callerName: asStr(rawBt.callerName, base.breakTimeout.callerName, 160),
+			callerAvatar: asAvatarUrl(rawBt.callerAvatar, base.breakTimeout.callerAvatar),
+			durationSeconds: asInt(rawBt.durationSeconds, base.breakTimeout.durationSeconds, 0, 86400),
 			startedAtMs: typeof rawBt.startedAtMs === 'number' && Number.isFinite(rawBt.startedAtMs) ? rawBt.startedAtMs : null,
 			endsAtMs: typeof rawBt.endsAtMs === 'number' && Number.isFinite(rawBt.endsAtMs) ? rawBt.endsAtMs : null,
 			source: rawBt.source === 'beatkhana' ? 'beatkhana' : 'manual'
@@ -422,7 +448,7 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 		waiting: {
 			headline: asStr(rawWait.headline, base.waiting.headline),
 			countdown: {
-				remainingSeconds: asInt(rawCd.remainingSeconds, base.waiting.countdown.remainingSeconds, 0),
+				remainingSeconds: asInt(rawCd.remainingSeconds, base.waiting.countdown.remainingSeconds, 0, 31_536_000),
 				running: asBool(rawCd.running, false),
 				startedAtMs: typeof rawCd.startedAtMs === 'number' && Number.isFinite(rawCd.startedAtMs) ? rawCd.startedAtMs : null,
 				targetTimeMs: typeof rawCd.targetTimeMs === 'number' && Number.isFinite(rawCd.targetTimeMs) ? rawCd.targetTimeMs : null,
@@ -445,7 +471,7 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 			volume: asNum(rawPv.volume, base.preview.volume, 0, 1),
 			showcaseVolume: asNum(rawPv.showcaseVolume, base.preview.showcaseVolume, 0, 1),
 			showHud: asBool(rawPv.showHud, true),
-			blurAfterSeconds: asNum(rawPv.blurAfterSeconds, base.preview.blurAfterSeconds, 0),
+			blurAfterSeconds: asNum(rawPv.blurAfterSeconds, base.preview.blurAfterSeconds, 0, 3600),
 			forceShowcase: asBool(rawPv.forceShowcase, false),
 			restartToken: asInt(rawPv.restartToken, base.preview.restartToken, 0)
 		},
@@ -457,17 +483,17 @@ export function normalizeState(parsed: Partial<OverlayState> | null | undefined)
 		},
 		beatkhana: {
 			enabled: asBool(rawBk.enabled, false),
-			wsUrl: asStr(rawBk.wsUrl, base.beatkhana.wsUrl),
-			apiUrl: asStr(rawBk.apiUrl, base.beatkhana.apiUrl),
-			tournamentSlug: asStr(rawBk.tournamentSlug, ''),
-			tournamentGuid: asStr(rawBk.tournamentGuid, ''),
-			overlayGuid: asStr(rawBk.overlayGuid, ''),
-			matchGuid: asStr(rawBk.matchGuid, ''),
-			oauthClientId: asStr(rawBk.oauthClientId, ''),
-			oauthClientSecret: asStr(rawBk.oauthClientSecret, ''),
-			oauthScopes: asStr(rawBk.oauthScopes, base.beatkhana.oauthScopes),
-			authToken: asStr(rawBk.authToken, ''),
-			refreshToken: asStr(rawBk.refreshToken, ''),
+			wsUrl: wsUrlCheck.ok ? wsUrlCheck.url : base.beatkhana.wsUrl,
+			apiUrl: apiUrlCheck.ok ? apiUrlCheck.url : base.beatkhana.apiUrl,
+			tournamentSlug: asStr(rawBk.tournamentSlug, '', 160),
+			tournamentGuid: asStr(rawBk.tournamentGuid, '', 128),
+			overlayGuid: asStr(rawBk.overlayGuid, '', 128),
+			matchGuid: asStr(rawBk.matchGuid, '', 128),
+			oauthClientId: asStr(rawBk.oauthClientId, '', 256),
+			oauthClientSecret: asStr(rawBk.oauthClientSecret, '', 512),
+			oauthScopes: asStr(rawBk.oauthScopes, base.beatkhana.oauthScopes, 256),
+			authToken: asStr(rawBk.authToken, '', 4096),
+			refreshToken: asStr(rawBk.refreshToken, '', 4096),
 			...(typeof rawBk.hasAuthToken === 'boolean' ? { hasAuthToken: rawBk.hasAuthToken } : {}),
 			...(typeof rawBk.hasRefreshToken === 'boolean' ? { hasRefreshToken: rawBk.hasRefreshToken } : {}),
 			...(typeof rawBk.hasClientSecret === 'boolean' ? { hasClientSecret: rawBk.hasClientSecret } : {}),

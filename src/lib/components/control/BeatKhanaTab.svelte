@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import {
 		getTeamDisplayName,
 		parseMatchStartTimeMs,
@@ -66,6 +67,38 @@
 	} = $props();
 
 	let showBkAdvanced = $state(false);
+	let confirmClearToken = $state(false);
+	let confirmClearTokenTimer: ReturnType<typeof setTimeout> | null = null;
+
+	function resetConfirmClearToken() {
+		if (confirmClearTokenTimer) {
+			clearTimeout(confirmClearTokenTimer);
+			confirmClearTokenTimer = null;
+		}
+		confirmClearToken = false;
+	}
+
+	async function handleClearTokenClick() {
+		if (!confirmClearToken) {
+			confirmClearToken = true;
+			confirmClearTokenTimer = setTimeout(() => {
+				confirmClearToken = false;
+				confirmClearTokenTimer = null;
+			}, 3500);
+			return;
+		}
+		resetConfirmClearToken();
+		onUpdateState((d) => {
+			d.beatkhana.authToken = '';
+			d.beatkhana.refreshToken = '';
+			d.beatkhana.hasAuthToken = false;
+			d.beatkhana.hasRefreshToken = false;
+		});
+		await onSaveBeatKhanaCredentials(true, { clearToken: true });
+		onNotify('Cleared saved token');
+	}
+
+	onDestroy(resetConfirmClearToken);
 
 	function upcomingMatchLabel(match: any): string {
 		const { side1, side2 } = resolveMatchSides(match);
@@ -189,10 +222,11 @@
 				['masterVolume', 'Master Volume'],
 				['hitsoundVolume', 'Hitsound Volume']
 			] as const as [key, lbl]}
-				<div class="field">
+				<label class="field">
 					<span>{lbl} ({Math.round(overlay.gameplay.replay[key] * 100)}%)</span>
 					<input
 						type="range"
+						aria-label={`Replay ${lbl.toLowerCase()}`}
 						min="0"
 						max="1"
 						step="0.05"
@@ -208,7 +242,7 @@
 							);
 						}}
 					/>
-				</div>
+				</label>
 			{/each}
 			<label class="field">
 				<span>Wait Timeout (seconds)</span>
@@ -368,18 +402,10 @@
 			{#if overlay.beatkhana.authToken || overlay.beatkhana.hasRefreshToken}
 				<button
 					class="btn danger"
-					onclick={async () => {
-						onUpdateState((d) => {
-							d.beatkhana.authToken = '';
-							d.beatkhana.refreshToken = '';
-							d.beatkhana.hasAuthToken = false;
-							d.beatkhana.hasRefreshToken = false;
-						});
-						await onSaveBeatKhanaCredentials(true, { clearToken: true });
-						onNotify('Cleared saved token');
-					}}
+					onclick={handleClearTokenClick}
+					onblur={resetConfirmClearToken}
 				>
-					Clear Token
+					{confirmClearToken ? 'Confirm Clear Token?' : 'Clear Token'}
 				</button>
 			{/if}
 			{#if overlay.beatkhana.tournamentSlug && overlay.beatkhana.overlayGuid}

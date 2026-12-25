@@ -1,5 +1,6 @@
 import type { BeatKhanaRuntimeConfig } from '$lib/types';
 import { readJsonConfigCached, updateJsonConfigAtomic } from './jsonConfigStore.mjs';
+import { validateBeatKhanaApiUrl, validateBeatKhanaWsUrl } from './security';
 
 const CONFIG_FILE = 'beatkhana.config.json';
 
@@ -52,12 +53,23 @@ export async function updateBeatKhanaConfig(
 			? ''
 			: nextClientSecret || String(current.oauthClientSecret || '').trim();
 
+		const wsCheck = validateBeatKhanaWsUrl(incoming.wsUrl ?? current.wsUrl ?? 'wss://wss.beatkhana.com');
+		if (!wsCheck.ok) {
+			const err = new Error(wsCheck.error) as Error & { status?: number };
+			err.status = 400;
+			throw err;
+		}
+		const apiCheck = validateBeatKhanaApiUrl(incoming.apiUrl ?? current.apiUrl ?? 'https://api.beatkhana.com/api');
+		if (!apiCheck.ok) {
+			const err = new Error(apiCheck.error) as Error & { status?: number };
+			err.status = 400;
+			throw err;
+		}
+
 		return {
 			enabled: typeof incoming.enabled === 'boolean' ? incoming.enabled : Boolean(current.enabled),
-			wsUrl: String(incoming.wsUrl ?? current.wsUrl ?? 'wss://wss.beatkhana.com').trim() || 'wss://wss.beatkhana.com',
-			apiUrl:
-				String(incoming.apiUrl ?? current.apiUrl ?? 'https://api.beatkhana.com/api').trim() ||
-				'https://api.beatkhana.com/api',
+			wsUrl: wsCheck.wsUrl,
+			apiUrl: apiCheck.apiUrl,
 			tournamentSlug: String(incoming.tournamentSlug ?? current.tournamentSlug ?? '').trim(),
 			tournamentGuid: String(incoming.tournamentGuid ?? current.tournamentGuid ?? '').trim(),
 			overlayGuid: String(incoming.overlayGuid ?? current.overlayGuid ?? '').trim(),

@@ -2,14 +2,19 @@ import { untrack } from 'svelte';
 import { browser } from '$app/environment';
 import { createEmptyCastersLive } from '$lib/casters';
 import { createDefaultState } from '$lib/defaultState';
+import { sanitizeMediaUrl } from '$lib/mediaUrl';
 import { createEmptySpotifyLive } from '$lib/spotify';
-import { normalizeState, stripSecrets } from '$lib/stateNormalize';
+import { normalizeState, normalizeTelemetry, stripSecrets } from '$lib/stateNormalize';
 import type {
+	DiscordCasterMember,
 	DiscordCastersLive,
+	DiscordRollEntry,
 	DiscordRollsLive,
 	OverlayState,
+	PlayerSlot,
 	SceneId,
 	SpotifyNowPlayingLive,
+	SpotifyTrackInfo,
 	TransitionStyle
 } from '$lib/types';
 
@@ -32,6 +37,168 @@ function createEmptyDiscordRolls(): DiscordRollsLive {
 
 const STORAGE_KEY = 'bssc_overlay_state_v1';
 const CHANNEL_NAME = 'bssc-overlay-sync-v1';
+const VALID_CASTER_STATUSES = new Set<DiscordCastersLive['status']>([
+	'disabled',
+	'connecting',
+	'ready',
+	'voice_connected',
+	'error'
+]);
+const VALID_SPOTIFY_STATUSES = new Set<SpotifyNowPlayingLive['status']>([
+	'disabled',
+	'unauthenticated',
+	'idle',
+	'playing',
+	'paused',
+	'error'
+]);
+const VALID_ROLLS_STATUSES = new Set<DiscordRollsLive['status']>(['disabled', 'watching', 'error']);
+
+const isPlainObj = (v: unknown): v is Record<string, unknown> =>
+	Boolean(v && typeof v === 'object' && !Array.isArray(v));
+
+const clipStr = (v: unknown, fb = '', maxLen = 256): string =>
+	typeof v === 'string' ? (v.length > maxLen ? v.slice(0, maxLen) : v) : fb;
+
+const nullableStr = (v: unknown, maxLen = 256): string | null =>
+	typeof v === 'string' && v.length > 0 ? (v.length > maxLen ? v.slice(0, maxLen) : v) : null;
+
+const finiteNonNegInt = (v: unknown, fb = 0): number =>
+	typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : fb;
+
+function normalizeCastersLive(raw: unknown): DiscordCastersLive | null {
+	if (!isPlainObj(raw)) return null;
+	const status =
+		typeof raw.status === 'string' &&
+		VALID_CASTER_STATUSES.has(raw.status as DiscordCastersLive['status'])
+			? (raw.status as DiscordCastersLive['status'])
+			: 'disabled';
+	const members: DiscordCasterMember[] = [];
+	if (Array.isArray(raw.members)) {
+		for (let i = 0; i < raw.members.length && members.length < 64; i++) {
+			const m = raw.members[i];
+			if (!isPlainObj(m)) continue;
+			const id = clipStr(m.id, '', 128);
+			if (!id) continue;
+			members.push({
+				id,
+				username: clipStr(m.username, '', 128),
+				displayName: clipStr(m.displayName, 'Caster', 128),
+				avatarUrl: sanitizeMediaUrl(m.avatarUrl, '/saba-mark-white.png', {
+					allowRasterDataUri: true
+				}),
+				selfMute: Boolean(m.selfMute),
+				selfDeaf: Boolean(m.selfDeaf),
+				serverMute: Boolean(m.serverMute),
+				serverDeaf: Boolean(m.serverDeaf),
+				speaking: Boolean(m.speaking),
+				inChannel: m.inChannel !== false
+			});
+		}
+	}
+	return {
+		configured: Boolean(raw.configured),
+		enabled: Boolean(raw.enabled),
+		joinVoice: Boolean(raw.joinVoice),
+		status,
+		error: nullableStr(raw.error, 512),
+		botTag: nullableStr(raw.botTag, 128),
+		guildId: nullableStr(raw.guildId, 64),
+		guildName: nullableStr(raw.guildName, 160),
+		channelId: nullableStr(raw.channelId, 64),
+		channelName: nullableStr(raw.channelName, 160),
+		members,
+		updatedAtMs: finiteNonNegInt(raw.updatedAtMs, 0)
+	};
+}
+
+function normalizeSpotifyLive(raw: unknown): SpotifyNowPlayingLive | null {
+	if (!isPlainObj(raw)) return null;
+	const status =
+		typeof raw.status === 'string' &&
+		VALID_SPOTIFY_STATUSES.has(raw.status as SpotifyNowPlayingLive['status'])
+			? (raw.status as SpotifyNowPlayingLive['status'])
+			: 'disabled';
+	let track: SpotifyTrackInfo | null = null;
+	if (isPlainObj(raw.track)) {
+		const t = raw.track;
+		track = {
+			id: clipStr(t.id, '', 128),
+			title: clipStr(t.title, '', 240),
+			artists: clipStr(t.artists, '', 240),
+			album: clipStr(t.album, '', 240),
+			albumArtUrl: sanitizeMediaUrl(t.albumArtUrl, ''),
+			durationMs: finiteNonNegInt(t.durationMs, 0),
+			progressMs: finiteNonNegInt(t.progressMs, 0),
+			isPlaying: Boolean(t.isPlaying),
+			url: sanitizeMediaUrl(t.url, '')
+		};
+	}
+	return {
+		configured: Boolean(raw.configured),
+		connected: Boolean(raw.connected),
+		enabled: Boolean(raw.enabled),
+		status,
+		error: nullableStr(raw.error, 512),
+		accountName: nullableStr(raw.accountName, 160),
+		...(typeof raw.autoPaused === 'boolean' ? { autoPaused: raw.autoPaused } : {}),
+		track,
+		fetchedAtMs: finiteNonNegInt(raw.fetchedAtMs, 0),
+		updatedAtMs: finiteNonNegInt(raw.updatedAtMs, 0),
+		...(typeof raw.clientReceivedAtMs === 'number' && Number.isFinite(raw.clientReceivedAtMs)
+			? { clientReceivedAtMs: raw.clientReceivedAtMs }
+			: {})
+	};
+}
+
+function normalizeRollEntry(raw: unknown): DiscordRollEntry | null {
+	if (!isPlainObj(raw)) return null;
+	if (typeof raw.value !== 'number' || !Number.isFinite(raw.value)) return null;
+	const assignedSlot: PlayerSlot | null =
+		raw.assignedSlot === 'p1' || raw.assignedSlot === 'p2' ? raw.assignedSlot : null;
+	return {
+		messageId: clipStr(raw.messageId, '', 64),
+		userId: clipStr(raw.userId, '', 64),
+		username: clipStr(raw.username, '', 128),
+		displayName: clipStr(raw.displayName, '', 128),
+		value: raw.value,
+		timestampMs: finiteNonNegInt(raw.timestampMs, 0),
+		assignedSlot,
+		...(raw.assignedPlayerName === null || typeof raw.assignedPlayerName === 'string'
+			? { assignedPlayerName: nullableStr(raw.assignedPlayerName, 160) }
+			: {})
+	};
+}
+
+function normalizeDiscordRolls(raw: unknown): DiscordRollsLive | null {
+	if (!isPlainObj(raw)) return null;
+	const status =
+		typeof raw.status === 'string' &&
+		VALID_ROLLS_STATUSES.has(raw.status as DiscordRollsLive['status'])
+			? (raw.status as DiscordRollsLive['status'])
+			: 'disabled';
+	const unmatched: DiscordRollEntry[] = [];
+	if (Array.isArray(raw.unmatched)) {
+		for (let i = 0; i < raw.unmatched.length && unmatched.length < 64; i++) {
+			const entry = normalizeRollEntry(raw.unmatched[i]);
+			if (entry) unmatched.push(entry);
+		}
+	}
+	return {
+		enabled: Boolean(raw.enabled),
+		configured: Boolean(raw.configured),
+		status,
+		error: nullableStr(raw.error, 512),
+		channelId: nullableStr(raw.channelId, 64),
+		p1Roll: normalizeRollEntry(raw.p1Roll),
+		p2Roll: normalizeRollEntry(raw.p2Roll),
+		unmatched,
+		...(typeof raw.missingContentIntent === 'boolean'
+			? { missingContentIntent: raw.missingContentIntent }
+			: {}),
+		updatedAtMs: finiteNonNegInt(raw.updatedAtMs, 0)
+	};
+}
 
 function loadPersistedState(): OverlayState {
 	if (!browser) return createDefaultState();
@@ -40,7 +207,7 @@ function loadPersistedState(): OverlayState {
 		if (raw) {
 			const parsed = JSON.parse(raw) as Partial<OverlayState>;
 			if (parsed && parsed.version === 1 && Array.isArray(parsed.maps) && parsed.p1 && parsed.p2) {
-				return normalizeState(parsed);
+				return stripSecrets(normalizeState(parsed));
 			}
 		}
 	} catch {
@@ -50,7 +217,9 @@ function loadPersistedState(): OverlayState {
 }
 
 export function createOverlaySync(role: 'overlay' | 'control') {
-	let state = $state<OverlayState>(loadPersistedState());
+	let state = $state<OverlayState>(
+		role === 'control' ? loadPersistedState() : createDefaultState()
+	);
 	let castersLive = $state<DiscordCastersLive>(createEmptyCastersLive());
 	let spotifyLive = $state<SpotifyNowPlayingLive>(createEmptySpotifyLive());
 	let discordRolls = $state<DiscordRollsLive>(createEmptyDiscordRolls());
@@ -60,10 +229,12 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	let socket: WebSocket | null = null;
 	let channel: BroadcastChannel | null = null;
 	let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	let reconnectAttempts = 0;
 	let persistTimer: ReturnType<typeof setTimeout> | null = null;
 	let pendingPersist: OverlayState | null = null;
 	let dirtyWhileDisconnected = false;
 	let wsSyncedOnce = false;
+	let lastLocalSendMs = 0;
 	let disposed = false;
 	let syncWaiters: Array<() => void> = [];
 
@@ -82,11 +253,23 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 				if (settled) return;
 				settled = true;
 				clearTimeout(timer);
+				const idx = syncWaiters.indexOf(finish);
+				if (idx >= 0) syncWaiters.splice(idx, 1);
 				resolve();
 			};
 			const timer = setTimeout(finish, timeoutMs);
 			syncWaiters.push(finish);
 		});
+	}
+
+	function safeSocketSend(payload: unknown): boolean {
+		if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+		try {
+			socket.send(JSON.stringify(payload));
+			return true;
+		} catch {
+			return false;
+		}
 	}
 
 	function deepEqual(a: unknown, b: unknown): boolean {
@@ -149,46 +332,51 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		if (!next || next.version !== 1 || !next.p1 || !next.p2 || !Array.isArray(next.maps)) {
 			return;
 		}
-		const normalized = normalizeState(next);
+		const normalized = role === 'overlay' ? stripSecrets(normalizeState(next)) : normalizeState(next);
 		if (role === 'control') {
-			const tokenCleared = next.beatkhana?.hasAuthToken === false && (fromSocket || !next.beatkhana?.enabled);
-			const refreshCleared = next.beatkhana?.hasRefreshToken === false && (fromSocket || !next.beatkhana?.enabled);
-			const secretCleared = next.beatkhana?.hasClientSecret === false && (fromSocket || !next.beatkhana?.enabled);
+			const curBk = untrack(() => state.beatkhana);
+			const tokenCleared = next.beatkhana?.hasAuthToken === false;
+			const refreshCleared = next.beatkhana?.hasRefreshToken === false;
+			const secretCleared = next.beatkhana?.hasClientSecret === false;
 			// Preserve control-desk secrets that are intentionally stripped from wire broadcasts
 			normalized.beatkhana = {
 				...normalized.beatkhana,
 				authToken: tokenCleared
 					? ''
-					: normalized.beatkhana.authToken || state.beatkhana.authToken,
+					: normalized.beatkhana.authToken || curBk.authToken,
 				refreshToken: tokenCleared || refreshCleared
 					? ''
-					: normalized.beatkhana.refreshToken || state.beatkhana.refreshToken,
+					: normalized.beatkhana.refreshToken || curBk.refreshToken,
 				oauthClientSecret: secretCleared
 					? ''
-					: normalized.beatkhana.oauthClientSecret || state.beatkhana.oauthClientSecret,
+					: normalized.beatkhana.oauthClientSecret || curBk.oauthClientSecret,
 				hasAuthToken: tokenCleared
 					? false
-					: Boolean(normalized.beatkhana.authToken || state.beatkhana.authToken) || normalized.beatkhana.hasAuthToken,
+					: Boolean(normalized.beatkhana.authToken || curBk.authToken) ||
+						normalized.beatkhana.hasAuthToken === true,
 				hasRefreshToken: tokenCleared || refreshCleared
 					? false
-					: Boolean(normalized.beatkhana.refreshToken || state.beatkhana.refreshToken) || normalized.beatkhana.hasRefreshToken,
+					: Boolean(normalized.beatkhana.refreshToken || curBk.refreshToken) ||
+						normalized.beatkhana.hasRefreshToken === true,
 				hasClientSecret: secretCleared
 					? false
-					: Boolean(normalized.beatkhana.oauthClientSecret || state.beatkhana.oauthClientSecret) || normalized.beatkhana.hasClientSecret
+					: Boolean(normalized.beatkhana.oauthClientSecret || curBk.oauthClientSecret) ||
+						normalized.beatkhana.hasClientSecret === true
 			};
 		}
 		patchStateSlices(normalized);
 		if (role === 'control') {
 			persistState(stripSecrets(normalized));
 		}
+		void fromSocket;
 	}
 
 	function broadcastState(next: OverlayState) {
 		const wireState = stripSecrets(next);
 		persistState(wireState);
-		if (socket && socket.readyState === WebSocket.OPEN) {
+		if (safeSocketSend({ type: 'set_state', state: wireState })) {
 			dirtyWhileDisconnected = false;
-			socket.send(JSON.stringify({ type: 'set_state', state: wireState }));
+			if (role === 'control') lastLocalSendMs = Date.now();
 		} else {
 			// Only mark dirty if this tab has already synced from the authoritative WS server;
 			// prevents a fresh tab during a server restart from clobbering live state on reconnect.
@@ -206,14 +394,18 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	}
 
 	function handleIncomingMessage(msg: any, fromSocket: boolean) {
-		if (!msg) return;
+		if (!msg || typeof msg !== 'object') return;
 		if (msg.type === 'telemetry') {
 			if (typeof msg.seq === 'number' && msg.seq !== state.sceneSeq) return;
 			if (typeof msg.mapId === 'string' && msg.mapId && state.activeMapId && msg.mapId !== state.activeMapId) {
 				return;
 			}
-			if (msg.p1) state.gameplay.p1Telemetry = msg.p1;
-			if (msg.p2) state.gameplay.p2Telemetry = msg.p2;
+			if (isPlainObj(msg.p1)) {
+				state.gameplay.p1Telemetry = normalizeTelemetry(msg.p1, state.gameplay.p1Telemetry);
+			}
+			if (isPlainObj(msg.p2)) {
+				state.gameplay.p2Telemetry = normalizeTelemetry(msg.p2, state.gameplay.p2Telemetry);
+			}
 		} else if (msg.type === 'state' && msg.state) {
 			if (fromSocket && role === 'control' && dirtyWhileDisconnected) {
 				// Local operator edits were made during a WS drop after initial sync; push authoritative state instead of reverting
@@ -224,6 +416,24 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 				resolveSyncWaiters();
 				return;
 			}
+			if (fromSocket && role === 'control' && wsSyncedOnce && Date.now() - lastLocalSendMs < 1500) {
+				const curSceneSeq = untrack(() => state.sceneSeq);
+				const curDraftSeq = untrack(() => state.lastDraftEvent?.seq ?? 0);
+				const curSideSeq = untrack(() => state.lastSideSelectEvent?.seq ?? 0);
+				const curReplaySeq = untrack(() => state.lastReplayCallEvent?.seq ?? 0);
+				const incomingStale =
+					(typeof msg.state.sceneSeq === 'number' && msg.state.sceneSeq < curSceneSeq) ||
+					(isPlainObj(msg.state.lastDraftEvent) &&
+						typeof msg.state.lastDraftEvent.seq === 'number' &&
+						msg.state.lastDraftEvent.seq < curDraftSeq) ||
+					(isPlainObj(msg.state.lastSideSelectEvent) &&
+						typeof msg.state.lastSideSelectEvent.seq === 'number' &&
+						msg.state.lastSideSelectEvent.seq < curSideSeq) ||
+					(isPlainObj(msg.state.lastReplayCallEvent) &&
+						typeof msg.state.lastReplayCallEvent.seq === 'number' &&
+						msg.state.lastReplayCallEvent.seq < curReplaySeq);
+				if (incomingStale) return;
+			}
 			applyIncoming(msg.state, fromSocket);
 			if (fromSocket) {
 				wsSyncedOnce = true;
@@ -233,26 +443,55 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 				dirtyWhileDisconnected = true;
 			}
 		} else if (msg.type === 'casters_live' && msg.live) {
-			castersLive = msg.live as DiscordCastersLive;
+			const clean = normalizeCastersLive(msg.live);
+			if (clean) castersLive = clean;
 		} else if (msg.type === 'spotify_live' && msg.live) {
-			applySpotifyLive(msg.live as SpotifyNowPlayingLive);
+			const clean = normalizeSpotifyLive(msg.live);
+			if (clean) applySpotifyLive(clean);
 		} else if (msg.type === 'discord_rolls' && msg.rolls) {
-			discordRolls = msg.rolls as DiscordRollsLive;
+			const clean = normalizeDiscordRolls(msg.rolls);
+			if (clean) discordRolls = clean;
 		} else if (fromSocket && msg.type === 'request_init') {
 			// Only the operator control desk seeds authoritative server state so OBS /overlay never clobbers saved match data
 			if (role === 'control') {
 				dirtyWhileDisconnected = false;
 				const initial = stripSecrets($state.snapshot(state));
-				socket?.send(JSON.stringify({ type: 'init_state', state: initial }));
+				safeSocketSend({ type: 'init_state', state: initial });
+				wsSyncedOnce = true;
+				synced = true;
+				resolveSyncWaiters();
 			}
-			wsSyncedOnce = true;
-			synced = true;
-			resolveSyncWaiters();
+		}
+	}
+
+	function detachSocket(target: WebSocket | null) {
+		if (!target) return;
+		target.onopen = null;
+		target.onmessage = null;
+		target.onclose = null;
+		target.onerror = null;
+		try {
+			if (target.readyState === WebSocket.CONNECTING || target.readyState === WebSocket.OPEN) {
+				target.close();
+			}
+		} catch {
+			// Ignore close errors
 		}
 	}
 
 	function connect() {
 		if (!browser || disposed) return;
+
+		if (reconnectTimer) {
+			clearTimeout(reconnectTimer);
+			reconnectTimer = null;
+		}
+
+		if (socket) {
+			detachSocket(socket);
+			socket = null;
+			connected = false;
+		}
 
 		if (!channel && typeof BroadcastChannel !== 'undefined') {
 			channel = new BroadcastChannel(CHANNEL_NAME);
@@ -263,8 +502,9 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		const wsPath = role === 'control' ? '/control/ws' : '/ws';
 		const wsUrl = `${protocol}//${window.location.host}${wsPath}`;
 
+		let nextSocket: WebSocket;
 		try {
-			socket = new WebSocket(wsUrl);
+			nextSocket = new WebSocket(wsUrl);
 		} catch {
 			if (role === 'control') {
 				synced = true;
@@ -273,12 +513,16 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 			scheduleReconnect();
 			return;
 		}
+		socket = nextSocket;
 
-		socket.onopen = () => {
+		nextSocket.onopen = () => {
+			if (socket !== nextSocket) return;
+			reconnectAttempts = 0;
 			connected = true;
 		};
 
-		socket.onmessage = (event) => {
+		nextSocket.onmessage = (event) => {
+			if (socket !== nextSocket) return;
 			try {
 				handleIncomingMessage(JSON.parse(event.data), true);
 			} catch {
@@ -286,7 +530,8 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 			}
 		};
 
-		socket.onclose = () => {
+		nextSocket.onclose = () => {
+			if (socket !== nextSocket) return;
 			connected = false;
 			if (role === 'control') {
 				synced = true;
@@ -296,7 +541,8 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 			scheduleReconnect();
 		};
 
-		socket.onerror = () => {
+		nextSocket.onerror = () => {
+			if (socket !== nextSocket) return;
 			connected = false;
 			if (role === 'control') {
 				synced = true;
@@ -307,16 +553,32 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 
 	function scheduleReconnect() {
 		if (disposed || reconnectTimer) return;
+		const baseDelay = Math.min(15_000, 1000 * Math.pow(2, Math.min(reconnectAttempts, 4)));
+		const jitter = Math.floor(Math.random() * 400);
+		reconnectAttempts += 1;
+		const delay = Math.min(15_000, baseDelay + jitter);
 		reconnectTimer = setTimeout(() => {
 			reconnectTimer = null;
 			connect();
-		}, 1500);
+		}, delay);
 	}
 
 	function update(mutator: (draft: OverlayState) => void) {
 		// $state.snapshot(state) already returns a fresh detached deep clone — no second clone needed
+		const prevBk = role === 'control' ? untrack(() => state.beatkhana) : null;
 		const clone = $state.snapshot(state) as OverlayState;
 		mutator(clone);
+		if (prevBk) {
+			if (prevBk.authToken && !clone.beatkhana.authToken) {
+				clone.beatkhana.hasAuthToken = false;
+			}
+			if (prevBk.refreshToken && !clone.beatkhana.refreshToken) {
+				clone.beatkhana.hasRefreshToken = false;
+			}
+			if (prevBk.oauthClientSecret && !clone.beatkhana.oauthClientSecret) {
+				clone.beatkhana.hasClientSecret = false;
+			}
+		}
 		if (!patchStateSlices(clone)) return;
 		broadcastState(clone);
 	}
@@ -325,25 +587,25 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		p1?: OverlayState['gameplay']['p1Telemetry'],
 		p2?: OverlayState['gameplay']['p2Telemetry']
 	) {
-		if (p1) state.gameplay.p1Telemetry = p1;
-		if (p2) state.gameplay.p2Telemetry = p2;
+		const cleanP1 = p1 ? normalizeTelemetry(p1, state.gameplay.p1Telemetry) : undefined;
+		const cleanP2 = p2 ? normalizeTelemetry(p2, state.gameplay.p2Telemetry) : undefined;
+		if (cleanP1) state.gameplay.p1Telemetry = cleanP1;
+		if (cleanP2) state.gameplay.p2Telemetry = cleanP2;
 		const payload = {
 			type: 'set_telemetry',
 			seq: state.sceneSeq,
 			mapId: state.activeMapId ?? null,
-			p1: p1 ?? null,
-			p2: p2 ?? null
+			p1: cleanP1 ?? null,
+			p2: cleanP2 ?? null
 		};
-		if (socket && socket.readyState === WebSocket.OPEN) {
-			socket.send(JSON.stringify(payload));
-		} else if (channel) {
+		if (!safeSocketSend(payload) && channel) {
 			try {
 				channel.postMessage({
 					type: 'telemetry',
 					seq: state.sceneSeq,
 					mapId: state.activeMapId ?? null,
-					p1: p1 ?? null,
-					p2: p2 ?? null
+					p1: cleanP1 ?? null,
+					p2: cleanP2 ?? null
 				});
 			} catch {
 				// Ignore channel errors
@@ -383,12 +645,11 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	}
 
 	function publishCastersLive(live: DiscordCastersLive) {
-		castersLive = live;
-		if (socket && socket.readyState === WebSocket.OPEN) {
-			socket.send(JSON.stringify({ type: 'set_casters_live', live }));
-		} else if (channel) {
+		const clean = normalizeCastersLive(live) ?? createEmptyCastersLive();
+		castersLive = clean;
+		if (!safeSocketSend({ type: 'set_casters_live', live: clean }) && channel) {
 			try {
-				channel.postMessage({ type: 'casters_live', live });
+				channel.postMessage({ type: 'casters_live', live: clean });
 			} catch {
 				// Ignore channel errors
 			}
@@ -398,14 +659,26 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 	function destroy() {
 		disposed = true;
 		resolveSyncWaiters();
-		if (reconnectTimer) clearTimeout(reconnectTimer);
+		if (reconnectTimer) {
+			clearTimeout(reconnectTimer);
+			reconnectTimer = null;
+		}
 		if (persistTimer) {
 			clearTimeout(persistTimer);
 			persistTimer = null;
 		}
 		flushPersist();
-		if (socket) socket.close();
-		if (channel) channel.close();
+		detachSocket(socket);
+		socket = null;
+		if (channel) {
+			channel.onmessage = null;
+			try {
+				channel.close();
+			} catch {
+				// Ignore close errors
+			}
+			channel = null;
+		}
 	}
 
 	return {
@@ -434,9 +707,13 @@ export function createOverlaySync(role: 'overlay' | 'control') {
 		setScene,
 		resetAll,
 		publishCastersLive,
-		setSpotifyLive: applySpotifyLive,
+		setSpotifyLive(live: SpotifyNowPlayingLive) {
+			const clean = normalizeSpotifyLive(live);
+			if (clean) applySpotifyLive(clean);
+		},
 		setDiscordRolls(next: DiscordRollsLive) {
-			discordRolls = next;
+			const clean = normalizeDiscordRolls(next);
+			if (clean) discordRolls = clean;
 		},
 		destroy
 	};

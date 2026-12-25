@@ -2,6 +2,7 @@ import { browser } from '$app/environment';
 import { io, type Socket } from 'socket.io-client';
 import { encode, decode } from '@msgpack/msgpack';
 import { createEmptyCastersLive } from '$lib/casters';
+import { sanitizeMediaUrl, validateBeatKhanaClientUrl } from '$lib/mediaUrl';
 import {
 	extractSide1TeamGuid,
 	parseRealtimeScore,
@@ -67,7 +68,16 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 	let currentTournamentGuid: string | null = null;
 	let subscribedMatchGuid: string | null = null;
 	let subscribedCastersMatchGuid: string | null = null;
+	let publishedBkCasters = false;
 	let timeoutAvailability = $state<BeatKhanaTimeoutAvailability | null>(null);
+
+	const MSGPACK_DECODE_OPTIONS = {
+		maxStrLength: 256 * 1024,
+		maxBinLength: 512 * 1024,
+		maxArrayLength: 4096,
+		maxMapLength: 4096,
+		maxExtLength: 65536
+	} as const;
 
 	function mapBkCastersState(bkState: any): DiscordCastersLive {
 		const channelId = bkState?.channelId ? String(bkState.channelId) : null;
@@ -95,7 +105,9 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 					id,
 					username: '',
 					displayName: name,
-					avatarUrl: String(c?.avatarUrl || '/saba-mark-white.png'),
+					avatarUrl: sanitizeMediaUrl(c?.avatarUrl, '/saba-mark-white.png', {
+						allowRasterDataUri: true
+					}),
 					selfMute: muted,
 					selfDeaf: false,
 					serverMute: false,
@@ -125,8 +137,9 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 			const ack = await sendAck('casters:subscribe', { matchGuid: target });
 			if (gen !== handshakeGen || !socket || subscribedCastersMatchGuid !== target) return;
 			if (ack?.type === 'success' && ack.state) {
+				publishedBkCasters = true;
 				callbacks.onCastersUpdate?.(mapBkCastersState(ack.state));
-			} else if (ack?.type === 'fail') {
+			} else if (ack?.type === 'fail' || !ack) {
 				subscribedCastersMatchGuid = null;
 			}
 		} catch {
@@ -138,7 +151,10 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		if (!bytes) return null;
 		if (bytes instanceof Uint8Array || bytes instanceof ArrayBuffer) {
 			try {
-				return decode(bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes);
+				return decode(
+					bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes,
+					MSGPACK_DECODE_OPTIONS
+				);
 			} catch {
 				return null;
 			}
@@ -371,6 +387,14 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		subscribedCastersMatchGuid = null;
 	}
 
+	function closeErroredSocket() {
+		if (!socket) return;
+		const old = socket;
+		socket = null;
+		old.removeAllListeners();
+		old.disconnect();
+	}
+
 	function disconnect() {
 		handshakeGen += 1;
 		if (socket) {
@@ -383,6 +407,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		subscribedCastersMatchGuid = null;
 		currentTournamentGuid = null;
 		currentSwapSides = false;
+		lastGuidsMatchGuid = null;
 		lastRevision = -1;
 		lastTaMapHash = null;
 		p1Guids.clear();
@@ -396,7 +421,10 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		wsMessage = 'Disconnected';
 		taStatus = 'idle';
 		taMessage = 'Waiting for BeatKhana! TA bridge';
-		callbacks.onCastersUpdate?.(createEmptyCastersLive());
+		if (publishedBkCasters) {
+			publishedBkCasters = false;
+			callbacks.onCastersUpdate?.(createEmptyCastersLive());
+		}
 	}
 
 	async function sendAck(event: string, payload: Record<string, unknown> = {}): Promise<any> {
@@ -429,21 +457,14 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 		wsStatus = 'connecting';
 		wsMessage = 'Connecting to BeatKhana! Socket.IO...';
 
-		const rawUrl = (cfg.wsUrl || 'wss://wss.beatkhana.com').trim().replace(/\/$/, '');
-		let url = rawUrl;
-		try {
-			const parsed = new URL(rawUrl);
-			if (!['ws:', 'wss:', 'http:', 'https:'].includes(parsed.protocol)) {
-				wsStatus = 'error';
-				wsMessage = 'BeatKhana! WebSocket URL must use ws://, wss://, http://, or https://';
-				return;
-			}
-			url = parsed.toString().replace(/\/$/, '');
-		} catch {
+		const rawUrl = (cfg.wsUrl || 'wss://wss.beatkhana.com').trim();
+		const wsUrlCheck = validateBeatKhanaClientUrl(rawUrl, 'ws');
+		if (!wsUrlCheck.ok) {
 			wsStatus = 'error';
-			wsMessage = 'Invalid BeatKhana! WebSocket URL';
+			wsMessage = wsUrlCheck.error;
 			return;
 		}
+		const url = wsUrlCheck.url;
 		socket = io(url, { transports: ['websocket'] });
 
 		const runHandshake = async (gen: number) => {
@@ -460,14 +481,14 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 					if (!authAck?.success) {
 						wsStatus = 'error';
 						wsMessage = `Auth failed: ${authAck?.error || 'Invalid token or API key'}`;
-						socket?.disconnect();
+						closeErroredSocket();
 						return;
 					}
 					authedUser = authAck.userData?.username ? ` (${authAck.userData.username})` : '';
 				} else if (hasOverlayTarget) {
 					wsStatus = 'error';
 					wsMessage = 'Overlay mode requires a BeatKhana! API Key or OAuth token';
-					socket?.disconnect();
+					closeErroredSocket();
 					return;
 				}
 
@@ -481,6 +502,7 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 					if (ovAck?.type === 'fail') {
 						wsStatus = 'error';
 						wsMessage = `Overlay load failed: ${ovAck.error || 'Check Tournament/Overlay GUID'}`;
+						closeErroredSocket();
 						return;
 					}
 					wsStatus = 'authenticated';
@@ -493,13 +515,16 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 					const assignedMatchGuid = ovAck?.overlay?.match?.guid;
 					if (assignedMatchGuid) {
 						const targetGuid = String(assignedMatchGuid);
+						subscribedMatchGuid = targetGuid;
 						const mAck = await sendAck('match:subscribe', {
 							matchGuid: targetGuid,
 							overlayGuid: cfg.overlayGuid
 						});
-						if (gen !== handshakeGen || !socket) return;
-						if (mAck?.type === 'fail') return;
-						subscribedMatchGuid = targetGuid;
+						if (gen !== handshakeGen || !socket || subscribedMatchGuid !== targetGuid) return;
+						if (mAck?.type === 'fail') {
+							subscribedMatchGuid = null;
+							return;
+						}
 						if (mAck?.type === 'success' && mAck.detail) {
 							applyDetail(mAck.detail);
 						}
@@ -509,15 +534,16 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 					wsMessage = `Subscribing to match${authedUser}...`;
 					const subPayload: Record<string, unknown> = { matchGuid: cfg.matchGuid };
 					if (cfg.overlayGuid) subPayload.overlayGuid = cfg.overlayGuid;
+					subscribedMatchGuid = cfg.matchGuid;
 					const mAck = await sendAck('match:subscribe', subPayload);
 					if (gen !== handshakeGen || !socket) return;
 					if (mAck?.type === 'fail') {
 						subscribedMatchGuid = null;
 						wsStatus = 'error';
 						wsMessage = `Match subscribe failed: ${mAck.error || 'Check Match GUID'}`;
+						closeErroredSocket();
 						return;
 					}
-					subscribedMatchGuid = cfg.matchGuid;
 					wsStatus = 'authenticated';
 					wsMessage = cfg.authToken
 						? `Live Match Synced${authedUser}`
@@ -529,8 +555,11 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 				}
 			} catch (err) {
 				if (gen !== handshakeGen) return;
+				subscribedMatchGuid = null;
+				subscribedCastersMatchGuid = null;
 				wsStatus = 'error';
 				wsMessage = err instanceof Error ? `BeatKhana! error: ${err.message}` : 'Handshake failed';
+				closeErroredSocket();
 			}
 		};
 
@@ -584,7 +613,10 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 				p2TeamGuid = null;
 				p1PlatformIds.clear();
 				p2PlatformIds.clear();
-				callbacks.onCastersUpdate?.(createEmptyCastersLive());
+				if (publishedBkCasters) {
+					publishedBkCasters = false;
+					callbacks.onCastersUpdate?.(createEmptyCastersLive());
+				}
 			}
 			applyOverlaySnapshot(nextOverlay);
 			if (nextMatchGuid && nextMatchGuid !== subscribedMatchGuid) {
@@ -594,6 +626,10 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 					if (cfg.overlayGuid) subPayload.overlayGuid = cfg.overlayGuid;
 					const mAck = await sendAck('match:subscribe', subPayload);
 					if (gen !== handshakeGen || !socket || subscribedMatchGuid !== nextMatchGuid) return;
+					if (mAck?.type === 'fail') {
+						subscribedMatchGuid = null;
+						return;
+					}
 					if (mAck?.type === 'success' && mAck.detail) applyDetail(mAck.detail);
 				} catch {
 					// Server already moved overlay socket to new match room
@@ -615,11 +651,13 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 			) {
 				return;
 			}
+			publishedBkCasters = true;
 			callbacks.onCastersUpdate?.(mapBkCastersState(st));
 		});
 
 		// Modern 2026 match live updates (players, scores, picks/bans, results, TA state)
 		socket.on('match:update', (raw: any) => {
+			if (!subscribedMatchGuid) return;
 			const data = decodeEvent(raw);
 			if (data?.detail) {
 				applyDetail(data.detail, data.notice);
@@ -628,9 +666,9 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 
 		// Modern 2026 server-bridged realtime TournamentAssistant scores (~7fps, staff room)
 		socket.on('match:realtime', (raw: any) => {
+			if (!subscribedMatchGuid) return;
 			const data = decodeEvent(raw);
 			if (
-				subscribedMatchGuid &&
 				data?.matchGuid &&
 				String(data.matchGuid) !== subscribedMatchGuid
 			) {
@@ -674,9 +712,9 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 
 		// Modern 2026 server-bridged TournamentAssistant room & map state
 		socket.on('match:ta', (raw: any) => {
+			if (!subscribedMatchGuid) return;
 			const data = decodeEvent(raw);
 			if (
-				subscribedMatchGuid &&
 				data?.matchGuid &&
 				String(data.matchGuid) !== subscribedMatchGuid
 			) {
@@ -689,9 +727,15 @@ export function createBeatKhanaBridge(callbacks: BeatKhanaCallbacks) {
 
 		// Legacy compatibility events (still emitted by older coordinators)
 		const handleLegacy = (raw: any) => {
+			if (!subscribedMatchGuid) return;
 			const data = decodeEvent(raw);
 			const nextOverlay = data?.newOverlay ?? data?.overlay;
-			if (nextOverlay) applyOverlaySnapshot(nextOverlay);
+			if (!nextOverlay) return;
+			if (nextOverlay?.match?.guid && String(nextOverlay.match.guid) !== subscribedMatchGuid) {
+				return;
+			}
+			if (lastRevision >= 0) return;
+			applyOverlaySnapshot(nextOverlay);
 		};
 		socket.on('tournamentOverlayUpdate:matchDetails', handleLegacy);
 		socket.on('picksBansOverlayUpdate:state:addAction', handleLegacy);

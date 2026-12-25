@@ -15,10 +15,14 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 	console.error(`[BSSC Overlay] Invalid PORT "${rawPort}" — expected integer 1..65535`);
 	process.exit(1);
 }
-const host = process.env.HOST || '0.0.0.0';
+const host = process.env.HOST || '127.0.0.1';
 
 const server = http.createServer(handler);
-const wss = attachOverlayWebSocket(server, '/ws');
+const wss = attachOverlayWebSocket(server, {
+	overlayPath: '/ws',
+	controlPath: '/control/ws',
+	rejectUnknownUpgrade: true
+});
 
 server.on('error', (err) => {
 	console.error('[BSSC Overlay] HTTP server error:', err);

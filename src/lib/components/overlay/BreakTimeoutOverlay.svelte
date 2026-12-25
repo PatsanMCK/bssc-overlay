@@ -162,7 +162,7 @@
 	.bt-root {
 		position: absolute;
 		inset: 0;
-		z-index: 40;
+		z-index: 50;
 		display: flex;
 		align-items: center;
 		justify-content: center;

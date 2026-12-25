@@ -13,7 +13,7 @@ const DISCORD_CONFIG_FILE = 'discord.config.json';
 export function escapeDiscordMarkdown(raw) {
 	return String(raw ?? '')
 		.replace(/[\r\n]+/g, ' ')
-		.replace(/([\\*_`~|<>])/g, '\\$1')
+		.replace(/([\\*_`~|<>\[\]()])/g, '\\$1')
 		.trim();
 }
 
@@ -199,7 +199,7 @@ function getAnnouncerRuntime() {
 }
 
 export function handleOverlayStateForDiscordAnnouncer(nextState, prevState) {
-	if (!nextState) return;
+	if (!nextState || !prevState) return;
 	const nextEv = nextState.lastSideSelectEvent;
 	if (!nextEv || typeof nextEv !== 'object' || typeof nextEv.seq !== 'number' || nextEv.seq <= 0) return;
 	// Never spam Discord when the operator manually triggers or replays the reveal animation
@@ -208,7 +208,7 @@ export function handleOverlayStateForDiscordAnnouncer(nextState, prevState) {
 		prevState?.lastSideSelectEvent && typeof prevState.lastSideSelectEvent.seq === 'number'
 			? prevState.lastSideSelectEvent.seq
 			: 0;
-	if (prevState && nextEv.seq <= prevSeq) return;
+	if (nextEv.seq <= prevSeq) return;
 
 	const isP2Team1 = nextEv.winnerSlot === 'p2';
 	const team1Name = isP2Team1

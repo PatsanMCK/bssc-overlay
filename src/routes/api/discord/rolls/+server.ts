@@ -6,6 +6,7 @@ import {
 	getDiscordRollsLive,
 	pollDiscordRollsNow
 } from '$lib/server/discordRollWatcher.mjs';
+import { isValidDiscordSnowflake } from '$lib/server/jsonConfigStore.mjs';
 import { parseJsonBody } from '$lib/server/security';
 
 export const GET: RequestHandler = async () => {
@@ -25,18 +26,20 @@ export const POST: RequestHandler = async ({ request }) => {
 		}
 
 		if (action === 'assign') {
-			const userId = typeof body.userId === 'string' ? body.userId : '';
+			const userId = typeof body.userId === 'string' ? body.userId.trim() : '';
+			if (!isValidDiscordSnowflake(userId)) {
+				return json({ error: 'Invalid Discord user ID' }, { status: 400 });
+			}
 			const slot = body.slot === 'p1' || body.slot === 'p2' ? body.slot : null;
-			const playerName = typeof body.playerName === 'string' ? body.playerName : null;
+			const rawPlayerName = typeof body.playerName === 'string' ? body.playerName.trim() : '';
+			const playerName = rawPlayerName ? rawPlayerName.slice(0, 100) : null;
 			return json({ ok: true, rolls: assignDiscordRoll(userId, slot, playerName) });
 		}
 
 		const rolls = await pollDiscordRollsNow();
 		return json({ ok: true, rolls });
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : 'Failed to update Discord rolls' },
-			{ status: 500 }
-		);
+		console.error('[BSSC Discord] Failed to update rolls:', err);
+		return json({ error: 'Failed to update Discord rolls' }, { status: 500 });
 	}
 };

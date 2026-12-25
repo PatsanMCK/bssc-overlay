@@ -130,10 +130,11 @@
 				}}
 			/>
 		</label>
-		<div class="field">
+		<label class="field">
 			<span>Volume ({Math.round(overlay.preview.volume * 100)}%)</span>
 			<input
 				type="range"
+				aria-label="Preview volume"
 				min="0"
 				max="1"
 				step="0.05"
@@ -149,11 +150,12 @@
 					);
 				}}
 			/>
-		</div>
-		<div class="field">
+		</label>
+		<label class="field">
 			<span>Split Showcase Volume ({Math.round(overlay.preview.showcaseVolume * 100)}%)</span>
 			<input
 				type="range"
+				aria-label="Split showcase volume"
 				min="0"
 				max="1"
 				step="0.05"
@@ -169,7 +171,7 @@
 					);
 				}}
 			/>
-		</div>
+		</label>
 	</div>
 
 	{#if previewFiles.length === 0}

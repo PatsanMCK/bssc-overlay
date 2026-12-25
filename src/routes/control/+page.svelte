@@ -46,6 +46,7 @@
 	} from '$lib/control/matchActions';
 	import { cloneQualifiersMaps } from '$lib/defaultState';
 	import { formatDuration } from '$lib/format';
+	import { validateBeatKhanaClientUrl, validateSpotifyAuthorizeUrl } from '$lib/mediaUrl';
 	import { toggleModifierList } from '$lib/modifiers';
 	import { createBeatKhanaBridge } from '$lib/services/beatkhanaClient.svelte';
 	import {
@@ -88,9 +89,11 @@
 	let activeTab = $state<TabId>('draft');
 	let showLivePreview = $state(true);
 	let copiedUrl = $state(false);
+	let confirmResetAll = $state(false);
 	let statusToast = $state<string | null>(null);
 	let toastTimer: ReturnType<typeof setTimeout> | null = null;
 	let copiedUrlTimer: ReturnType<typeof setTimeout> | null = null;
+	let confirmResetTimer: ReturnType<typeof setTimeout> | null = null;
 	let disposed = false;
 
 	// Single shared coalesce timer batches rapid multi-field edits into one WS broadcast
@@ -437,9 +440,11 @@
 		} catch {
 			notify('Player lookup failed');
 		} finally {
-			if (!disposed) fetchingPlayers[slot] = false;
+			if (!disposed && reqId === enrichSeq[slot]) fetchingPlayers[slot] = false;
 		}
 	}
+
+	const SAFE_PFP_FALLBACK_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
 	async function handlePfpUpload(slot: PlayerSlot, event: Event) {
 		const input = event.target as HTMLInputElement;
@@ -453,35 +458,41 @@
 		};
 		try {
 			const img = await createImageBitmap(file);
-			const size = 256;
-			const canvas = document.createElement('canvas');
-			canvas.width = size;
-			canvas.height = size;
-			const ctx = canvas.getContext('2d');
-			if (!ctx) return;
-			const minSide = Math.min(img.width, img.height);
-			ctx.drawImage(
-				img,
-				(img.width - minSide) / 2,
-				(img.height - minSide) / 2,
-				minSide,
-				minSide,
-				0,
-				0,
-				size,
-				size
-			);
-			const dataUrl = canvas.toDataURL('image/webp', 0.9);
-			img.close();
-			applyAvatar(dataUrl);
+			try {
+				const size = 256;
+				const canvas = document.createElement('canvas');
+				canvas.width = size;
+				canvas.height = size;
+				const ctx = canvas.getContext('2d');
+				if (!ctx) return;
+				const minSide = Math.min(img.width, img.height);
+				ctx.drawImage(
+					img,
+					(img.width - minSide) / 2,
+					(img.height - minSide) / 2,
+					minSide,
+					minSide,
+					0,
+					0,
+					size,
+					size
+				);
+				const dataUrl = canvas.toDataURL('image/webp', 0.9);
+				applyAvatar(dataUrl);
+			} finally {
+				img.close();
+			}
 		} catch {
-			if (!file.type.startsWith('image/') || file.size > 256 * 1024) {
-				notify('Image could not be resized and exceeds 256 KB limit');
+			if (!SAFE_PFP_FALLBACK_MIMES.has(file.type.toLowerCase()) || file.size > 256 * 1024) {
+				notify('Unsupported image format (PNG/JPG/WebP/GIF only) or exceeds 256 KB limit');
 				return;
 			}
 			const reader = new FileReader();
 			reader.onload = () => {
 				if (typeof reader.result === 'string' && !disposed) applyAvatar(reader.result);
+			};
+			reader.onerror = () => {
+				if (!disposed) notify('Failed to read uploaded image file');
 			};
 			reader.readAsDataURL(file);
 		} finally {
@@ -492,7 +503,7 @@
 	function swapPlayers() {
 		++enrichSeq.p1;
 		++enrichSeq.p2;
-		fetchingPlayers = { p1: fetchingPlayers.p2, p2: fetchingPlayers.p1 };
+		fetchingPlayers = { p1: false, p2: false };
 		updateState(swapOverlaySides);
 
 		playerQueries = { p1: playerQueries.p2, p2: playerQueries.p1 };
@@ -1077,6 +1088,11 @@
 		}
 	}
 
+	function formatQueryNotice(prefix: string, raw: string): string {
+		const clean = raw.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 140);
+		return clean ? `${prefix}: ${clean}` : prefix;
+	}
+
 	async function startBeatKhanaOAuth() {
 		flushPendingPatches();
 		const clientId = sync.state.beatkhana.oauthClientId.trim();
@@ -1084,11 +1100,24 @@
 			notify('Enter your BeatKhana! OAuth Application Client ID first');
 			return;
 		}
+		const apiCheck = validateBeatKhanaClientUrl(
+			sync.state.beatkhana.apiUrl || 'https://api.beatkhana.com/api',
+			'api'
+		);
+		if (!apiCheck.ok) {
+			notify(`Invalid BeatKhana! API URL: ${apiCheck.error}`);
+			return;
+		}
+		let authUrl: URL;
+		try {
+			authUrl = new URL(`${apiCheck.url}/oauth/authorize`);
+		} catch {
+			notify('Invalid BeatKhana! OAuth authorize URL');
+			return;
+		}
 		await saveBeatKhanaCredentials(true);
 		const { verifier, challenge, state } = await generatePkcePair();
 		sessionStorage.setItem(BK_PKCE_STORAGE_KEY, JSON.stringify({ verifier, state, redirectUri: bkRedirectUri }));
-		const apiBase = (sync.state.beatkhana.apiUrl || 'https://api.beatkhana.com/api').replace(/\/$/, '');
-		const authUrl = new URL(`${apiBase}/oauth/authorize`);
 		for (const [k, v] of Object.entries({
 			response_type: 'code',
 			client_id: clientId,
@@ -1216,7 +1245,14 @@
 		notify(`Following live match: ${label}`);
 	}
 
-	async function hydrateBeatKhanaCredentialsAndOAuth() {
+	async function hydrateBeatKhanaCredentialsAndOAuth(
+		oauthCallback: {
+			code: string | null;
+			state: string | null;
+			error: string | null;
+			errorDescription: string | null;
+		} | null = null
+	) {
 		const [diskRes] = await Promise.all([
 			fetch('/api/beatkhana/config').catch(() => null),
 			sync.whenSynced(2500)
@@ -1271,21 +1307,18 @@
 			d.beatkhana.hasClientSecret = Boolean(diskCfg?.hasClientSecret || d.beatkhana.oauthClientSecret);
 		});
 
-		const search = new URLSearchParams(window.location.search);
-		const oauthCode = search.get('code');
-		const oauthState = search.get('state');
-		const oauthError = search.get('error');
+		const oauthCode = oauthCallback?.code ?? null;
+		const oauthState = oauthCallback?.state ?? null;
+		const oauthError = oauthCallback?.error ?? null;
 
 		if (oauthError) {
 			activeTab = 'beatkhana';
-			window.history.replaceState(null, '', window.location.pathname);
-			notify(`BeatKhana! OAuth error: ${search.get('error_description') || oauthError}`);
+			notify(formatQueryNotice('BeatKhana! OAuth error', oauthCallback?.errorDescription || oauthError));
 			return;
 		}
 
 		if (oauthCode) {
 			activeTab = 'beatkhana';
-			window.history.replaceState(null, '', window.location.pathname);
 			let pkce: { verifier?: string; state?: string; redirectUri?: string } | null = null;
 			try {
 				const rawPkce = sessionStorage.getItem(BK_PKCE_STORAGE_KEY);
@@ -1459,8 +1492,13 @@
 		);
 		connectingSpotify = false;
 		if (!ok || !data?.authorizeUrl) return;
+		const safeAuthorizeUrl = validateSpotifyAuthorizeUrl(data.authorizeUrl);
+		if (!safeAuthorizeUrl) {
+			notify('Blocked invalid Spotify OAuth redirect URL');
+			return;
+		}
 		spotifyClientSecretInput = '';
-		window.location.href = data.authorizeUrl;
+		window.location.href = safeAuthorizeUrl;
 	}
 
 	async function submitManualSpotifyCode() {
@@ -1587,6 +1625,27 @@
 		});
 	}
 
+	function resetConfirmResetAll() {
+		if (confirmResetTimer) {
+			clearTimeout(confirmResetTimer);
+			confirmResetTimer = null;
+		}
+		confirmResetAll = false;
+	}
+
+	function handleResetAllClick() {
+		if (!confirmResetAll) {
+			confirmResetAll = true;
+			confirmResetTimer = setTimeout(() => {
+				confirmResetAll = false;
+				confirmResetTimer = null;
+			}, 3500);
+			return;
+		}
+		resetConfirmResetAll();
+		resetAllState();
+	}
+
 	function resetAllState() {
 		flushPendingPatches();
 		clearTelemetryQueue();
@@ -1605,24 +1664,49 @@
 	}
 
 	onMount(() => {
-		sync.connect();
-		refreshPreviews();
-		hydrateBeatKhanaCredentialsAndOAuth();
-		loadDiscordConfig();
-		loadSpotifyConfig();
+		let oauthCallback: {
+			code: string | null;
+			state: string | null;
+			error: string | null;
+			errorDescription: string | null;
+		} | null = null;
 
-		if (browser) {
+		if (browser && window.location.search) {
 			const params = new URLSearchParams(window.location.search);
+			const code = params.get('code');
+			const state = params.get('state');
+			const error = params.get('error');
+			const errorDescription = params.get('error_description');
 			const tabParam = params.get('tab');
 			const spotifyOk = params.get('spotify');
 			const spotifyErr = params.get('spotify_error');
+
+			if (code || error) {
+				oauthCallback = { code, state, error, errorDescription };
+			}
 			if (tabParam === 'spotify' || spotifyOk || spotifyErr) {
 				activeTab = 'spotify';
 				if (spotifyOk === 'connected') notify('Spotify account connected');
-				else if (spotifyErr) notify(spotifyErr);
-				window.history.replaceState({}, '', window.location.pathname);
+				else if (spotifyErr) notify(formatQueryNotice('Spotify auth error', spotifyErr));
+			}
+			if (
+				code ||
+				state ||
+				error ||
+				errorDescription ||
+				tabParam === 'spotify' ||
+				spotifyOk ||
+				spotifyErr
+			) {
+				window.history.replaceState(null, '', window.location.pathname);
 			}
 		}
+
+		sync.connect();
+		refreshPreviews();
+		hydrateBeatKhanaCredentialsAndOAuth(oauthCallback);
+		loadDiscordConfig();
+		loadSpotifyConfig();
 
 		const onKey = (e: KeyboardEvent) => {
 			if (!e.altKey || e.ctrlKey || e.metaKey) return;
@@ -1641,6 +1725,7 @@
 			if (toastTimer) clearTimeout(toastTimer);
 			if (copiedUrlTimer) clearTimeout(copiedUrlTimer);
 			if (patchTimer) clearTimeout(patchTimer);
+			resetConfirmResetAll();
 			clearTelemetryQueue();
 			pendingPatches.clear();
 			bkBridge.disconnect();
@@ -1668,14 +1753,25 @@
 			<button class="btn" onclick={() => (showLivePreview = !showLivePreview)}>
 				{showLivePreview ? 'Hide Preview' : 'Show Preview'}
 			</button>
-			<button class="btn danger" onclick={resetAllState}>Reset All</button>
+			<button
+				class="btn danger"
+				onclick={handleResetAllClick}
+				onblur={resetConfirmResetAll}
+			>
+				{confirmResetAll ? 'Confirm Reset All?' : 'Reset All'}
+			</button>
 		</div>
 	</header>
 
 	<section class="switcher-bar">
 		<div class="row-wrap">
 			{#each SCENES as sc}
-				<button class="scene-btn" class:active={sync.state.scene === sc.id} onclick={() => sync.setScene(sc.id)}>
+				<button
+					class="scene-btn"
+					class:active={sync.state.scene === sc.id}
+					aria-pressed={sync.state.scene === sc.id}
+					onclick={() => sync.setScene(sc.id)}
+				>
 					<span class="scene-key tabular">Alt+{sc.key}</span>
 					<span class="scene-name display">{sc.label}</span>
 				</button>
@@ -1736,7 +1832,7 @@
 
 	<div class="workspace" class:with-preview={showLivePreview}>
 		<div class="controls-column">
-			<nav class="tab-bar">
+			<div class="tab-bar" role="tablist" aria-label="Control desk sections">
 				{#each TABS as t}
 					{@const suffix =
 						t.id === 'beatkhana' && sync.state.beatkhana.enabled
@@ -1746,11 +1842,16 @@
 								: t.id === 'spotify' && sync.spotifyLive.status === 'playing'
 									? ' (Live)'
 									: ''}
-					<button class:active={activeTab === t.id} onclick={() => (activeTab = t.id)}>
+					<button
+						role="tab"
+						aria-selected={activeTab === t.id}
+						class:active={activeTab === t.id}
+						onclick={() => (activeTab = t.id)}
+					>
 						{t.label}{suffix}
 					</button>
 				{/each}
-			</nav>
+			</div>
 
 			{#if activeTab === 'draft'}
 				<DraftTab
@@ -1938,5 +2039,5 @@
 		{/if}
 	</div>
 
-	{#if statusToast}<div class="toast">{statusToast}</div>{/if}
+	{#if statusToast}<div class="toast" role="status" aria-live="polite">{statusToast}</div>{/if}
 </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { formatAcc } from '$lib/format';
 	import type { MapPlayerResult, OverlayState, PlayerSlot, SceneId } from '$lib/types';
 
@@ -21,6 +22,32 @@
 		onClearSeriesLog: () => void;
 		onSetScene: (scene: SceneId) => void;
 	} = $props();
+
+	let confirmClearLog = $state(false);
+	let confirmClearTimer: ReturnType<typeof setTimeout> | null = null;
+
+	function resetConfirmClear() {
+		if (confirmClearTimer) {
+			clearTimeout(confirmClearTimer);
+			confirmClearTimer = null;
+		}
+		confirmClearLog = false;
+	}
+
+	function handleClearLogClick() {
+		if (confirmClearLog) {
+			resetConfirmClear();
+			onClearSeriesLog();
+			return;
+		}
+		confirmClearLog = true;
+		confirmClearTimer = setTimeout(() => {
+			confirmClearLog = false;
+			confirmClearTimer = null;
+		}, 3500);
+	}
+
+	onDestroy(resetConfirmClear);
 </script>
 
 <div class="panel">
@@ -29,7 +56,14 @@
 			<h2 class="display">Map End Result</h2>
 			<p class="muted">Enter map accuracies and scores, then push to the Map End scene.</p>
 		</div>
-		<button class="btn" onclick={onClearSeriesLog}>Clear Series Log</button>
+		<button
+			class="btn"
+			class:danger={confirmClearLog}
+			onclick={handleClearLogClick}
+			onblur={resetConfirmClear}
+		>
+			{confirmClearLog ? 'Confirm Clear Log?' : 'Clear Series Log'}
+		</button>
 	</div>
 
 	<div class="grid-2">

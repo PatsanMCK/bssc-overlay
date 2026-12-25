@@ -151,7 +151,8 @@ export function computeTugOfWar(
 	if (!isLive || (a1 === 0 && a2 === 0) || diff <= 0 || !leading) {
 		return { p1Width: 0, p2Width: 0, diff, leading };
 	}
-	const normalized = Math.min(1, diff / maxDiff);
+	const safeMaxDiff = Number.isFinite(maxDiff) && maxDiff > 0 ? maxDiff : 2.5;
+	const normalized = Math.min(1, diff / safeMaxDiff);
 	const extent = Math.sqrt(normalized) * 50;
 	return {
 		p1Width: leading === 'p1' ? extent : 0,

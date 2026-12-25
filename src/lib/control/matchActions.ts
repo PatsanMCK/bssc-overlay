@@ -31,7 +31,9 @@ export function selectActiveMap(d: OverlayState, mapId: string | null): boolean 
 }
 
 export function adjustScore(d: OverlayState, slot: PlayerSlot, delta: number): void {
-	d[slot].score = Math.max(0, Math.min(9, (d[slot].score ?? 0) + delta));
+	if (typeof delta !== 'number' || !Number.isFinite(delta)) return;
+	const cur = typeof d[slot].score === 'number' && Number.isFinite(d[slot].score) ? d[slot].score : 0;
+	d[slot].score = Math.max(0, Math.min(99, Math.floor(cur + delta)));
 }
 
 export function toggleReplayAvailable(d: OverlayState, slot: PlayerSlot): void {
@@ -60,11 +62,19 @@ export function buildPlayedResult(
 		state.maps.find((m) => m.id === targetMapId) ??
 		state.maps.find((m) => m.id === state.activeMapId) ??
 		state.maps[0];
+	const clampAcc = (v: unknown): number => {
+		const n = typeof v === 'number' ? v : Number(v);
+		return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0;
+	};
+	const clampNonNegInt = (v: unknown): number => {
+		const n = typeof v === 'number' ? v : Number(v);
+		return Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0;
+	};
 	const side = (slot: PlayerSlot): MapPlayerResult => ({
-		accuracy: Number(form[slot].accuracy) || 0,
-		score: Math.round(Number(form[slot].score) || 0),
-		misses: Math.max(0, Math.round(Number(form[slot].misses) || 0)),
-		badCuts: Math.max(0, Math.round(Number(form[slot].badCuts) || 0)),
+		accuracy: clampAcc(form[slot].accuracy),
+		score: clampNonNegInt(form[slot].score),
+		misses: clampNonNegInt(form[slot].misses),
+		badCuts: clampNonNegInt(form[slot].badCuts),
 		fullCombo: Boolean(form[slot].fullCombo)
 	});
 	const p1 = side('p1');
@@ -108,8 +118,12 @@ export function pushMapResult(
 		d.mapEnd.history = [...d.mapEnd.history, result];
 		const poolMap = d.maps.find((m) => m.id === result.mapId);
 		if (poolMap && (result.winner === 'p1' || result.winner === 'p2')) poolMap.winner = result.winner;
-		if (result.winner === 'p1') d.p1.score += 1;
-		if (result.winner === 'p2') d.p2.score += 1;
+		if (result.winner === 'p1') {
+			d.p1.score = Math.min(99, (Number.isFinite(d.p1.score) ? d.p1.score : 0) + 1);
+		}
+		if (result.winner === 'p2') {
+			d.p2.score = Math.min(99, (Number.isFinite(d.p2.score) ? d.p2.score : 0) + 1);
+		}
 		if (d.draftFlow.awaitingMapPlay) {
 			const playedIds = new Set(d.mapEnd.history.map((h) => h.mapId));
 			if (!d.maps.some((m) => m.status === 'picked' && !playedIds.has(m.id))) {
@@ -157,9 +171,9 @@ export function removeHistoryEntry(d: OverlayState, idx: number): boolean {
 					pickedBy: map.status === 'tiebreaker' ? 'tb' : map.status === 'picked' ? map.actionedBy : null,
 					p1: { ...blankStats },
 					p2: { ...blankStats },
-					winner: 'draw'
+					winner: null
 				}
-			: { ...fallback, p1: { ...blankStats }, p2: { ...blankStats }, winner: 'draw' };
+			: { ...fallback, p1: { ...blankStats }, p2: { ...blankStats }, winner: null };
 	}
 	return true;
 }
@@ -185,10 +199,18 @@ export function applyUpcomingTeam(
 		avatarUrl: getTeamAvatarUrl(t, DEFAULT_FALLBACK_AVATAR),
 		country: getTeamCountry(t, 'XX'),
 		scoresaberId: side?.platformId ?? '',
-		platformIds: side?.platformIds ?? [],
+		platformIds: Array.isArray(side?.platformIds) ? [...side.platformIds] : [],
+		discordIds: Array.isArray(side?.discordIds) ? [...side.discordIds] : [],
+		discordNames: Array.isArray(side?.discordNames) ? [...side.discordNames] : [],
 		source: side?.platformSource ?? 'scoresaber',
-		seed: typeof t?.seed === 'number' ? t.seed : fallbackSeed,
-		score: side?.points ?? 0,
+		seed:
+			typeof t?.seed === 'number' && Number.isFinite(t.seed) && t.seed >= 0
+				? Math.floor(t.seed)
+				: fallbackSeed,
+		score:
+			typeof side?.points === 'number' && Number.isFinite(side.points)
+				? Math.max(0, Math.min(99, Math.floor(side.points)))
+				: 0,
 		pp: 0,
 		replaysMax: 1,
 		replaysRemaining: 1
@@ -212,7 +234,9 @@ export function loadUpcomingMatchIntoWaiting(
 	const scheduledMs = parseMatchStartTimeMs(match?.scheduledTime ?? match?.startTime ?? null);
 	d.waiting.countdown.scheduledMatchTimeMs = scheduledMs;
 	if (match.matchType || match.bracketName) d.roundName = String(match.matchType || match.bracketName);
-	if (typeof match.maxScore === 'number' && match.maxScore > 0) d.bestOf = match.maxScore * 2 - 1;
+	if (typeof match.maxScore === 'number' && Number.isFinite(match.maxScore) && match.maxScore > 0) {
+		d.bestOf = Math.min(15, Math.max(1, Math.floor(match.maxScore) * 2 - 1));
+	}
 	applyUpcomingTeam(d.p1, side1, p1Name, 1);
 	applyUpcomingTeam(d.p2, side2, p2Name, 2);
 	d.gameplay.p1Telemetry = emptyTelemetry();
